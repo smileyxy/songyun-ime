@@ -1,0 +1,40 @@
+# Build, cache, and release outputs
+build/
+cache/
+dist/
+*.obj
+*.res
+*.pdb
+*.tmp
+*.log
+*.bak
+
+# Generated build assembly metadata
+build/AssemblyInfo.*.cs
+*AssemblyInfo.Generated.cs
+
+# Credentials, certificates, and local secrets
+*.env
+*.env.*
+*.pfx
+*.snk
+*.key
+*.pem
+credentials*
+secrets*
+
+# User runtime state, personal dictionaries, and WebDAV credentials
+state.json
+custom_phrase.txt
+installation.yaml
+user.yaml
+*.userdb/
+*.userdb.txt
+
+# OS and IDE ephemera
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vs/
+*.user
+*.suo

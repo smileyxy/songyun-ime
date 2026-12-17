@@ -1,0 +1,86 @@
+name: Release SongYun Suite
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches VERSION
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -Path .\VERSION -Raw).Trim()
+          $expectedTag = "v$ver"
+          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+              throw "Release tag '$($env:GITHUB_REF_NAME)' does not match VERSION '$expectedTag'"
+          }
+
+      - name: Repository hygiene & privacy check
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\check-repo-hygiene.ps1
+
+      - name: Build Online & Offline installers
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\build.ps1 -Mode All
+
+      - name: Verify binaries and payloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content -Path .\VERSION -Raw).Trim()
+
+          $p1 = Start-Process -FilePath (Resolve-Path ".\build\RimeCompanion.exe") -ArgumentList @("--self-test") -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "RimeCompanion --self-test failed: $($p1.ExitCode)" }
+
+          $mgrRep = Join-Path $env:RUNNER_TEMP "mgr-selftest.txt"
+          $p2 = Start-Process -FilePath (Resolve-Path ".\build\RimeManager.exe") -ArgumentList @("--self-test", $mgrRep) -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "RimeManager --self-test failed: $($p2.ExitCode)" }
+
+          foreach ($kind in @("Online", "Offline")) {
+              $exe = Resolve-Path ".\dist\SongYun-Setup-$kind-v$ver.exe"
+              $rep = Join-Path $env:RUNNER_TEMP "verify-$kind.txt"
+              $pr = Start-Process -FilePath $exe -ArgumentList @("--verify-payload", $rep) -Wait -PassThru
+              if (Test-Path $rep) { Get-Content $rep }
+              if ($pr.ExitCode -ne 0) { throw "$kind --verify-payload failed: $($pr.ExitCode)" }
+          }
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/SongYun-Setup-Online-v*.exe
+            dist/SongYun-Setup-Offline-v*.exe
+            dist/SongYun-Package-v*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Generate Release Notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\extract-release-notes.ps1 -ShaSumsPath .\dist\SHA256SUMS.txt -OutFile .\build\release-notes.md -Quiet
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "松韵输入套件 ${{ github.ref_name }}"
+          body_path: build/release-notes.md
+          generate_release_notes: false
+          files: |
+            dist/SongYun-Setup-Online-v*.exe
+            dist/SongYun-Setup-Offline-v*.exe
+            dist/SongYun-Package-v*.zip
+            dist/SHA256SUMS.txt

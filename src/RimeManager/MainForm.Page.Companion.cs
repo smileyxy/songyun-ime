@@ -1,0 +1,530 @@
+// Desktop Assistant page: tray hotkey, companion mascot appearance, edge docking, and festival skins.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RimeWeaselSuite
+{
+    internal sealed partial class MainForm : Form
+    {
+        private void BuildCompanionPage(Panel page)
+        {
+            AddPageHeader(page, "桌面助手", "快速打开配置中心、随时输入特殊符号与切换简繁体（修改即时生效）");
+
+            _companionCards = new ModernCompanionCard[]
+            {
+                new ModernCompanionCard
+                {
+                    ChoiceKey = "tray",
+                    CardTitle = "托盘与热键",
+                    CornerTag = "默认",
+                    Subtitle = "托盘图标与 Ctrl+Alt+R",
+                    CompactMode = false
+                },
+                new ModernCompanionCard
+                {
+                    ChoiceKey = "pet_3a",
+                    CardTitle = "白霜",
+                    CornerTag = "",
+                    Subtitle = "温润白毛小狼",
+                    CompactMode = false
+                },
+                new ModernCompanionCard
+                {
+                    ChoiceKey = "pet_3b",
+                    CardTitle = "拾光",
+                    CornerTag = "",
+                    Subtitle = "手绘兜帽小狼",
+                    CompactMode = false
+                },
+                new ModernCompanionCard
+                {
+                    ChoiceKey = "off",
+                    CardTitle = "暂不开启",
+                    CornerTag = "",
+                    Subtitle = "仅从开始菜单进入",
+                    CompactMode = false
+                }
+            };
+
+            for (int i = 0; i < _companionCards.Length; i++)
+            {
+                ModernCompanionCard card = _companionCards[i];
+                card.Click += delegate
+                {
+                    if (_suppressCompanionEvents) return;
+                    if (card.ChoiceKey == "pet_3a")
+                    {
+                        _state.CompanionMode = "pet";
+                        _state.PetSkin = "3a";
+                        card.TriggerBounce();
+                    }
+                    else if (card.ChoiceKey == "pet_3b")
+                    {
+                        _state.CompanionMode = "pet";
+                        _state.PetSkin = "3b";
+                        card.TriggerBounce();
+                    }
+                    else if (card.ChoiceKey == "off")
+                    {
+                        _state.CompanionMode = "off";
+                    }
+                    else
+                    {
+                        _state.CompanionMode = "tray";
+                    }
+                    ApplyCompanionSettingsLive(true);
+                };
+                page.Controls.Add(card);
+            }
+
+            _cardCompanionList = new ModernCard
+            {
+                HeaderTitle = "",
+                Location = new Point(20, 216),
+                Size = new Size(666, 206)
+            };
+
+            _lblCompPopTitle = new Label
+            {
+                Text = "快捷面板（特殊符号 · 简繁与标点切换）",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblCompPopSub = new Label
+            {
+                Text = "点击托盘图标、桌面小狼或按 Ctrl+Alt+R 呼出，输入过程不抢窗口焦点",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _btnOpenQuickPopover = new ModernButton
+            {
+                Text = "打开快捷面板",
+                Variant = ModernButtonVariant.Secondary,
+                Size = new Size(116, 28)
+            };
+            _btnOpenQuickPopover.Click += OnOpenQuickPopoverFromManagerClick;
+
+            _compDiv1 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _chkCompanionAutoStart = new ModernToggle { Size = new Size(40, 22) };
+            _chkCompanionAutoStart.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.CompanionAutoStart = _chkCompanionAutoStart.Checked;
+                ApplyCompanionSettingsLive(false);
+            };
+            _lblCompanionAutoStart = new Label
+            {
+                Text = "开机静默启动桌面助手",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblCompanionAutoSub = new Label
+            {
+                Text = "原生 C++ 极轻驻留；全屏与锁屏自动休眠零唤醒",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            EventHandler toggleAutoHandler = delegate
+            {
+                if (_chkCompanionAutoStart.Enabled) _chkCompanionAutoStart.Checked = !_chkCompanionAutoStart.Checked;
+            };
+            _lblCompanionAutoStart.Click += toggleAutoHandler;
+            _lblCompanionAutoSub.Click += toggleAutoHandler;
+
+            _compDiv2 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _chkPetEdgeDock = new ModernToggle { Size = new Size(40, 22) };
+            _chkPetEdgeDock.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetEdgeDock = _chkPetEdgeDock.Checked;
+                ApplyCompanionSettingsLive(false);
+            };
+            _lblPetEdgeDock = new Label
+            {
+                Text = "靠边自动半隐藏",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblPetEdgeDockSub = new Label
+            {
+                Text = "拖近屏幕左右边缘时自动缩进露出半身；全屏与锁屏默认自动隐身休眠",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            EventHandler toggleDockHandler = delegate
+            {
+                if (_chkPetEdgeDock.Enabled) _chkPetEdgeDock.Checked = !_chkPetEdgeDock.Checked;
+            };
+            _lblPetEdgeDock.Click += toggleDockHandler;
+            _lblPetEdgeDockSub.Click += toggleDockHandler;
+
+            _btnResetPetPos = new ModernButton
+            {
+                Text = "重置到右下角",
+                Variant = ModernButtonVariant.Secondary,
+                Size = new Size(108, 28)
+            };
+            _btnResetPetPos.Click += delegate
+            {
+                _state.PetPosX = -1;
+                _state.PetPosY = -1;
+                if (InstalledState.SanitizeCompanionMode(_state.CompanionMode) != "pet")
+                {
+                    _state.CompanionMode = "pet";
+                }
+                ApplyCompanionSettingsLive(false, true);
+                ShowToast("已将桌面小狼重置回屏幕右下角默认位置", false);
+            };
+
+            _compDiv3 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetSizeTitle = new Label
+            {
+                Text = "桌宠显示尺寸",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetSizeSub = new Label
+            {
+                Text = "支持 72–144 px 缩放，也可在桌宠上按住 Ctrl + 滚轮微调",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _sldPetSize = new ModernSlider
+            {
+                Minimum = 72,
+                Maximum = 144,
+                Value = InstalledState.SanitizePetSizePx(_state.PetSizePx),
+                ValueSuffix = " px",
+                ReadoutWidth = 48,
+                Size = new Size(220, 26)
+            };
+            _sldPetSize.ValueChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetSizePx = InstalledState.SanitizePetSizePx(_sldPetSize.Value);
+                if (_petSizeDebounceTimer == null)
+                {
+                    _petSizeDebounceTimer = new System.Windows.Forms.Timer { Interval = 100 };
+                    _petSizeDebounceTimer.Tick += delegate
+                    {
+                        if (_petSizeDebounceTimer != null) _petSizeDebounceTimer.Stop();
+                        if (!IsDisposed && _state != null) ApplyCompanionSettingsLive(false);
+                    };
+                }
+                _petSizeDebounceTimer.Stop();
+                _petSizeDebounceTimer.Start();
+            };
+
+            _compDiv4 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetSyncColorTitle = new Label
+            {
+                Text = "与皮肤色彩同步",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetSyncColorSub = new Label
+            {
+                Text = "默认开启 · 随当前输入法皮肤同步桌宠配饰、粒子与快捷面板高亮色",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _pnlPetSyncSwatch = new Panel
+            {
+                Size = new Size(122, 24),
+                BackColor = Color.Transparent
+            };
+            _pnlPetSyncSwatch.Paint += delegate(object sender, PaintEventArgs pe)
+            {
+                if (_pnlPetSyncSwatch == null) return;
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                float s = UiDraw.GetControlScale(_pnlPetSyncSwatch);
+                ThemePalette pal = _palette ?? ThemePalette.Light;
+                string preset = InstalledState.SanitizeThemePreset(_state != null ? _state.ThemePreset : "warm_stone");
+                bool syncOn = (_state == null) || _state.PetSyncSkinColor;
+                Color accent = syncOn ? PetSpriteBank.GetSkinAccentColor(preset, pal.IsDark) : pal.Muted;
+                string label = syncOn ? PetSpriteBank.GetSkinDisplayName(preset) : "原生原色";
+
+                RectangleF pill = new RectangleF(0.5f, 0.5f, Math.Max(8f, _pnlPetSyncSwatch.Width - 1.5f), Math.Max(8f, _pnlPetSyncSwatch.Height - 1.5f));
+                Color fill = syncOn ? Color.FromArgb(pal.IsDark ? 36 : 22, accent) : pal.SurfaceAlt;
+                Color border = syncOn ? Color.FromArgb(pal.IsDark ? 120 : 96, accent) : pal.Hairline;
+                using (var path = UiDraw.CreateRoundedRect(pill, pill.Height * 0.5f))
+                using (var br = new SolidBrush(fill))
+                using (var pen = new Pen(border, 1f))
+                {
+                    g.FillPath(br, path);
+                    g.DrawPath(pen, path);
+                }
+
+                float dotSz = 8f * s;
+                float dotX = 8f * s;
+                float dotY = (_pnlPetSyncSwatch.Height - dotSz) * 0.5f;
+                using (var dotBr = new SolidBrush(accent))
+                {
+                    g.FillEllipse(dotBr, dotX, dotY, dotSz, dotSz);
+                }
+
+                int textX = (int)Math.Round(dotX + dotSz + 5f * s);
+                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetSyncSwatch.Width - textX - (int)Math.Round(6f * s)), _pnlPetSyncSwatch.Height);
+                if (_cachedSwatchFont == null)
+                {
+                    _cachedSwatchFont = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Bold);
+                }
+                TextRenderer.DrawText(g, label, _cachedSwatchFont, textRc, syncOn ? pal.Ink : pal.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            };
+            _chkPetSyncSkinColor = new ModernToggle { Checked = _state.PetSyncSkinColor, Size = new Size(40, 22) };
+            _chkPetSyncSkinColor.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetSyncSkinColor = _chkPetSyncSkinColor.Checked;
+                ApplyCompanionSettingsLive(false);
+                ShowToast(_state.PetSyncSkinColor
+                    ? ("已开启「与皮肤色彩同步」 · 当前同步「" + PetSpriteBank.GetSkinDisplayName(_state.ThemePreset) + "」")
+                    : "已关闭色彩同步 · 恢复桌面小狼默认原色", false);
+            };
+
+            _compDiv5 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetCostumeTitle = new Label
+            {
+                Text = "日常变身衣橱",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetCostumeSub = new Label
+            {
+                Text = "默认点击桌宠随机触发 20 款日常/奇装互动，也可在此常驻任意变身",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _cmbPetCostume = new ModernSelect
+            {
+                Size = new Size(148, 28)
+            };
+            _cmbPetCostume.AddRange(new object[]
+            {
+                "随机惊喜（默认）",
+                "变身小红帽",
+                "小魔法师",
+                "大侦探小狼",
+                "太空宇航员"
+            });
+            _cmbPetCostume.SelectedIndexChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                int idx = _cmbPetCostume.SelectedIndex;
+                if (idx < 0 || idx >= PetCostumeKeys.Length) idx = 0;
+                _state.PetCostume = PetCostumeKeys[idx];
+                ApplyCompanionSettingsLive(false);
+                if (_companionCards != null)
+                {
+                    for (int ci = 0; ci < _companionCards.Length; ci++)
+                    {
+                        if (_companionCards[ci] != null && _companionCards[ci].Selected) _companionCards[ci].TriggerBounce();
+                    }
+                }
+                string chosen = (_cmbPetCostume.SelectedItem != null) ? _cmbPetCostume.SelectedItem.ToString() : "随机惊喜";
+                ShowToast("桌宠日常变身衣橱已切换为「" + chosen + "」", false);
+            };
+
+            _compDiv7 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetIdleFreqTitle = new Label
+            {
+                Text = "自动互动频率",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetIdleFreqSub = new Label
+            {
+                Text = "空闲自动轮换 20 款互动，中文打字时自动触发应援与歇气彩蛋",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _cmbPetIdleFreq = new ModernSelect
+            {
+                Size = new Size(210, 26)
+            };
+            _cmbPetIdleFreq.AddRange(new object[]
+            {
+                "超活泼（约 8–12 秒）",
+                "活泼（约 12–18 秒）",
+                "标准 · 默认（约 20–29 秒）",
+                "悠闲（约 45–60 秒）",
+                "极简（约 2–3 分钟）",
+                "仅手动触发（关闭）"
+            });
+            _cmbPetIdleFreq.SelectedIndexChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                int idx = _cmbPetIdleFreq.SelectedIndex;
+                if (idx < 0 || idx >= PetIdleFreqKeys.Length) idx = 2;
+                _state.PetIdleFreq = PetIdleFreqKeys[idx];
+                ApplyCompanionSettingsLive(false);
+                string chosen = (_cmbPetIdleFreq.SelectedItem != null) ? _cmbPetIdleFreq.SelectedItem.ToString() : "标准 · 默认";
+                ShowToast("桌宠自动互动频率已设为「" + chosen + "」", false);
+            };
+
+            _compDiv6 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetFestTitle = new Label
+            {
+                Text = "节日彩蛋装扮",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblPetFestSub = new Label
+            {
+                Text = "涵盖春节、元宵、端午、七夕、中秋、国庆、圣诞、万圣等 12 大节庆",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _pnlPetFestPill = new Panel
+            {
+                Size = new Size(112, 24),
+                BackColor = Color.Transparent
+            };
+            _pnlPetFestPill.Paint += delegate(object sender, PaintEventArgs pe)
+            {
+                if (_pnlPetFestPill == null || !_pnlPetFestPill.Visible) return;
+                int festIdx = PetFestivalCalendar.ResolveTodayFestival();
+                if (festIdx < 0) return;
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                float sc = UiDraw.GetControlScale(_pnlPetFestPill);
+                ThemePalette pal = _palette ?? ThemePalette.Light;
+                bool active = (_state == null) || _state.PetFestivalEggEnabled;
+                Color dotCol = active ? pal.Accent : pal.Muted;
+                Color fill = active ? pal.AccentSoft : pal.SurfaceAlt;
+                Color border = active ? pal.Accent : pal.Hairline;
+
+                RectangleF pill = new RectangleF(0.5f, 0.5f, Math.Max(8f, _pnlPetFestPill.Width - 1.5f), Math.Max(8f, _pnlPetFestPill.Height - 1.5f));
+                using (var path = UiDraw.CreateRoundedRect(pill, pill.Height * 0.5f))
+                using (var br = new SolidBrush(fill))
+                using (var pen = new Pen(border, 1f))
+                {
+                    g.FillPath(br, path);
+                    g.DrawPath(pen, path);
+                }
+
+                float dotSz = 7f * sc;
+                float dotX = 8f * sc;
+                float dotY = (_pnlPetFestPill.Height - dotSz) * 0.5f;
+                using (var dotBr = new SolidBrush(dotCol))
+                {
+                    g.FillEllipse(dotBr, dotX, dotY, dotSz, dotSz);
+                }
+
+                if (_cachedSwatchFont == null)
+                {
+                    _cachedSwatchFont = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Bold);
+                }
+                int textX = (int)Math.Round(dotX + dotSz + 5f * sc);
+                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetFestPill.Width - textX - (int)Math.Round(6f * sc)), _pnlPetFestPill.Height);
+                TextRenderer.DrawText(g, PetFestivalCalendar.GetFestivalName(festIdx), _cachedSwatchFont, textRc, active ? pal.AccentInk : pal.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            };
+            _chkPetFestivalEgg = new ModernToggle { Checked = _state.PetFestivalEggEnabled, Size = new Size(40, 22) };
+            _chkPetFestivalEgg.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetFestivalEggEnabled = _chkPetFestivalEgg.Checked;
+                ApplyCompanionSettingsLive(false);
+                int festIdx = PetFestivalCalendar.ResolveTodayFestival();
+                if (_state.PetFestivalEggEnabled)
+                {
+                    ShowToast(festIdx >= 0
+                        ? ("已开启「节日彩蛋」 · 今日正是「" + PetFestivalCalendar.GetFestivalName(festIdx) + "」")
+                        : "已开启「节日彩蛋」 · 进入节日期间将自动换装庆祝", false);
+                }
+                else
+                {
+                    ShowToast("已暂停节日彩蛋 · 桌宠恢复日常形态", false);
+                }
+            };
+            EventHandler toggleFestHandler = delegate
+            {
+                if (_chkPetFestivalEgg.Enabled) _chkPetFestivalEgg.Checked = !_chkPetFestivalEgg.Checked;
+            };
+            _lblPetFestTitle.Click += toggleFestHandler;
+            _lblPetFestSub.Click += toggleFestHandler;
+
+            _cardCompanionList.Controls.AddRange(new Control[]
+            {
+                _lblCompPopTitle, _lblCompPopSub, _btnOpenQuickPopover, _compDiv1,
+                _lblCompanionAutoStart, _lblCompanionAutoSub, _chkCompanionAutoStart, _compDiv2,
+                _lblPetEdgeDock, _lblPetEdgeDockSub, _btnResetPetPos, _chkPetEdgeDock,
+                _compDiv3, _lblPetSizeTitle, _lblPetSizeSub, _sldPetSize,
+                _compDiv4, _lblPetSyncColorTitle, _lblPetSyncColorSub, _pnlPetSyncSwatch, _chkPetSyncSkinColor,
+                _compDiv5, _lblPetCostumeTitle, _lblPetCostumeSub, _cmbPetCostume,
+                _compDiv7, _lblPetIdleFreqTitle, _lblPetIdleFreqSub, _cmbPetIdleFreq,
+                _compDiv6, _lblPetFestTitle, _lblPetFestSub, _pnlPetFestPill, _chkPetFestivalEgg
+            });
+
+            page.Controls.Add(_cardCompanionList);
+            SyncCompanionControlsFromState();
+        }
+    }
+}

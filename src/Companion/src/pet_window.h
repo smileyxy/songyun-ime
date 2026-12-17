@@ -1,0 +1,174 @@
+#pragma once
+
+#include "menu_draw.h"
+#include "pet_engine.h"
+#include "sprites.h"
+#include "state_store.h"
+#include "theme.h"
+#include <d2d1.h>
+#include <dwrite.h>
+#include <functional>
+
+namespace rime {
+
+struct PetHostCallbacks {
+    std::function<void()> onPopoverRequested;
+    std::function<void()> onOpenManager;
+    std::function<void(const std::wstring& skin)> onSwitchSkin;
+    std::function<void(const std::wstring& costume)> onSelectCostume;
+    std::function<void(const std::wstring& idleFreq)> onSelectIdleFreq;
+    std::function<void(bool enabled)> onToggleFestivalEgg;
+    std::function<void(bool syncColor)> onToggleSyncSkinColor;
+    std::function<void(bool edgeDock)> onToggleEdgeDock;
+    std::function<void()> onHideToTray;
+    std::function<void()> onExitApp;
+    std::function<void(int x, int y)> onSavePosition;
+    std::function<void(int sizePx, int posX, int posY)> onSaveSize;
+    std::function<void()> onDismissPopover;
+};
+
+class PetWindow {
+public:
+    PetWindow(ID2D1Factory* d2d, IDWriteFactory* dwrite, SpriteBank& sprites, PetHostCallbacks callbacks);
+    ~PetWindow();
+
+    void StartVisible(const CompanionState& state, const ThemeColors& theme);
+    void StopAndDestroy();
+    void SyncState(const CompanionState& state, const ThemeColors& theme);
+    void TriggerExternalReaction(PetExpr expr);
+
+    bool IsVisibleWindow() const;
+    HWND Handle() const { return _hwnd; }
+    RECT Bounds() const;
+    RECT VisualBounds() const;
+
+    static bool RenderAuditPng(
+        ID2D1Factory* d2d,
+        IDWriteFactory* dwrite,
+        SpriteBank& sprites,
+        const std::wstring& petSkin,
+        const std::wstring& themePreset,
+        bool syncSkinColor,
+        bool darkTheme,
+        const std::wstring& outPngPath,
+        PetExpr expr = PetExpr::Idle,
+        PetFestival forceFestival = PetFestival::None,
+        bool testJumpPeak = false);
+
+    static constexpr DWORD kDoubleClickMaxMs = 200;
+    static constexpr int kDoubleClickMaxDistPx = 6;
+    static bool IsStrictDoubleClick(DWORD firstDownMs, DWORD secondDownMs, POINT firstPt, POINT secondPt, DWORD maxIntervalMs);
+    static bool MatchesWeaselPanelSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen);
+
+    static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static void CALLBACK WinEventProcStatic(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD idThread, DWORD dwmsEventTime);
+
+private:
+    LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    bool EnsureWindowCreated();
+    bool EnsureD2DSurface(int wPx, int hPx);
+    void ReleaseD2DSurface();
+    bool EnsureD2DFrameBitmaps(const std::wstring& skin, const std::wstring& themePreset, bool syncSkinColor);
+    bool EnsureD2DFestivalBitmap(const std::wstring& skin, PetFestival activeFest, const std::wstring& themePreset, bool syncSkinColor);
+    void ReleaseD2DFestivalBitmap();
+    void ReleaseD2DFrameBitmaps();
+    void RefreshActiveFestivalAndRestState(bool triggerStarburst);
+
+    void RenderLayeredFrame();
+    void ApplyTickRate();
+    void ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wantPeek);
+    void ReevaluateActivityState();
+    bool ProbeWeaselCandidateVisible(DWORD nowMs);
+    void OnAnimTick();
+    void FlushPendingSizeSave();
+    void RenderAtCurrentLocation(int dockSide);
+
+    POINT ClampToWorkArea(int rawX, int rawY) const;
+    int GetDockSide(RECT& outWork) const;
+    bool IsCursorInEdgeHotZone() const;
+    bool WantEdgePeekAt(DWORD nowMs, bool updateTimestamp);
+    void UpdateWindowSizeFromState(bool keepEdgeAnchor, bool savePos);
+    void ClampAndApplyPosition(bool savePos);
+    void RestoreSavedPosition();
+    void ShowContextMenu(POINT screenPt);
+    DWORD EffectiveDoubleClickMaxMs() const;
+    void CancelPendingSingleClick();
+
+    ID2D1Factory* _d2d = nullptr;
+    IDWriteFactory* _dwrite = nullptr;
+    SpriteBank& _sprites;
+    PetHostCallbacks _cb;
+
+    HWND _hwnd = nullptr;
+    HWINEVENTHOOK _fgHook = nullptr;
+    HPOWERNOTIFY _powerNotify = nullptr;
+    bool _wtsRegistered = false;
+
+    CompanionState _state;
+    ThemeColors _theme = LightTheme();
+    UINT _dpi = 96;
+    int _winW = 108;
+    int _winH = 138;
+    int _anchorX = 0;
+    int _anchorY = 0;
+
+    PetMotionEngine _engine;
+    HDC _memDc = nullptr;
+    HBITMAP _dibBmp = nullptr;
+    HGDIOBJ _oldBmp = nullptr;
+    uint8_t* _dibBits = nullptr;
+    int _dibW = 0;
+    int _dibH = 0;
+
+    ID2D1DCRenderTarget* _rt = nullptr;
+    ID2D1SolidColorBrush* _brush = nullptr;
+    IDWriteTextFormat* _partFmt = nullptr;
+    ID2D1Bitmap* _frameBmps[kPetExprCount]{};
+    ID2D1Bitmap* _festBmp = nullptr;
+    std::wstring _gpuSkinKey;
+    std::wstring _gpuFestKey;
+    PetFestival _todayFestival = PetFestival::None;
+    PetFestival _activeFestival = PetFestival::None;
+    int _lastCheckedYmd = 0;
+    DWORD _lastDateCheckMs = 0;
+
+    bool _dragging = false;
+    bool _movedDuringDrag = false;
+    POINT _dragStartScreen{};
+    POINT _dragStartLoc{};
+    int _lastDragX = 0;
+    int _strokeLastX = 0;
+    int _strokeLastDir = 0;
+    int _strokeFlips = 0;
+    int _strokeAccumPx = 0;
+    DWORD _strokeLastFlipMs = 0;
+    DWORD _strokeCooldownMs = 0;
+    bool _strokeHasPos = false;
+    bool _dragDropAlt = false;
+    bool _mouseHover = false;
+    bool _trackingLeave = false;
+    bool _hasPendingClick = false;
+    bool _suppressNextClickUp = false;
+    DWORD _firstClickDownMs = 0;
+    POINT _firstClickScreen{};
+
+    bool _hiddenByFullscreen = false;
+    bool _lockedSession = false;
+    bool _displayOff = false;
+    bool _pendingSizeSave = false;
+    UINT _curIntervalMs = 0;
+    DWORD _lastTickMs = 0;
+    DWORD _lastDragRenderMs = 0;
+    DWORD _lastFsCheckMs = 0;
+    DWORD _lastInHotZoneMs = 0;
+    HWND _weaselIpcHwnd = nullptr;
+    DWORD _weaselPid = 0;
+    DWORD _lastWeaselProbeMs = 0;
+
+    ThemedMenuHelper _menuHelper;
+
+    static PetWindow* s_activeForHook;
+};
+
+} // namespace rime

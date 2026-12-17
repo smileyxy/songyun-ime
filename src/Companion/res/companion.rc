@@ -1,0 +1,53 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "resource.h"
+
+#ifndef SONGYUN_VER_MAJOR
+#define SONGYUN_VER_MAJOR 1
+#endif
+#ifndef SONGYUN_VER_MINOR
+#define SONGYUN_VER_MINOR 0
+#endif
+#ifndef SONGYUN_VER_PATCH
+#define SONGYUN_VER_PATCH 0
+#endif
+#ifndef SONGYUN_VER_STR
+#define SONGYUN_VER_STR "1.0.0"
+#endif
+
+1 24 "companion.manifest"
+IDI_APP_ICON        ICON   "..\\..\\Assets\\RimeManager.ico"
+IDR_BRAND_PNG       RCDATA "..\\..\\Assets\\RimeBrandMark.png"
+IDR_PET_3A_PNG      RCDATA "..\\..\\Assets\\PetStrip3A.png"
+IDR_PET_3B_PNG      RCDATA "..\\..\\Assets\\PetStrip3B.png"
+IDR_PET_FEST_3A_PNG RCDATA "..\\..\\Assets\\PetFest3A.png"
+IDR_PET_FEST_3B_PNG RCDATA "..\\..\\Assets\\PetFest3B.png"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION SONGYUN_VER_MAJOR,SONGYUN_VER_MINOR,SONGYUN_VER_PATCH,0
+ PRODUCTVERSION SONGYUN_VER_MAJOR,SONGYUN_VER_MINOR,SONGYUN_VER_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "smileyxy"
+            VALUE "FileDescription",  "松韵快捷助手 (SongYun Companion)"
+            VALUE "FileVersion",      SONGYUN_VER_STR
+            VALUE "InternalName",     "RimeCompanion"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 smileyxy (GPL-3.0)"
+            VALUE "OriginalFilename", "RimeCompanion.exe"
+            VALUE "ProductName",      "松韵输入套件 (SongYun)"
+            VALUE "ProductVersion",   SONGYUN_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

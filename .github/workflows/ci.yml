@@ -1,0 +1,44 @@
+name: CI Build & Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Repository hygiene & privacy check
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\check-repo-hygiene.ps1
+
+      - name: Build Online Installer & binaries
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\build.ps1 -Mode Online -SkipReleaseNotesCheck
+
+      - name: Run automated self-tests & payload check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content -Path .\VERSION -Raw).Trim()
+          $setupExe = Resolve-Path ".\dist\SongYun-Setup-Online-v$ver.exe"
+
+          $p1 = Start-Process -FilePath (Resolve-Path ".\build\RimeCompanion.exe") -ArgumentList @("--self-test") -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "RimeCompanion --self-test failed: $($p1.ExitCode)" }
+
+          $selfRep = Join-Path $env:RUNNER_TEMP "mgr-selftest.txt"
+          $p2 = Start-Process -FilePath (Resolve-Path ".\build\RimeManager.exe") -ArgumentList @("--self-test", $selfRep) -Wait -PassThru
+          if (Test-Path $selfRep) { Get-Content $selfRep }
+          if ($p2.ExitCode -ne 0) { throw "RimeManager --self-test failed: $($p2.ExitCode)" }
+
+          $payRep = Join-Path $env:RUNNER_TEMP "verify-online.txt"
+          $p3 = Start-Process -FilePath $setupExe -ArgumentList @("--verify-payload", $payRep) -Wait -PassThru
+          if (Test-Path $payRep) { Get-Content $payRep }
+          if ($p3.ExitCode -ne 0) { throw "Online Setup --verify-payload failed: $($p3.ExitCode)" }

@@ -1,0 +1,22 @@
+name: 功能建议 / Feature Request
+description: 提出新皮肤、同步适配、快捷工具或交互改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 需求背景与期望功能
+      description: 简洁描述您想解决的问题和理想体验
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: 涉及模块
+      options:
+        - 安装向导 (Setup)
+        - 松韵配置中心 (RimeManager)
+        - 桌面助手 / 快捷面板 (RimeCompanion)
+        - 词库 / 语法 / Lua 工具
+        - 其它

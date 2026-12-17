@@ -1,0 +1,1316 @@
+// Weasel installation/deploy helpers, IFEO priority, scheduled tasks, cache warmup, and clean uninstall.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace RimeWeaselSuite
+{
+    public static partial class SystemIntegration
+    {
+        public static int CompareVersions(string a, string b)
+        {
+            int[] va = ParseVersionParts(a);
+            int[] vb = ParseVersionParts(b);
+            int max = Math.Max(va.Length, vb.Length);
+            for (int i = 0; i < max; i++)
+            {
+                int pa = i < va.Length ? va[i] : 0;
+                int pb = i < vb.Length ? vb[i] : 0;
+                if (pa != pb) return pa.CompareTo(pb);
+            }
+            return 0;
+        }
+
+        private static int[] ParseVersionParts(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return new int[] { 0 };
+            string s = raw.Trim();
+            if (s.StartsWith("weasel-", StringComparison.OrdinalIgnoreCase))
+            {
+                s = s.Substring("weasel-".Length);
+            }
+            s = s.TrimStart('v', 'V');
+            Match m = Regex.Match(s, @"\d+(?:\.\d+)*");
+            if (!m.Success) return new int[] { 0 };
+            string[] tokens = m.Value.Split('.');
+            int[] nums = new int[tokens.Length];
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                int v;
+                nums[i] = int.TryParse(tokens[i], out v) ? v : 0;
+            }
+            return nums;
+        }
+
+        public static bool ValidateInstallRoot(string rootDir, out string normalized, out string error)
+        {
+            normalized = "";
+            error = "";
+            string raw = (rootDir ?? "").Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                error = "请指定安装根目录。";
+                return false;
+            }
+            if (!Path.IsPathRooted(raw) || raw.Length < 3 || raw[1] != ':' || (raw[2] != '\\' && raw[2] != '/'))
+            {
+                error = "安装根目录必须是完整的绝对路径（例如 D:\\Program Files\\Rime）。";
+                return false;
+            }
+            string full;
+            try
+            {
+                full = Path.GetFullPath(raw).TrimEnd('\\', '/');
+            }
+            catch (Exception ex)
+            {
+                error = "安装根目录路径无效：" + ex.Message;
+                return false;
+            }
+            if (full.Length <= 2)
+            {
+                error = "不能直接安装到磁盘根目录（例如 D:\\），请指定子目录（例如 D:\\Program Files\\Rime）。";
+                return false;
+            }
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\', '/');
+            if (!string.IsNullOrEmpty(winDir) &&
+                (full.Equals(winDir, StringComparison.OrdinalIgnoreCase) ||
+                 full.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                error = "不能安装到 Windows 系统目录内。";
+                return false;
+            }
+            string driveRoot = full.Substring(0, 3);
+            if (!Directory.Exists(driveRoot))
+            {
+                error = "目标磁盘驱动器不存在：" + driveRoot;
+                return false;
+            }
+            normalized = full;
+            return true;
+        }
+
+        public static bool ValidateSyncDir(string syncDir, string userDataDir, out string normalized, out string error)
+        {
+            normalized = "";
+            error = "";
+            string raw = (syncDir ?? "").Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return true; // empty = local-only mode
+            }
+            if (!Path.IsPathRooted(raw) || raw.Length < 3 || raw[1] != ':' || (raw[2] != '\\' && raw[2] != '/'))
+            {
+                error = "同步目录必须是完整的绝对路径（例如 C:\\Users\\用户名\\iCloudDrive\\RimeSync）。";
+                return false;
+            }
+            string full;
+            try
+            {
+                full = Path.GetFullPath(raw).TrimEnd('\\', '/');
+            }
+            catch (Exception ex)
+            {
+                error = "同步目录路径无效：" + ex.Message;
+                return false;
+            }
+            if (full.Length <= 2)
+            {
+                error = "不能直接将磁盘根目录设为同步目录，请选择或新建子文件夹（如 RimeSync）。";
+                return false;
+            }
+            string driveRoot = full.Substring(0, 3);
+            if (!Directory.Exists(driveRoot))
+            {
+                error = "同步目录所在的驱动器不存在：" + driveRoot;
+                return false;
+            }
+            if (!string.IsNullOrWhiteSpace(userDataDir))
+            {
+                string fullUser = Path.GetFullPath(userDataDir).TrimEnd('\\', '/');
+                if (full.Equals(fullUser, StringComparison.OrdinalIgnoreCase) ||
+                    full.StartsWith(fullUser + "\\", StringComparison.OrdinalIgnoreCase) ||
+                    fullUser.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "同步目录不能与用户数据目录 (UserData) 重叠或互相嵌套。";
+                    return false;
+                }
+            }
+            normalized = full;
+            return true;
+        }
+
+        public static void SafeReplaceLargeFile(string sourcePath, string destPath)
+        {
+            if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
+                throw new FileNotFoundException("源文件不存在: " + sourcePath);
+
+            string destDir = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
+            {
+                Directory.CreateDirectory(destDir);
+            }
+
+            long srcLen = new FileInfo(sourcePath).Length;
+            string stagedSameVol = destPath + ".new";
+            string backupOld = destPath + ".bak";
+
+            try
+            {
+                if (File.Exists(stagedSameVol)) File.Delete(stagedSameVol);
+                if (File.Exists(backupOld)) File.Delete(backupOld);
+
+                // Copy/stage onto destination volume first while existing destPath remains intact
+                File.Copy(sourcePath, stagedSameVol, true);
+                if (new FileInfo(stagedSameVol).Length != srcLen)
+                {
+                    throw new IOException("目标卷暂存文件体积校验失败，已保留原文件。");
+                }
+
+                if (File.Exists(destPath))
+                {
+                    File.Move(destPath, backupOld);
+                }
+                try
+                {
+                    File.Move(stagedSameVol, destPath);
+                }
+                catch
+                {
+                    if (!File.Exists(destPath) && File.Exists(backupOld))
+                    {
+                        try { File.Move(backupOld, destPath); } catch { }
+                    }
+                    throw;
+                }
+
+                try { if (File.Exists(backupOld)) File.Delete(backupOld); } catch { }
+                try { File.Delete(sourcePath); } catch { }
+            }
+            catch
+            {
+                try { if (File.Exists(stagedSameVol)) File.Delete(stagedSameVol); } catch { }
+                throw;
+            }
+        }
+
+        public static void GrantUserWritePermissions(string dir, Action<string> log)
+        {
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            // SID *S-1-5-32-545 = Built-in Users group (works on all Windows OS display languages)
+            int code = RunCommandHidden("icacls.exe", "\"" + dir + "\" /grant *S-1-5-32-545:(OI)(CI)F /T /C /Q", 30000);
+            if (log != null)
+            {
+                log(code == 0
+                    ? "已授予标准用户写权限 (Users Full Control): " + dir
+                    : "权限设置返回代码 " + code + ": " + dir);
+            }
+        }
+
+        public static void SetRimeUserDirRegistry(string userDataDir)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Rime\Weasel"))
+            {
+                if (key != null)
+                {
+                    key.SetValue("RimeUserDir", userDataDir, RegistryValueKind.String);
+                }
+            }
+        }
+
+        public static void PrepareWeaselInstallDirRegistry(string weaselBaseDir)
+        {
+            if (string.IsNullOrWhiteSpace(weaselBaseDir)) return;
+            RegistryView[] views = new RegistryView[] { RegistryView.Registry32, RegistryView.Registry64 };
+            foreach (RegistryView view in views)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey sub = baseKey.CreateSubKey(@"SOFTWARE\Rime\Weasel"))
+                    {
+                        if (sub != null)
+                        {
+                            sub.SetValue("InstallDir", weaselBaseDir, RegistryValueKind.String);
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static string ResolveWeaselDir(string configuredDir, string rootDir)
+        {
+            // Prefer active registry WeaselRoot if it sits inside the expected rootDir
+            string regWeaselRoot = ReadRegistryWeaselRoot();
+            if (!string.IsNullOrEmpty(regWeaselRoot) &&
+                !string.IsNullOrEmpty(rootDir) &&
+                regWeaselRoot.StartsWith(rootDir.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(regWeaselRoot, "WeaselDeployer.exe")))
+            {
+                return regWeaselRoot;
+            }
+
+            if (!string.IsNullOrEmpty(configuredDir) &&
+                File.Exists(Path.Combine(configuredDir, "WeaselDeployer.exe")))
+            {
+                return configuredDir;
+            }
+
+            var scanParents = new List<string>();
+            if (!string.IsNullOrEmpty(configuredDir))
+            {
+                scanParents.Add(configuredDir);
+                string parentOfCfg = Path.GetDirectoryName(configuredDir.TrimEnd('\\'));
+                if (!string.IsNullOrEmpty(parentOfCfg)) scanParents.Add(parentOfCfg);
+            }
+            if (!string.IsNullOrEmpty(rootDir))
+            {
+                scanParents.Add(Path.Combine(rootDir, "Weasel"));
+                scanParents.Add(rootDir);
+            }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string parent in scanParents)
+            {
+                if (string.IsNullOrEmpty(parent) || !seen.Add(parent)) continue;
+                try
+                {
+                    if (!Directory.Exists(parent)) continue;
+                    string[] subs = Directory.GetDirectories(parent, "weasel-*");
+                    Array.Sort(subs, delegate(string x, string y)
+                    {
+                        int cmp = CompareVersions(Path.GetFileName(y), Path.GetFileName(x));
+                        return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(y, x);
+                    });
+                    foreach (string sub in subs)
+                    {
+                        if (File.Exists(Path.Combine(sub, "WeaselDeployer.exe")))
+                        {
+                            return sub;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (!string.IsNullOrEmpty(regWeaselRoot) && File.Exists(Path.Combine(regWeaselRoot, "WeaselDeployer.exe")))
+            {
+                return regWeaselRoot;
+            }
+
+            return configuredDir ?? "";
+        }
+
+        private static string ReadRegistryWeaselRoot()
+        {
+            RegistryView[] views = new RegistryView[] { RegistryView.Registry32, RegistryView.Registry64 };
+            foreach (RegistryView view in views)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey sub = baseKey.OpenSubKey(@"SOFTWARE\Rime\Weasel", false))
+                    {
+                        if (sub != null)
+                        {
+                            object val = sub.GetValue("WeaselRoot");
+                            if (val != null)
+                            {
+                                string wr = val.ToString();
+                                if (!string.IsNullOrEmpty(wr)) return wr;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        public static void StopProcessesByName(string[] names, int excludePid)
+        {
+            if (names == null) return;
+            foreach (string n in names)
+            {
+                foreach (Process p in Process.GetProcessesByName(n))
+                {
+                    try
+                    {
+                        if (p.Id == excludePid) continue;
+                        if (!p.HasExited)
+                        {
+                            p.Kill();
+                            p.WaitForExit(3000);
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+        }
+
+        public static void StopWeasel(string weaselDir, Action<string> log)
+        {
+            string resolved = ResolveWeaselDir(weaselDir, null);
+            string serverExe = string.IsNullOrEmpty(resolved) ? "" : Path.Combine(resolved, "WeaselServer.exe");
+            if (!string.IsNullOrEmpty(serverExe) && File.Exists(serverExe))
+            {
+                try
+                {
+                    RunCommandHidden(serverExe, "/quit", 4000, resolved);
+                }
+                catch { }
+            }
+            StopProcessesByName(new string[] { "WeaselServer", "WeaselDeployer", "WeaselSetup" }, -1);
+            Thread.Sleep(400);
+            if (log != null) log("已停止小狼毫后台算法服务。");
+        }
+
+        public static void RestartWeaselServer(string weaselDir, string rootDir, bool highPriority, Action<string> log)
+        {
+            string resolved = ResolveWeaselDir(weaselDir, rootDir);
+            StopWeasel(resolved, log);
+            StartWeasel(resolved);
+            Thread.Sleep(600);
+            Process[] check = Process.GetProcessesByName("WeaselServer");
+            bool alive = check != null && check.Length > 0;
+            if (check != null)
+            {
+                for (int i = 0; i < check.Length; i++)
+                {
+                    try { check[i].Dispose(); } catch { }
+                }
+            }
+            if (!alive)
+            {
+                StartWeasel(resolved);
+                Thread.Sleep(500);
+            }
+            if (highPriority)
+            {
+                BoostWeaselServerPriority(log);
+            }
+            if (log != null) log("已平滑重启小狼毫服务以刷新所有已打开窗口的样式缓存。");
+        }
+
+        public static bool DeployWeasel(string weaselDir, string rootDir, Action<string> log)
+        {
+            return DeployWeasel(weaselDir, rootDir, IsWeaselServerIfeoPriorityEnabled(), log);
+        }
+
+        public static bool DeployWeasel(string weaselDir, string rootDir, bool highPriority, Action<string> log)
+        {
+            string resolved = ResolveWeaselDir(weaselDir, rootDir);
+            string deployer = Path.Combine(resolved, "WeaselDeployer.exe");
+            if (!File.Exists(deployer))
+            {
+                if (log != null) log("未找到 WeaselDeployer.exe: " + deployer);
+                return false;
+            }
+            if (log != null) log("正在执行小狼毫部署编译（含词库与万象语法模型）...");
+            int code = RunCommandHidden(deployer, "/deploy", 120000, resolved);
+            if (log != null) log("部署完成，退出码: " + code);
+            EnsureWeaselServerRunning(resolved);
+            if (highPriority)
+            {
+                Thread.Sleep(200);
+                BoostWeaselServerPriority(log);
+            }
+            return code == 0;
+        }
+
+        public static bool SyncWeasel(string weaselDir, Action<string> log)
+        {
+            return SyncWeasel(weaselDir, null, IsWeaselServerIfeoPriorityEnabled(), log);
+        }
+
+        public static bool SyncWeasel(string weaselDir, string rootDir, Action<string> log)
+        {
+            return SyncWeasel(weaselDir, rootDir, IsWeaselServerIfeoPriorityEnabled(), log);
+        }
+
+        public static bool SyncWeasel(string weaselDir, string rootDir, bool highPriority, Action<string> log)
+        {
+            string resolved = ResolveWeaselDir(weaselDir, rootDir);
+            string deployer = Path.Combine(resolved, "WeaselDeployer.exe");
+            if (!File.Exists(deployer))
+            {
+                if (log != null) log("未找到 WeaselDeployer.exe: " + deployer);
+                return false;
+            }
+            if (log != null) log("正在执行 Rime 用户资料同步 (WeaselDeployer /sync)...");
+            int code = RunCommandHidden(deployer, "/sync", 60000, resolved);
+            if (log != null) log("同步完成，退出码: " + code);
+            EnsureWeaselServerRunning(resolved);
+            if (highPriority)
+            {
+                Thread.Sleep(200);
+                BoostWeaselServerPriority(log);
+            }
+            return code == 0;
+        }
+
+        public static bool IsWeaselServerIfeoPriorityEnabled()
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey perfKey = baseKey.OpenSubKey(WeaselIfeoKeyPath + @"\PerfOptions", false))
+                {
+                    if (perfKey != null)
+                    {
+                        object val = perfKey.GetValue("CpuPriorityClass");
+                        if (val != null && Convert.ToInt32(val) == 6)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool SetWeaselServerIfeoPriority(bool enabled, Action<string> log)
+        {
+            try
+            {
+                if (enabled)
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                    using (RegistryKey perfKey = baseKey.CreateSubKey(WeaselIfeoKeyPath + @"\PerfOptions"))
+                    {
+                        if (perfKey != null)
+                        {
+                            perfKey.SetValue("CpuPriorityClass", 6, RegistryValueKind.DWord);
+                            if (log != null) log("已启用内核级 IFEO 持久提权 (WeaselServer.exe CpuPriorityClass=AboveNormal)。");
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                else
+                {
+                    TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, WeaselIfeoKeyPath);
+                    TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, WeaselIfeoKeyPath);
+                    if (log != null) log("已移除 WeaselServer.exe 内核级 IFEO 提权设置。");
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("设置 IFEO 持久提权需要管理员权限或写入失败: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static void EnsureWeaselServerRunning(string weaselDir)
+        {
+            Process[] running = Process.GetProcessesByName("WeaselServer");
+            bool hasRunning = running != null && running.Length > 0;
+            if (running != null)
+            {
+                foreach (Process p in running) { try { p.Dispose(); } catch { } }
+            }
+            if (!hasRunning)
+            {
+                StartWeasel(weaselDir);
+            }
+        }
+
+        public static void StartWeasel(string weaselDir)
+        {
+            string resolved = ResolveWeaselDir(weaselDir, null);
+            string serverExe = Path.Combine(resolved, "WeaselServer.exe");
+            if (File.Exists(serverExe))
+            {
+                StartProcessNonElevatedIfPossible(serverExe, "", resolved);
+            }
+        }
+
+        public static void RegisterCleanUninstall(InstalledState state)
+        {
+            string resolvedWeasel = ResolveWeaselDir(state.WeaselDir, state.RootDir);
+            // Hide duplicate upstream Weasel entry in Settings -> Apps while keeping Weasel\uninstall.exe intact
+            RegistryView[] views = new RegistryView[] { RegistryView.Registry32, RegistryView.Registry64 };
+            foreach (RegistryView view in views)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey weaselUninst = baseKey.OpenSubKey(WeaselUninstallRegPath, true))
+                    {
+                        if (weaselUninst != null)
+                        {
+                            weaselUninst.SetValue("SystemComponent", 1, RegistryValueKind.DWord);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // Clean up legacy uninstall entry so covering upgrades do not leave duplicate Settings -> Apps rows
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, ProductIdentity.LegacyUninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, ProductIdentity.LegacyUninstallRegPath);
+
+            string managerExe = Path.Combine(state.ManagerDir, "RimeManager.exe");
+            string serverExe = Path.Combine(resolvedWeasel, "WeaselServer.exe");
+            using (RegistryKey key = Registry.LocalMachine.CreateSubKey(UninstallRegPath))
+            {
+                if (key != null)
+                {
+                    key.SetValue("DisplayName", ProductIdentity.SuiteProductDisplayName, RegistryValueKind.String);
+                    key.SetValue("DisplayVersion", ProductIdentity.SuiteVersion, RegistryValueKind.String);
+                    key.SetValue("Publisher", ProductIdentity.Publisher, RegistryValueKind.String);
+                    key.SetValue("URLInfoAbout", ProductIdentity.RepoUrl, RegistryValueKind.String);
+                    key.SetValue("HelpLink", ProductIdentity.RepoUrl + "/issues", RegistryValueKind.String);
+                    key.SetValue("InstallLocation", state.RootDir, RegistryValueKind.String);
+                    key.SetValue("DisplayIcon", File.Exists(managerExe) ? (managerExe + ",0") : serverExe, RegistryValueKind.String);
+                    key.SetValue("UninstallString", "\"" + managerExe + "\" --uninstall", RegistryValueKind.String);
+                    key.SetValue("QuietUninstallString", "\"" + managerExe + "\" --quiet-uninstall", RegistryValueKind.String);
+                    key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                    key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                }
+            }
+        }
+
+        public static bool IsScheduledTaskEnabled(string taskName)
+        {
+            try
+            {
+                return RunCommandHidden("schtasks.exe", "/Query /TN \"" + taskName + "\"", 8000, Path.GetTempPath()) == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static string BuildScheduledTaskTriggerXml(bool weekly, string triggerTimeHHmm)
+        {
+            if (weekly)
+            {
+                string t = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "12:30");
+                return "<CalendarTrigger><StartBoundary>2026-01-04T" + t + ":00</StartBoundary><Enabled>true</Enabled><ScheduleByWeek><DaysOfWeek><Sunday /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>";
+            }
+            string dailyTime = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "21:00");
+            return "<CalendarTrigger><StartBoundary>2026-01-01T" + dailyTime + ":00</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>";
+        }
+
+        public static bool SetScheduledTask(string taskName, string exePath, string args, bool weekly, bool enabled, Action<string> log)
+        {
+            return SetScheduledTask(taskName, exePath, args, weekly, enabled, weekly ? "12:30" : "21:00", log);
+        }
+
+        public static bool SetScheduledTask(string taskName, string exePath, string args, bool weekly, bool enabled, string triggerTimeHHmm, Action<string> log)
+        {
+            if (!enabled)
+            {
+                if (!IsScheduledTaskEnabled(taskName))
+                {
+                    if (log != null) log("计划任务已关闭: " + taskName);
+                    return true;
+                }
+                int delCode = RunCommandHidden("schtasks.exe", "/Delete /TN \"" + taskName + "\" /F", 10000, Path.GetTempPath());
+                if (log != null)
+                {
+                    log(delCode == 0
+                        ? "已关闭计划任务: " + taskName
+                        : "关闭计划任务失败 (" + taskName + ", exit=" + delCode + ")");
+                }
+                return delCode == 0;
+            }
+
+            string triggerXml = BuildScheduledTaskTriggerXml(weekly, triggerTimeHHmm);
+
+            string escapedExe = System.Security.SecurityElement.Escape(exePath);
+            string escapedArgs = System.Security.SecurityElement.Escape(args ?? "");
+            string escapedWorkDir = System.Security.SecurityElement.Escape(Path.GetDirectoryName(exePath) ?? "");
+
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+                "  <RegistrationInfo><Description>SongYun Input Suite Automation</Description></RegistrationInfo>\r\n" +
+                "  <Triggers>" + triggerXml + "</Triggers>\r\n" +
+                "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n" +
+                "  <Settings>\r\n" +
+                "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+                "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+                "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+                "    <AllowHardTerminate>true</AllowHardTerminate>\r\n" +
+                "    <StartWhenAvailable>true</StartWhenAvailable>\r\n" +
+                "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+                "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+                "    <Enabled>true</Enabled>\r\n" +
+                "    <Hidden>false</Hidden>\r\n" +
+                "  </Settings>\r\n" +
+                "  <Actions Context=\"Author\"><Exec><Command>" + escapedExe + "</Command><Arguments>" + escapedArgs + "</Arguments><WorkingDirectory>" + escapedWorkDir + "</WorkingDirectory></Exec></Actions>\r\n" +
+                "</Task>";
+
+            string tmpXml = Path.Combine(Path.GetTempPath(), taskName + "_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                File.WriteAllText(tmpXml, xml, Encoding.Unicode);
+                int code = RunCommandHidden("schtasks.exe", "/Create /TN \"" + taskName + "\" /XML \"" + tmpXml + "\" /F", 15000, Path.GetTempPath());
+                if (log != null)
+                {
+                    log(code == 0
+                        ? "已启用计划任务: " + taskName
+                        : "计划任务注册失败 (" + taskName + ", exit=" + code + ")");
+                }
+                return code == 0;
+            }
+            finally
+            {
+                try { if (File.Exists(tmpXml)) File.Delete(tmpXml); } catch { }
+            }
+        }
+
+        public static bool ConfigureWindowsDefenderExclusions(string rootDir, bool add, Action<string> log)
+        {
+            try
+            {
+                if (!IsAdministrator()) return false;
+                string cleanRoot = (rootDir ?? "").Trim().TrimEnd('\\');
+                if (string.IsNullOrEmpty(cleanRoot) || !Path.IsPathRooted(cleanRoot)) return false;
+                string psQuotedRoot = cleanRoot.Replace("'", "''");
+                string cmdName = add ? "Add-MpPreference" : "Remove-MpPreference";
+                string errAction = add ? "Stop" : "SilentlyContinue";
+                string psScript =
+                    "$ErrorActionPreference='SilentlyContinue'; " +
+                    "$cmd = Get-Command " + cmdName + " -ErrorAction SilentlyContinue; " +
+                    "$svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue; " +
+                    "if (-not $cmd -or -not $svc -or $svc.Status -ne 'Running') { exit 2 }; " +
+                    cmdName + " -ExclusionPath '" + psQuotedRoot + "' -ErrorAction " + errAction + "; " +
+                    cmdName + " -ExclusionProcess 'WeaselServer.exe' -ErrorAction " + errAction + "; " +
+                    "exit 0";
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+                int code = RunCommandHidden(
+                    "powershell.exe",
+                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded,
+                    15000,
+                    Path.GetTempPath());
+                if (log != null)
+                {
+                    if (code == 0)
+                    {
+                        log(add
+                            ? ("已将 Rime 目录与 WeaselServer.exe 加入 Windows Defender 白名单: " + cleanRoot)
+                            : ("已清理 Windows Defender 白名单排除项: " + cleanRoot));
+                    }
+                    else if (code == 2)
+                    {
+                        log(add
+                            ? "本机 Windows Defender 实时防护未运行，已自动跳过白名单配置。"
+                            : "本机 Windows Defender 实时防护未运行，已跳过白名单清理。");
+                    }
+                    else
+                    {
+                        log("配置 Windows Defender 白名单未完全生效（可能由策略托管或第三方安全软件接管，已跳过，exit=" + code + "）");
+                    }
+                }
+                return code == 0 || code == 2;
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("Windows Defender 白名单步骤已跳过: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static bool SetLogonWarmupTask(string exePath, bool enabled, Action<string> log)
+        {
+            if (!enabled)
+            {
+                if (!IsScheduledTaskEnabled(TaskWarmupName))
+                {
+                    if (log != null) log("开机预热任务已关闭: " + TaskWarmupName);
+                    return true;
+                }
+                int delCode = RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskWarmupName + "\" /F", 10000, Path.GetTempPath());
+                if (log != null)
+                {
+                    log(delCode == 0
+                        ? "已关闭开机预热任务: " + TaskWarmupName
+                        : "关闭开机预热任务失败 (" + TaskWarmupName + ", exit=" + delCode + ")");
+                }
+                return delCode == 0;
+            }
+
+            string escapedExe = System.Security.SecurityElement.Escape(exePath);
+            string escapedWorkDir = System.Security.SecurityElement.Escape(Path.GetDirectoryName(exePath) ?? "");
+
+            string logonRepeatTrigger = "<LogonTrigger><Repetition><Interval>PT4H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><Enabled>true</Enabled><Delay>PT25S</Delay></LogonTrigger>";
+            string logonTrigger = "<LogonTrigger><Enabled>true</Enabled><Delay>PT25S</Delay></LogonTrigger>";
+            string wakeTrigger = "<EventTrigger><Enabled>true</Enabled><Subscription>&lt;QueryList&gt;&lt;Query Id=\"0\" Path=\"System\"&gt;&lt;Select Path=\"System\"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription><Delay>PT10S</Delay></EventTrigger>";
+
+            string[] triggerCandidates = new string[] { logonRepeatTrigger + wakeTrigger, logonTrigger + wakeTrigger, logonTrigger };
+            for (int ti = 0; ti < triggerCandidates.Length; ti++)
+            {
+                string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                    "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+                    "  <RegistrationInfo><Description>Rime Weasel OneClick Suite Cache Warmup</Description></RegistrationInfo>\r\n" +
+                    "  <Triggers>" + triggerCandidates[ti] + "</Triggers>\r\n" +
+                    "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n" +
+                    "  <Settings>\r\n" +
+                    "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+                    "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+                    "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+                    "    <AllowHardTerminate>true</AllowHardTerminate>\r\n" +
+                    "    <StartWhenAvailable>true</StartWhenAvailable>\r\n" +
+                    "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+                    "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+                    "    <Enabled>true</Enabled>\r\n" +
+                    "    <Hidden>true</Hidden>\r\n" +
+                    "  </Settings>\r\n" +
+                    "  <Actions Context=\"Author\"><Exec><Command>" + escapedExe + "</Command><Arguments>--warmup</Arguments><WorkingDirectory>" + escapedWorkDir + "</WorkingDirectory></Exec></Actions>\r\n" +
+                    "</Task>";
+
+                string tmpXml = Path.Combine(Path.GetTempPath(), TaskWarmupName + "_" + Guid.NewGuid().ToString("N") + ".xml");
+                try
+                {
+                    File.WriteAllText(tmpXml, xml, Encoding.Unicode);
+                    int code = RunCommandHidden("schtasks.exe", "/Create /TN \"" + TaskWarmupName + "\" /XML \"" + tmpXml + "\" /F", 15000, Path.GetTempPath());
+                    if (code == 0)
+                    {
+                        if (log != null) log(ti == 0 ? "已启用开机、4小时周期及唤醒预热任务: " + TaskWarmupName : "已启用开机预热任务: " + TaskWarmupName);
+                        return true;
+                    }
+                    if (ti == triggerCandidates.Length - 1)
+                    {
+                        if (log != null) log("开机预热任务注册失败 (" + TaskWarmupName + ", exit=" + code + ")");
+                        return false;
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpXml)) File.Delete(tmpXml); } catch { }
+                }
+            }
+            return false;
+        }
+
+        public static void WarmupRimeCache(InstalledState state, Action<string> log, out double totalMB, out double elapsedSec)
+        {
+            totalMB = 0;
+            elapsedSec = 0;
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir)) return;
+
+            var files = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> addFile = delegate(string p)
+            {
+                if (!string.IsNullOrEmpty(p) && seen.Add(p)) files.Add(p);
+            };
+
+            string dictBase = InstalledState.SanitizeDictScale(state.DictScale) == "slim" ? "rime_ice_slim" : "rime_ice";
+            if (state.GrammarEnabled)
+            {
+                addFile(Path.Combine(state.UserDataDir, "wanxiang-lts-zh-hans.gram"));
+            }
+
+            string buildDir = Path.Combine(state.UserDataDir, "build");
+            addFile(Path.Combine(buildDir, dictBase + ".table.bin"));
+            addFile(Path.Combine(buildDir, dictBase + ".prism.bin"));
+            addFile(Path.Combine(buildDir, "melt_eng.table.bin"));
+            addFile(Path.Combine(buildDir, "melt_eng.prism.bin"));
+            try
+            {
+                if (Directory.Exists(buildDir))
+                {
+                    string[] yamls = Directory.GetFiles(buildDir, "*.yaml");
+                    for (int i = 0; i < yamls.Length; i++) addFile(yamls[i]);
+                }
+            }
+            catch { }
+
+            string userDbDir = Path.Combine(state.UserDataDir, "rime_ice.userdb");
+            try
+            {
+                if (Directory.Exists(userDbDir))
+                {
+                    string[] ldbs = Directory.GetFiles(userDbDir, "*.ldb");
+                    for (int i = 0; i < ldbs.Length; i++) addFile(ldbs[i]);
+                    string[] ssts = Directory.GetFiles(userDbDir, "*.sst");
+                    for (int i = 0; i < ssts.Length; i++) addFile(ssts[i]);
+                }
+            }
+            catch { }
+
+            if (state.EmojiEnabled || state.TraditionalizeEnabled)
+            {
+                string openccDir = Path.Combine(state.UserDataDir, "opencc");
+                try
+                {
+                    if (Directory.Exists(openccDir))
+                    {
+                        string[] occ = Directory.GetFiles(openccDir);
+                        for (int i = 0; i < occ.Length; i++) addFile(occ[i]);
+                    }
+                }
+                catch { }
+            }
+
+            var sw = Stopwatch.StartNew();
+            long totalBytes = 0;
+            const int BufSize = 4 * 1024 * 1024;
+            byte[] buf = new byte[BufSize];
+
+            bool bgIoEnabled = false;
+            try
+            {
+                bgIoEnabled = SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
+                foreach (string path in files)
+                {
+                    try
+                    {
+                        if (!File.Exists(path)) continue;
+                        using (var fs = new FileStream(
+                            path,
+                            FileMode.Open,
+                            FileAccess.Read,
+                            FileShare.ReadWrite | FileShare.Delete,
+                            BufSize,
+                            FileOptions.SequentialScan))
+                        {
+                            int n;
+                            while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+                            {
+                                totalBytes += n;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                if (bgIoEnabled)
+                {
+                    try { SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_END); } catch { }
+                }
+            }
+
+            sw.Stop();
+            totalMB = totalBytes / 1048576.0;
+            elapsedSec = sw.Elapsed.TotalSeconds;
+            if (log != null)
+            {
+                log(string.Format("已预热模型与词库至系统内存缓存：{0:F1} MB / {1} 个文件（耗时 {2:F2}s）", totalMB, files.Count, elapsedSec));
+            }
+        }
+
+        public static int BoostWeaselServerPriority(Action<string> log)
+        {
+            int boosted = 0;
+            Process[] procs = Process.GetProcessesByName("WeaselServer");
+            if (procs != null)
+            {
+                foreach (Process p in procs)
+                {
+                    try
+                    {
+                        if (!p.HasExited)
+                        {
+                            if (p.PriorityClass != ProcessPriorityClass.AboveNormal)
+                            {
+                                p.PriorityClass = ProcessPriorityClass.AboveNormal;
+                            }
+                            boosted++;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+            if (log != null)
+            {
+                log(boosted > 0
+                    ? "已将 WeaselServer.exe 优先级设为「高于标准」(AboveNormal)。"
+                    : "暂未检测到运行中的 WeaselServer.exe，将在服务启动后生效。");
+            }
+            return boosted;
+        }
+
+        public static string DetectDriveMediaHint(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path)) return "Unknown";
+                string full = Path.GetFullPath(path);
+                if (full.Length < 2 || full[1] != ':' || !char.IsLetter(full[0])) return "Unknown";
+                string vol = @"\\.\" + char.ToUpperInvariant(full[0]) + ":";
+
+                IntPtr invalid = new IntPtr(-1);
+                IntPtr h = CreateFileW(vol, 0u, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+                if (h == IntPtr.Zero || h == invalid) return "Unknown";
+                try
+                {
+                    byte[] query = new byte[12];
+                    query[0] = 7; // StorageDeviceSeekPenaltyProperty
+                    byte[] outBuf = new byte[16];
+                    uint returned;
+                    bool ok = DeviceIoControl(h, 0x002D1400u, query, query.Length, outBuf, outBuf.Length, out returned, IntPtr.Zero);
+                    if (ok && returned >= 12)
+                    {
+                        return outBuf[8] != 0 ? "HDD" : "SSD";
+                    }
+                }
+                finally
+                {
+                    CloseHandle(h);
+                }
+            }
+            catch { }
+            return "Unknown";
+        }
+
+        public static bool ManageNativeImage(string exePath, bool install, Action<string> log)
+        {
+            try
+            {
+                if (!IsAdministrator() || string.IsNullOrWhiteSpace(exePath)) return false;
+                if (install && !File.Exists(exePath)) return false;
+                string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                string ngen64 = Path.Combine(winDir, @"Microsoft.NET\Framework64\v4.0.30319\ngen.exe");
+                string ngen32 = Path.Combine(winDir, @"Microsoft.NET\Framework\v4.0.30319\ngen.exe");
+                string ngen = File.Exists(ngen64) ? ngen64 : (File.Exists(ngen32) ? ngen32 : "");
+                if (string.IsNullOrEmpty(ngen)) return false;
+
+                string args = (install ? "install \"" : "uninstall \"") + exePath + "\" /nologo";
+                int code = RunCommandHidden(ngen, args, 25000);
+                if (code == 0 && log != null)
+                {
+                    log(install ? "已生成配置中心 .NET 原生加速映像（NGen）。" : "已清理配置中心 .NET 原生加速映像（NGen）。");
+                }
+                return code == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void ExecuteCleanUninstall(InstalledState state, bool backupToDesktop, Action<string> log)
+        {
+            ExecuteCleanUninstall(state, backupToDesktop, true, log);
+        }
+
+        public static void ExecuteCleanUninstall(InstalledState state, bool backupToDesktop, bool scheduleSelfDelete, Action<string> log)
+        {
+            if (log == null) log = delegate { };
+
+            string actualWeaselDir = ResolveWeaselDir(state.WeaselDir, state.RootDir);
+
+            // 1. Gracefully exit companion tray/pet & other RimeManager instances and Weasel processes FIRST so tray icon vanishes & LevelDB (.userdb) flushes cleanly
+            SignalNamedEvent(CompanionExitEventName);
+            Thread.Sleep(350);
+            StopProcessesByName(new string[] { "RimeCompanion", "RimeManager" }, Process.GetCurrentProcess().Id);
+            ManageNativeImage(Path.Combine(state.ManagerDir ?? "", "RimeManager.exe"), false, log);
+            StopWeasel(actualWeaselDir, log);
+
+            // 2. Optional Desktop backup of user customizations & userdb (never deletes SyncDir)
+            if (backupToDesktop && Directory.Exists(state.UserDataDir))
+            {
+                try
+                {
+                    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    string backupDir = Path.Combine(desktop, "Rime词库备份_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                    Directory.CreateDirectory(backupDir);
+
+                    foreach (string f in Directory.GetFiles(state.UserDataDir, "*.custom.yaml"))
+                    {
+                        File.Copy(f, Path.Combine(backupDir, Path.GetFileName(f)), true);
+                    }
+                    string[] extras = new string[] { "custom_phrase.txt", "installation.yaml", "user.yaml" };
+                    foreach (string ex in extras)
+                    {
+                        string src = Path.Combine(state.UserDataDir, ex);
+                        if (File.Exists(src)) File.Copy(src, Path.Combine(backupDir, ex), true);
+                    }
+                    foreach (string d in Directory.GetDirectories(state.UserDataDir, "*.userdb"))
+                    {
+                        CopyDirectoryRecursive(d, Path.Combine(backupDir, Path.GetFileName(d)));
+                    }
+                    log("已将个人配置与用户词库备份到桌面: " + backupDir);
+                }
+                catch (Exception ex)
+                {
+                    log("备份个人词库时出现警告: " + ex.Message);
+                }
+            }
+
+            // 3. Remove Scheduled Tasks
+            RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskAutoUpdateName + "\" /F", 8000, Path.GetTempPath());
+            RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskAutoSyncName + "\" /F", 8000, Path.GetTempPath());
+            RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskWarmupName + "\" /F", 8000, Path.GetTempPath());
+            ConfigureWindowsDefenderExclusions(state.RootDir, false, log);
+            log("已移除自动更新、自动同步与开机预热计划任务。");
+
+            // 4. Run Weasel official uninstaller synchronously (/S _?=...) to cleanly unregister Windows TSF IME
+            string weaselUninst = Path.Combine(actualWeaselDir, "uninstall.exe");
+            string weaselSetup = Path.Combine(actualWeaselDir, "WeaselSetup.exe");
+            if (File.Exists(weaselUninst))
+            {
+                log("正在调用小狼毫官方卸载器注销 Windows TSF 输入法服务...");
+                // NSIS _?= runs uninstaller synchronously without async temp copy; must be last param without quotes
+                RunCommandHidden(weaselUninst, "/S _?=" + actualWeaselDir, 45000, Path.GetTempPath());
+                Thread.Sleep(800);
+                StopWeasel(actualWeaselDir, null);
+            }
+            else if (File.Exists(weaselSetup))
+            {
+                log("正在通过 WeaselSetup.exe /u 注销 Windows TSF 输入法服务...");
+                RunCommandHidden(weaselSetup, "/u", 20000, Path.GetTempPath());
+            }
+
+            // 5. Remove Start Menu folders
+            string[] smRoots = new string[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+            };
+            string[] smNames = new string[] { ProductIdentity.StartMenuFolderZh, "小狼毫输入法", "小狼毫輸入法", "Weasel" };
+            foreach (string r in smRoots)
+            {
+                if (string.IsNullOrEmpty(r)) continue;
+                foreach (string n in smNames)
+                {
+                    string dir = Path.Combine(r, n);
+                    DeleteDirectoryForce(dir);
+                }
+            }
+            log("已清理开始菜单快捷方式。");
+
+            // 6. Clean registry keys (HKCU, HKLM 32-bit & 64-bit, Run, Uninstall)
+            TryDeleteRegTree(Registry.CurrentUser, @"Software\Rime");
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, @"SOFTWARE\Rime");
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\Rime");
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, UninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, UninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, ProductIdentity.LegacyUninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, ProductIdentity.LegacyUninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, WeaselUninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, WeaselUninstallRegPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry32, WeaselIfeoKeyPath);
+            TryDeleteRegTreeView(RegistryHive.LocalMachine, RegistryView.Registry64, WeaselIfeoKeyPath);
+            foreach (RegistryView view in new RegistryView[] { RegistryView.Registry32, RegistryView.Registry64 })
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey run = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true))
+                    {
+                        if (run != null) run.DeleteValue("WeaselServer", false);
+                    }
+                }
+                catch { }
+            }
+            try
+            {
+                using (RegistryKey runCu = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (runCu != null)
+                    {
+                        runCu.DeleteValue("WeaselServer", false);
+                        runCu.DeleteValue(CompanionRunValueName, false);
+                    }
+                }
+            }
+            catch { }
+            log("已清理注册表残留项。");
+
+            // 7. Delete WeaselDir & UserDataDir (NEVER touch external cloud SyncDir)
+            DeleteDirectoryForce(actualWeaselDir);
+            DeleteDirectoryForce(state.WeaselDir);
+            string weaselBaseDir = Path.Combine(state.RootDir, "Weasel");
+            DeleteDirectoryForce(weaselBaseDir);
+            DeleteDirectoryForce(state.UserDataDir);
+
+            // If any TSF IME DLLs (e.g. weaselx64.dll) remain locked by Explorer/apps, schedule reboot deletion
+            int pendingRebootCount = 0;
+            pendingRebootCount += ScheduleRebootDeleteRecursive(actualWeaselDir);
+            pendingRebootCount += ScheduleRebootDeleteRecursive(weaselBaseDir);
+            pendingRebootCount += ScheduleRebootDeleteRecursive(state.UserDataDir);
+            if (pendingRebootCount > 0 && !string.IsNullOrWhiteSpace(state.RootDir) && Directory.Exists(state.RootDir))
+            {
+                try { MoveFileEx(state.RootDir.TrimEnd('\\'), null, 0x00000004u); } catch { }
+                log("已清理本地程序与数据目录（有 " + pendingRebootCount + " 个正在被系统占用的输入法 DLL/目录已登记在下次重启时自动清除；外部云同步目录未触动）。");
+            }
+            else
+            {
+                log("已删除小狼毫程序目录与本地用户数据目录（外部云同步目录保持原样未删）。");
+            }
+
+            // Clean temporary weasel logs (both legacy files and rime.weasel log directory)
+            try
+            {
+                string tempRoot = Path.GetTempPath();
+                foreach (string f in Directory.GetFiles(tempRoot, "weasel*"))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+                string rimeLogDir = Path.Combine(tempRoot, "rime.weasel");
+                DeleteDirectoryForce(rimeLogDir);
+            }
+            catch { }
+
+            RefreshShellIcons();
+
+            // 8. Schedule self-deletion only when requested (dialog callers invoke ScheduleSelfCleanup after closing)
+            if (scheduleSelfDelete)
+            {
+                ScheduleSelfCleanup(state.ManagerDir, state.RootDir, log);
+            }
+        }
+
+        private static int ScheduleRebootDeleteRecursive(string dirPath)
+        {
+            if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath)) return 0;
+            const uint MOVEFILE_DELAY_UNTIL_REBOOT = 0x00000004u;
+            int count = 0;
+            try
+            {
+                foreach (string file in Directory.GetFiles(dirPath))
+                {
+                    try
+                    {
+                        File.SetAttributes(file, FileAttributes.Normal);
+                        File.Delete(file);
+                    }
+                    catch
+                    {
+                        if (MoveFileEx(file, null, MOVEFILE_DELAY_UNTIL_REBOOT)) count++;
+                    }
+                }
+                foreach (string sub in Directory.GetDirectories(dirPath))
+                {
+                    count += ScheduleRebootDeleteRecursive(sub);
+                }
+                try
+                {
+                    Directory.Delete(dirPath, false);
+                }
+                catch
+                {
+                    if (MoveFileEx(dirPath, null, MOVEFILE_DELAY_UNTIL_REBOOT)) count++;
+                }
+            }
+            catch { }
+            return count;
+        }
+
+        public static void ScheduleSelfCleanup(string managerDir, string rootDir, Action<string> log)
+        {
+            if (string.IsNullOrWhiteSpace(managerDir)) return;
+            try
+            {
+                string safeMgr = managerDir.TrimEnd('\\');
+                string safeRoot = (rootDir ?? "").TrimEnd('\\');
+                string safeWeasel = string.IsNullOrEmpty(safeRoot) ? "" : Path.Combine(safeRoot, "Weasel");
+                string batPath = Path.Combine(Path.GetTempPath(), "rime-cleanup-" + Guid.NewGuid().ToString("N") + ".cmd");
+
+                // Escape '%' for batch script literal paths while keeping quotes safe for spaces, (), &
+                string escMgr = safeMgr.Replace("%", "%%");
+                string escRoot = safeRoot.Replace("%", "%%");
+                string escWeasel = safeWeasel.Replace("%", "%%");
+
+                var sb = new StringBuilder();
+                sb.AppendLine("@echo off");
+                sb.AppendLine("chcp 65001 >nul");
+                sb.AppendLine("setlocal DisableDelayedExpansion");
+                sb.AppendLine("for /L %%i in (1,1,15) do (");
+                sb.AppendLine("  if exist \"" + escMgr + "\" (");
+                sb.AppendLine("    rd /s /q \"" + escMgr + "\" >nul 2>&1");
+                sb.AppendLine("    if exist \"" + escMgr + "\" ping 127.0.0.1 -n 2 >nul");
+                sb.AppendLine("  )");
+                sb.AppendLine(")");
+                if (!string.IsNullOrEmpty(escWeasel))
+                {
+                    sb.AppendLine("if exist \"" + escWeasel + "\" rd \"" + escWeasel + "\" >nul 2>&1");
+                }
+                if (!string.IsNullOrEmpty(escRoot))
+                {
+                    sb.AppendLine("if exist \"" + escRoot + "\" rd \"" + escRoot + "\" >nul 2>&1");
+                }
+                sb.AppendLine("(goto) 2>nul & del /f /q \"%~f0\"");
+
+                File.WriteAllText(batPath, sb.ToString(), new UTF8Encoding(false));
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c \"" + batPath + "\"",
+                    WorkingDirectory = Path.GetTempPath(),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                Process.Start(psi);
+                if (log != null) log("已安排删除管理中心目录: " + managerDir);
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("清理管理目录时提示: " + ex.Message);
+            }
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+            foreach (string file in Directory.GetFiles(sourceDir))
+            {
+                File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
+            }
+            foreach (string sub in Directory.GetDirectories(sourceDir))
+            {
+                CopyDirectoryRecursive(sub, Path.Combine(destDir, Path.GetFileName(sub)));
+            }
+        }
+
+        private static void DeleteDirectoryForce(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) return;
+            try
+            {
+                foreach (string f in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+                }
+                Directory.Delete(path, true);
+            }
+            catch
+            {
+                RunCommandHidden("cmd.exe", "/c rd /s /q \"" + path + "\"", 15000, Path.GetTempPath());
+            }
+        }
+
+        private static void TryDeleteRegTree(RegistryKey hive, string subKey)
+        {
+            try { hive.DeleteSubKeyTree(subKey, false); } catch { }
+        }
+
+        private static void TryDeleteRegTreeView(RegistryHive hive, RegistryView view, string subKey)
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view))
+                {
+                    baseKey.DeleteSubKeyTree(subKey, false);
+                }
+            }
+            catch { }
+        }
+    }
+}

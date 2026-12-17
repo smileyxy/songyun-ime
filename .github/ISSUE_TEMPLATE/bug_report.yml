@@ -1,0 +1,42 @@
+name: 问题反馈 / Bug Report
+description: 报告安装、候选栏外观、词库更新、同步或桌面助手遇到的问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: suite_version
+    attributes:
+      label: 松韵输入套件版本 (SongYun Version)
+      description: 可在「维护与卸载 -> 关于与开源许可」或文件名查看
+      placeholder: "v1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: installer_mode
+    attributes:
+      label: 安装来源
+      options:
+        - 在线安装版 (SongYun-Setup-Online)
+        - 离线完整版 (SongYun-Setup-Offline)
+        - 源码自编译
+    validations:
+      required: true
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows 版本与缩放比例
+      placeholder: "Windows 11 24H2 (125% / 150% DPI)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请描述期望行为、实际现象以及复现方式
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或配置信息（注意：请先脱敏移除 WebDAV 账号等隐私信息）
+      render: text

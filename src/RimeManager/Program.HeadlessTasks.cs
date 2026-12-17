@@ -1,0 +1,641 @@
+// Background CLI tasks for SongYun Manager: warmup, config apply, auto-update, sync, upgrade, and uninstall.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Reflection;
+using System.Runtime;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RimeWeaselSuite
+{
+    internal static partial class ManagerProgram
+    {
+        private static void WriteLogFile(InstalledState state, string fileName, string content)
+        {
+            try
+            {
+                string logDir = Path.Combine(state.ManagerDir, "logs");
+                if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, fileName);
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 262144)
+                {
+                    try { File.Delete(logPath); } catch { }
+                }
+                File.AppendAllText(
+                    logPath,
+                    "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "]\r\n" + content + "\r\n\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static int RunHeadlessWarmup(InstalledState state)
+        {
+            var sb = new StringBuilder();
+            Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
+            try
+            {
+                if (state.WarmupCache)
+                {
+                    double mb, sec;
+                    SystemIntegration.WarmupRimeCache(state, log, out mb, out sec);
+                }
+                else
+                {
+                    log("已跳过内存预热 (WarmupCache=false)。");
+                }
+
+                if (state.HighPriorityServer)
+                {
+                    int boosted = 0;
+                    for (int attempt = 0; attempt < 10; attempt++)
+                    {
+                        boosted = SystemIntegration.BoostWeaselServerPriority(null);
+                        if (boosted > 0) break;
+                        Thread.Sleep(300);
+                    }
+                    SystemIntegration.BoostWeaselServerPriority(log);
+                }
+                else
+                {
+                    log("已跳过服务进程提权 (HighPriorityServer=false)。");
+                }
+
+                WriteLogFile(state, "warmup.log", sb.ToString());
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("预热异常: " + ex.Message);
+                WriteLogFile(state, "warmup.log", sb.ToString());
+                return 1;
+            }
+        }
+
+        private static int RunApplyConfig(InstalledState state, string statePath)
+        {
+            try
+            {
+                state.ConfigSchemaVersion = 8;
+                state.EnginePipelineMode = InstalledState.SanitizeEnginePipelineMode(state.EnginePipelineMode);
+                state.DictScale = InstalledState.SanitizeDictScale(state.DictScale);
+                state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
+                state.NormalizeQuickTools();
+                state.PerfProfile = state.DetectPerfProfile();
+                ConfigGenerator.ApplyAllCustomConfigs(state);
+                JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                if (SystemIntegration.IsAdministrator())
+                {
+                    SystemIntegration.SetWeaselServerIfeoPriority(state.HighPriorityServer, null);
+                }
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                SystemIntegration.SetLogonWarmupTask(selfExe, state.WarmupCache || state.HighPriorityServer, null);
+                bool deployed = SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, null);
+                if (deployed)
+                {
+                    SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null);
+                }
+                else if (state.HighPriorityServer)
+                {
+                    SystemIntegration.BoostWeaselServerPriority(null);
+                }
+                if (state.WarmupCache)
+                {
+                    double mb, sec;
+                    SystemIntegration.WarmupRimeCache(state, null, out mb, out sec);
+                }
+                return deployed ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.ToString());
+                return 1;
+            }
+        }
+
+        private static int RunHeadlessAutoUpdate(InstalledState state, string statePath)
+        {
+            var sb = new StringBuilder();
+            Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
+            try
+            {
+                bool changed;
+                string newerWeaselVersion;
+                string newerWeaselUrl;
+                long newerWeaselSize;
+                UpdateDictsAndModel(state, statePath, false, null, log, out changed, out newerWeaselVersion, out newerWeaselUrl, out newerWeaselSize);
+
+                if (!string.IsNullOrEmpty(newerWeaselVersion))
+                {
+                    ShowWeaselUpdateBalloon(state, newerWeaselVersion);
+                }
+
+                WriteLogFile(state, "auto-update.log", sb.ToString());
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("自动更新异常: " + ex.Message);
+                WriteLogFile(state, "auto-update.log", sb.ToString());
+                return 1;
+            }
+        }
+
+        private static void ShowWeaselUpdateBalloon(InstalledState state, string newVersion)
+        {
+            Icon appIcon = null;
+            try
+            {
+                appIcon = SystemIntegration.LoadOwnSmallAppIcon();
+                using (var ni = new NotifyIcon())
+                {
+                    bool done = false;
+                    ni.Icon = appIcon ?? SystemIcons.Information;
+                    ni.Text = ProductIdentity.ManagerTitleZh;
+                    ni.Visible = true;
+                    ni.BalloonTipTitle = "小狼毫引擎发现新版本 " + newVersion;
+                    ni.BalloonTipText = "点击此处打开「" + ProductIdentity.ManagerTitleZh + "」一键升级到 " + newVersion + "，当前不打断输入。";
+                    ni.BalloonTipClicked += delegate
+                    {
+                        done = true;
+                        try
+                        {
+                            string exe = Assembly.GetExecutingAssembly().Location;
+                            Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });
+                        }
+                        catch { }
+                    };
+                    ni.BalloonTipClosed += delegate { done = true; };
+                    ni.ShowBalloonTip(8000);
+
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(8);
+                    while (!done && DateTime.UtcNow < deadline)
+                    {
+                        Application.DoEvents();
+                        Thread.Sleep(50);
+                    }
+                    ni.Visible = false;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (appIcon != null) { try { appIcon.Dispose(); } catch { } }
+            }
+        }
+
+        private static int RunHeadlessAutoSync(InstalledState state, string statePath)
+        {
+            var sb = new StringBuilder();
+            Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
+            try
+            {
+                string mode = InstalledState.SanitizeSyncMode(state.SyncMode, state.SyncDir);
+                if (mode == "local")
+                {
+                    log("当前为纯本地模式，跳过本次定时同步。");
+                    WriteLogFile(state, "auto-sync.log", sb.ToString());
+                    return 0;
+                }
+
+                if (mode == "webdav")
+                {
+                    if (string.IsNullOrWhiteSpace(state.WebDavUrl))
+                    {
+                        log("WebDAV 服务器地址为空，跳过本次定时同步。");
+                        WriteLogFile(state, "auto-sync.log", sb.ToString());
+                        return 0;
+                    }
+                    string summary;
+                    bool okDav = WebDavSyncClient.ExecuteFullWebDavSync(state, log, out summary);
+                    if (okDav)
+                    {
+                        state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                    }
+                    WriteLogFile(state, "auto-sync.log", sb.ToString());
+                    return okDav ? 0 : 1;
+                }
+
+                if (string.IsNullOrWhiteSpace(state.SyncDir))
+                {
+                    log("未配置本地云同步目录，跳过本次定时同步。");
+                    WriteLogFile(state, "auto-sync.log", sb.ToString());
+                    return 0;
+                }
+                CloudSyncDetector.PinCloudFolderLocally(state.SyncDir, log);
+                ConfigGenerator.WriteInstallationYaml(state.UserDataDir, state.InstallationId, state.SyncDir, state.WeaselVersion);
+                bool ok = SystemIntegration.SyncWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                if (ok)
+                {
+                    state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                }
+                WriteLogFile(state, "auto-sync.log", sb.ToString());
+                return ok ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("自动同步异常: " + ex.Message);
+                WriteLogFile(state, "auto-sync.log", sb.ToString());
+                return 1;
+            }
+        }
+
+        public static void UpdateDictsAndModel(
+            InstalledState state,
+            string statePath,
+            bool forceUpdate,
+            Action<int, string> progress,
+            Action<string> log,
+            out bool anyUpdated,
+            out string newerWeaselVersion,
+            out string newerWeaselUrl,
+            out long newerWeaselSize)
+        {
+            string unusedSha;
+            UpdateDictsAndModel(state, statePath, forceUpdate, progress, log, out anyUpdated, out newerWeaselVersion, out newerWeaselUrl, out newerWeaselSize, out unusedSha);
+        }
+
+        public static void UpdateDictsAndModel(
+            InstalledState state,
+            string statePath,
+            bool forceUpdate,
+            Action<int, string> progress,
+            Action<string> log,
+            out bool anyUpdated,
+            out string newerWeaselVersion,
+            out string newerWeaselUrl,
+            out long newerWeaselSize,
+            out string newerWeaselSha256)
+        {
+            anyUpdated = false;
+            newerWeaselVersion = "";
+            newerWeaselUrl = "";
+            newerWeaselSize = 0;
+            newerWeaselSha256 = "";
+
+            if (progress != null) progress(5, "正在检查上游版本信息...");
+            UpstreamSnapshot snap = UpstreamClient.CheckLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
+
+            if (!snap.WeaselChecked && !snap.RimeIceChecked && !snap.GramChecked)
+            {
+                if (log != null) log("所有上游版本检查均未成功，请检查网络连接或在下载通道中配置自定义镜像。");
+                if (progress != null) progress(0, "检查失败：无法连接上游服务器，请检查网络");
+                return;
+            }
+
+            if (snap.WeaselChecked && !string.IsNullOrEmpty(snap.WeaselVersion) &&
+                SystemIntegration.CompareVersions(snap.WeaselVersion, state.WeaselVersion) > 0)
+            {
+                newerWeaselVersion = snap.WeaselVersion;
+                newerWeaselUrl = snap.WeaselUrl;
+                newerWeaselSize = snap.WeaselSize;
+                newerWeaselSha256 = snap.WeaselSha256;
+                if (log != null) log("发现小狼毫程序新版本: " + newerWeaselVersion + "（当前: " + state.WeaselVersion + "）");
+            }
+            else if (snap.WeaselChecked)
+            {
+                if (log != null) log("小狼毫程序已是最新 (" + (string.IsNullOrEmpty(state.WeaselVersion) ? snap.WeaselVersion : state.WeaselVersion) + ")。");
+            }
+
+            string stageDir = Path.Combine(Path.GetTempPath(), "rime-update-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stageDir);
+
+            try
+            {
+                bool needIce = snap.RimeIceChecked && (forceUpdate || !string.Equals(snap.RimeIceSha, state.RimeIceSha, StringComparison.OrdinalIgnoreCase));
+                bool needGram = snap.GramChecked && (forceUpdate || !string.Equals(snap.GramUpdatedAt, state.GramUpdatedAt, StringComparison.OrdinalIgnoreCase) || snap.GramSize != state.GramSize);
+
+                string iceZip = Path.Combine(stageDir, "rime-ice.zip");
+                string gramFile = Path.Combine(stageDir, "wanxiang-lts-zh-hans.gram");
+                bool downloadedIce = false;
+                bool downloadedGram = false;
+
+                if (needIce)
+                {
+                    if (progress != null) progress(20, "正在下载雾凇拼音最新词库 (" + snap.RimeIceSha + ")...");
+                    if (log != null) log("开始下载雾凇拼音 (" + snap.RimeIceSha + ")...");
+                    downloadedIce = UpstreamClient.DownloadFileWithFallback(
+                        snap.RimeIceUrl,
+                        iceZip,
+                        0,
+                        state.MirrorMode,
+                        state.CustomMirrorPrefix,
+                        delegate(long r, long t)
+                        {
+                            if (progress != null)
+                            {
+                                int pct = (t > 0)
+                                    ? (20 + (int)(25.0 * r / t))
+                                    : Math.Min(44, 20 + (int)(r / 1048576.0));
+                                progress(Math.Min(45, pct), string.Format("正在下载雾凇拼音... {0:F1} MB", r / 1048576.0));
+                            }
+                        },
+                        log,
+                        PayloadArchive.ValidateRimeIceZip);
+                    if (!downloadedIce && log != null) log("雾凇拼音下载失败，保留当前版本。");
+                }
+                else if (snap.RimeIceChecked)
+                {
+                    if (log != null) log("雾凇拼音已是最新 (" + state.RimeIceSha + ")。");
+                }
+                else
+                {
+                    if (log != null) log("未能联网获取雾凇拼音版本信息，已跳过。");
+                }
+
+                if (needGram)
+                {
+                    if (progress != null) progress(50, "正在下载万象 LTS 语法模型...");
+                    if (log != null) log("开始下载万象语法模型 (wanxiang-lts-zh-hans.gram)...");
+                    downloadedGram = UpstreamClient.DownloadFileWithFallback(
+                        snap.GramUrl,
+                        gramFile,
+                        snap.GramSize,
+                        state.MirrorMode,
+                        state.CustomMirrorPrefix,
+                        delegate(long r, long t)
+                        {
+                            if (progress != null && t > 0)
+                            {
+                                int pct = 50 + (int)(35.0 * r / t);
+                                progress(Math.Min(85, pct), string.Format("正在下载万象语法模型... {0:F1} / {1:F1} MB", r / 1048576.0, t / 1048576.0));
+                            }
+                        },
+                        log,
+                        delegate(string p) { return new FileInfo(p).Length > 10L * 1024 * 1024; },
+                        snap.GramSha256);
+                    if (!downloadedGram && log != null) log("万象语法模型下载失败，保留当前版本。");
+                }
+                else if (snap.GramChecked)
+                {
+                    if (log != null) log("万象语法模型已是最新 (" + state.GramUpdatedAt + ")。");
+                }
+                else
+                {
+                    if (log != null) log("未能联网获取万象语法模型信息，已跳过。");
+                }
+
+                if (downloadedIce || downloadedGram)
+                {
+                    if (progress != null) progress(88, "正在安全写入 UserData（严格保留个人配置与词库）...");
+                    bool stoppedWeasel = false;
+                    try
+                    {
+                        SystemIntegration.StopWeasel(state.WeaselDir, log);
+                        stoppedWeasel = true;
+
+                        if (downloadedIce)
+                        {
+                            int extracted = PayloadArchive.ExtractRimeIceZipProtected(iceZip, state.UserDataDir, log);
+                            if (log != null) log("雾凇拼音已安全更新（更新 " + extracted + " 个文件，个人配置与 userdb 已跳过保护）。");
+                            state.RimeIceSha = snap.RimeIceSha;
+                            state.RimeIceDate = snap.RimeIceDate;
+                            anyUpdated = true;
+                        }
+
+                        if (downloadedGram)
+                        {
+                            string destGram = Path.Combine(state.UserDataDir, "wanxiang-lts-zh-hans.gram");
+                            SystemIntegration.SafeReplaceLargeFile(gramFile, destGram);
+                            if (log != null) log("万象语法模型已安全替换至最新 LTS 版本。");
+                            state.GramUpdatedAt = snap.GramUpdatedAt;
+                            state.GramSize = snap.GramSize;
+                            anyUpdated = true;
+                        }
+
+                        ConfigGenerator.ApplyAllCustomConfigs(state);
+                        state.LastUpdateUtc = DateTime.UtcNow.ToString("o");
+                        JsonHelper.SaveStatePreservingCompanion(statePath, state);
+
+                        if (progress != null) progress(94, "正在重新部署小狼毫...");
+                        SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                        stoppedWeasel = false;
+                        if (state.HighPriorityServer) SystemIntegration.BoostWeaselServerPriority(log);
+                        if (state.WarmupCache)
+                        {
+                            double mb, sec;
+                            SystemIntegration.WarmupRimeCache(state, log, out mb, out sec);
+                        }
+                    }
+                    catch
+                    {
+                        if (stoppedWeasel)
+                        {
+                            try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, log); } catch { }
+                        }
+                        throw;
+                    }
+                }
+                else
+                {
+                    state.LastUpdateUtc = DateTime.UtcNow.ToString("o");
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                }
+
+                bool partialCheckFailure = !snap.WeaselChecked || !snap.RimeIceChecked || !snap.GramChecked;
+                if (progress != null)
+                {
+                    if (anyUpdated) progress(100, "更新并重新部署完成");
+                    else if ((needIce && !downloadedIce) || (needGram && !downloadedGram)) progress(100, "部分组件下载失败，已保留原版本（详见日志）");
+                    else if (partialCheckFailure) progress(100, "检查完成（部分上游接口暂不可达，详见日志）");
+                    else progress(100, "检查完成，当前已是最新");
+                }
+            }
+            finally
+            {
+                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        }
+
+        private static int PerformWeaselUpgradeElevated(InstalledState state, string statePath, string installerPath, string newVer)
+        {
+            bool stoppedWeasel = false;
+            try
+            {
+                if (!File.Exists(installerPath)) return 2;
+                SystemIntegration.StopWeasel(state.WeaselDir, null);
+                stoppedWeasel = true;
+
+                string weaselBaseDir = Path.Combine(state.RootDir, "Weasel");
+                SystemIntegration.PrepareWeaselInstallDirRegistry(weaselBaseDir);
+
+                // NSIS /D= MUST be last parameter without quotes
+                int code = SystemIntegration.RunCommandHidden(installerPath, "/S /D=" + weaselBaseDir, 150000);
+                if (code == 0)
+                {
+                    state.WeaselDir = SystemIntegration.ResolveWeaselDir(weaselBaseDir, state.RootDir);
+                    string setupExe = Path.Combine(state.WeaselDir, "WeaselSetup.exe");
+                    if (File.Exists(setupExe))
+                    {
+                        // WeaselSetup.cpp matches raw lpCmdLine prefix L"/userdir:" verbatim (spaces preserved); quotes break matching and pop up CustomInstall GUI
+                        SystemIntegration.RunCommandHidden(setupExe, "/userdir:" + state.UserDataDir, 15000, state.WeaselDir);
+                    }
+                    // Always lock exact RimeUserDir AFTER WeaselSetup to avoid path-with-spaces truncation
+                    SystemIntegration.SetRimeUserDirRegistry(state.UserDataDir);
+                    SystemIntegration.GrantUserWritePermissions(state.UserDataDir, null);
+                    SystemIntegration.GrantUserWritePermissions(state.ManagerDir, null);
+                    if (!string.IsNullOrEmpty(newVer)) state.WeaselVersion = newVer;
+                    SystemIntegration.SetupStartMenuShortcuts(state);
+                    SystemIntegration.RegisterCleanUninstall(state);
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                    SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, null);
+                    stoppedWeasel = false;
+                }
+                else if (stoppedWeasel)
+                {
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null); } catch { }
+                    stoppedWeasel = false;
+                }
+                try { File.Delete(installerPath); } catch { }
+                return code;
+            }
+            catch
+            {
+                if (stoppedWeasel)
+                {
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null); } catch { }
+                }
+                return 1;
+            }
+        }
+
+        private static void RunUninstallProgressDialog(InstalledState state, bool backupToDesktop)
+        {
+            bool uninstallCompleted = false;
+            ThemePalette palette = ThemePalette.Resolve(state != null ? state.UiThemeMode : "auto");
+            using (var form = new Form())
+            {
+                form.SuspendLayout();
+                form.Text = "正在彻底卸载" + ProductIdentity.SuiteNameZh;
+                form.ClientSize = new Size(520, 306);
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.MaximizeBox = false;
+                form.MinimizeBox = false;
+                form.Font = new Font("Microsoft YaHei UI", 9.5f);
+                AppIconHelper.Attach(form);
+
+                var lbl = new Label
+                {
+                    Text = "正在注销输入法服务并彻底清理程序、配置、注册表与计划任务...",
+                    Location = new Point(18, 16),
+                    Size = new Size(484, 22),
+                    AutoEllipsis = true
+                };
+                var cardLog = new ModernCard
+                {
+                    Location = new Point(18, 44),
+                    Size = new Size(484, 198),
+                    Padding = new Padding(10)
+                };
+                var box = new TextBox
+                {
+                    Dock = DockStyle.Fill,
+                    Multiline = true,
+                    ReadOnly = true,
+                    BorderStyle = BorderStyle.None,
+                    ScrollBars = ScrollBars.Vertical,
+                    Font = UiDraw.CreateMonoFont(9f, FontStyle.Regular),
+                    Tag = "log"
+                };
+                cardLog.Controls.Add(box);
+
+                var btnDone = new ModernButton
+                {
+                    Text = "完成并退出",
+                    Variant = ModernButtonVariant.Primary,
+                    Location = new Point(386, 254),
+                    Size = new Size(116, 36),
+                    Enabled = false
+                };
+                btnDone.Click += delegate { form.Close(); };
+
+                form.FormClosing += delegate(object s, FormClosingEventArgs ev)
+                {
+                    if (!uninstallCompleted)
+                    {
+                        ev.Cancel = true;
+                    }
+                };
+
+                form.Controls.Add(lbl);
+                form.Controls.Add(cardLog);
+                form.Controls.Add(btnDone);
+                form.AutoScaleDimensions = new SizeF(96F, 96F);
+                form.AutoScaleMode = AutoScaleMode.Dpi;
+                form.ResumeLayout(false);
+                form.PerformLayout();
+
+                UiDraw.ApplyThemeTree(form, palette);
+                form.HandleCreated += delegate { DwmHelper.ApplyDarkTitleBar(form, palette.IsDark); };
+
+                form.Shown += delegate
+                {
+                    var t = new Thread(delegate()
+                    {
+                        Action<string> appendLog = delegate(string msg)
+                        {
+                            try
+                            {
+                                if (!form.IsDisposed && form.IsHandleCreated)
+                                {
+                                    form.BeginInvoke((MethodInvoker)delegate
+                                    {
+                                        box.AppendText("• " + msg + "\r\n");
+                                    });
+                                }
+                            }
+                            catch { }
+                        };
+
+                        try
+                        {
+                            // Defer self-delete until AFTER this dialog closes so RimeManager.exe is unlocked
+                            SystemIntegration.ExecuteCleanUninstall(state, backupToDesktop, false, appendLog);
+                        }
+                        catch (Exception ex)
+                        {
+                            appendLog("清理过程中出现异常: " + ex.Message);
+                        }
+                        finally
+                        {
+                            uninstallCompleted = true;
+                        }
+
+                        try
+                        {
+                            if (!form.IsDisposed && form.IsHandleCreated)
+                            {
+                                form.BeginInvoke((MethodInvoker)delegate
+                                {
+                                    lbl.Text = "卸载完成：所有本地残留已清理完毕（外部云同步目录未触动）。";
+                                    box.AppendText("\r\n全部清理已完成！点击「完成并退出」后将自动清除管理中心自身目录。\r\n");
+                                    btnDone.Enabled = true;
+                                });
+                            }
+                        }
+                        catch { }
+                    });
+                    t.IsBackground = true;
+                    t.Start();
+                };
+
+                form.ShowDialog();
+            }
+
+            if (uninstallCompleted)
+            {
+                SystemIntegration.ScheduleSelfCleanup(state.ManagerDir, state.RootDir, null);
+            }
+        }
+    }
+}

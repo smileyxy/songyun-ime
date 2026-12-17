@@ -1,0 +1,1178 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RimeWeaselSuite
+{
+    internal sealed partial class MainForm : Form
+    {
+        private void OnCheckAndUpdateClick(object sender, EventArgs e)
+        {
+            if (!TryBeginBusy()) return;
+            _state.CustomMirrorPrefix = _txtCustomMirror.Text.Trim();
+            try { SaveStateSafe(); } catch { }
+
+            _btnUpgradeWeasel.Visible = false;
+            SetUpdateStatusPill("检查中...", "正在并发检查小狼毫、雾凇词库与万象语法模型...", 1);
+            _txtLog.Clear();
+            SetLogDrawerVisible(true);
+            SetProgress(2, "开始检查更新...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool updated;
+                    string newVer, newUrl, newSha256;
+                    long newSize;
+                    ManagerProgram.UpdateDictsAndModel(
+                        _state,
+                        _statePath,
+                        false,
+                        SetProgress,
+                        AppendLog,
+                        out updated,
+                        out newVer,
+                        out newUrl,
+                        out newSize,
+                        out newSha256);
+
+                    SuiteReleaseInfo suiteInfo = UpstreamClient.CheckSuiteLatest(_state.MirrorMode, _state.CustomMirrorPrefix, null);
+                    if (suiteInfo.Checked && !string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
+                        SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0)
+                    {
+                        AppendLog(string.Format("提示：发现{0}新版本 v{1}（当前 v{2}），可前往发布页下载更新：{3}",
+                            ProductIdentity.SuiteNameZh, suiteInfo.LatestVersion, ProductIdentity.SuiteVersion, suiteInfo.ReleaseUrl));
+                    }
+
+                    SafeUi(delegate
+                    {
+                        RefreshOverviewLabels();
+                        if (!string.IsNullOrEmpty(newVer) && !string.IsNullOrEmpty(newUrl))
+                        {
+                            _pendingWeaselVersion = newVer;
+                            _pendingWeaselUrl = newUrl;
+                            _pendingWeaselSize = newSize;
+                            _pendingWeaselSha256 = newSha256 ?? "";
+                            _btnUpgradeWeasel.Text = "升级 " + newVer;
+                            _btnUpgradeWeasel.Visible = true;
+                            SetUpdateStatusPill("发现新版 " + newVer, "检测到小狼毫本体可升级至 " + newVer, 2);
+                            ShowToast("发现新版小狼毫 " + newVer, false);
+                        }
+                        else if (updated)
+                        {
+                            SetUpdateStatusPill("已更新", "词库与模型已更新并部署完成", 0);
+                            ShowToast("词库与模型已更新并部署完成", false);
+                        }
+                        else
+                        {
+                            SetUpdateStatusPill("已是最新", "当前词库与语法模型均为最新", 0);
+                            ShowToast("当前已是最新词库与模型", false);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("更新过程中出现错误: " + ex.Message);
+                    SetProgress(0, "更新出现异常，请查看日志");
+                    SafeUi(delegate
+                    {
+                        SetUpdateStatusPill("检查异常", "更新出错：" + ex.Message, 3);
+                        ShowToast("更新出错：" + ex.Message, true);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnUpgradeWeaselClick(object sender, EventArgs e)
+        {
+            if (string.IsNullOrEmpty(_pendingWeaselUrl)) return;
+            if (!TryBeginBusy()) return;
+            _state.CustomMirrorPrefix = _txtCustomMirror.Text.Trim();
+            SetLogDrawerVisible(true);
+            SetProgress(10, "正在下载小狼毫安装程序 " + _pendingWeaselVersion + "...");
+
+            var t = new Thread(delegate()
+            {
+                string safeVer = System.Text.RegularExpressions.Regex.Replace(_pendingWeaselVersion ?? "latest", @"[^A-Za-z0-9._\-]", "");
+                if (string.IsNullOrEmpty(safeVer)) safeVer = "latest";
+                string tmpInstaller = Path.Combine(Path.GetTempPath(), "weasel-upgrade-" + safeVer + "-" + Guid.NewGuid().ToString("N") + ".exe");
+                try
+                {
+                    bool ok = UpstreamClient.DownloadFileWithFallback(
+                        _pendingWeaselUrl,
+                        tmpInstaller,
+                        _pendingWeaselSize,
+                        _state.MirrorMode,
+                        _state.CustomMirrorPrefix,
+                        delegate(long r, long tot)
+                        {
+                            if (tot > 0) SetProgress(10 + (int)(70.0 * r / tot), string.Format("下载小狼毫... {0:F1}/{1:F1} MB", r / 1048576.0, tot / 1048576.0));
+                        },
+                        AppendLog,
+                        PayloadArchive.ValidatePeExecutable,
+                        _pendingWeaselSha256);
+
+                    if (!ok)
+                    {
+                        AppendLog("小狼毫新版本下载失败。");
+                        SetProgress(0, "小狼毫新版本下载失败");
+                        SafeUi(delegate { ShowToast("小狼毫新版本下载失败", true); });
+                        return;
+                    }
+
+                    SetProgress(85, "请在 UAC 弹窗中允许管理员权限以完成小狼毫升级...");
+                    int code = ManagerProgram.RelaunchElevated("--upgrade-weasel \"" + tmpInstaller + "\" \"" + _pendingWeaselVersion + "\"");
+                    SafeUi(delegate
+                    {
+                        if (code == 0)
+                        {
+                            InstalledState diskState = JsonHelper.LoadState(_statePath);
+                            if (diskState != null && !string.IsNullOrEmpty(diskState.WeaselDir))
+                            {
+                                _state.WeaselDir = diskState.WeaselDir;
+                            }
+                            _state.WeaselVersion = _pendingWeaselVersion;
+                            RefreshOverviewLabels();
+                            _btnUpgradeWeasel.Visible = false;
+                            SetUpdateStatusPill("已是最新", "小狼毫已升级到 " + _pendingWeaselVersion, 0);
+                            SetProgress(100, "小狼毫本体已升级到 " + _pendingWeaselVersion);
+                            AppendLog("小狼毫本体升级完成并已保留全部配置与词库。");
+                            ShowToast("小狼毫本体已升级到 " + _pendingWeaselVersion, false);
+                            UpdateSidebarEngineStatusAsync();
+                        }
+                        else
+                        {
+                            SetProgress(0, "小狼毫升级未完成");
+                            AppendLog("小狼毫升级退出码: " + code);
+                            ShowToast("小狼毫升级未完成 (" + code + ")", true);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("升级小狼毫异常: " + ex.Message);
+                    SetProgress(0, "小狼毫升级异常");
+                    SafeUi(delegate { ShowToast("小狼毫升级异常：" + ex.Message, true); });
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpInstaller)) File.Delete(tmpInstaller); } catch { }
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private bool ApplyScheduledTaskWithFallback(string taskName, string whichArg, string taskArgs, bool weekly, bool enable, string triggerTimeHHmm)
+        {
+            string exePath = Assembly.GetExecutingAssembly().Location;
+            bool ok = SystemIntegration.SetScheduledTask(taskName, exePath, taskArgs, weekly, enable, triggerTimeHHmm, AppendLog);
+            if (!ok && !SystemIntegration.IsAdministrator())
+            {
+                AppendLog("当前权限不足以修改由管理员创建的计划任务，正在尝试提权修改...");
+                string argStr = "--set-task " + whichArg + " " + (enable ? "on" : "off");
+                if (string.Equals(whichArg, "sync", StringComparison.OrdinalIgnoreCase) && enable)
+                {
+                    argStr += " " + InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "21:00");
+                }
+                int code = ManagerProgram.RelaunchElevated(argStr);
+                ok = (code == 0);
+                AppendLog(ok ? "已提权更新计划任务状态。" : "提权修改计划任务已取消或失败 (" + code + ")。");
+            }
+            return ok;
+        }
+
+        private void OnWeeklyTaskChanged(object sender, EventArgs e)
+        {
+            if (_suppressTaskEvents) return;
+            bool target = _chkWeeklyAutoUpdate.Checked;
+            if (!TryBeginBusy())
+            {
+                _suppressTaskEvents = true;
+                try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
+                finally { _suppressTaskEvents = false; }
+                return;
+            }
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool ok = ApplyScheduledTaskWithFallback(
+                        SystemIntegration.TaskAutoUpdateName,
+                        "update",
+                        "--auto-update",
+                        true,
+                        target,
+                        "12:30");
+
+                    if (ok)
+                    {
+                        _state.AutoUpdateWeekly = target;
+                        try { SaveStateSafe(); } catch { }
+                        SafeUi(delegate
+                        {
+                            ShowToast(target ? "已开启每周自动更新任务" : "已关闭每周自动更新任务", false);
+                        });
+                    }
+                    else
+                    {
+                        SafeUi(delegate
+                        {
+                            _suppressTaskEvents = true;
+                            try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
+                            finally { _suppressTaskEvents = false; }
+                            MessageBox.Show(
+                                "修改「每周自动更新」计划任务未完成（可能需要管理员权限）。",
+                                ProductIdentity.ManagerTitleZh,
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning);
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("修改每周自动更新任务异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        _suppressTaskEvents = true;
+                        try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
+                        finally { _suppressTaskEvents = false; }
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnMirrorChanged(object sender, EventArgs e)
+        {
+            if (_suppressMirrorEvents || _segMirrorMode == null) return;
+            if (_segMirrorMode.SelectedIndex == 1) _state.MirrorMode = "github";
+            else if (_segMirrorMode.SelectedIndex == 2) _state.MirrorMode = "custom";
+            else _state.MirrorMode = "auto";
+            if (_lblMirrorSub != null) _lblMirrorSub.Text = GetMirrorModeSubtitle(_state.MirrorMode);
+            bool showCustom = (_state.MirrorMode == "custom");
+            if (_lblCustomMirror != null) _lblCustomMirror.Visible = showCustom;
+            if (_txtCustomMirror != null) _txtCustomMirror.Visible = showCustom;
+            LayoutActivePage();
+            try { SaveStateSafe(); } catch { }
+        }
+
+        private void RunDeployAsync()
+        {
+            if (!TryBeginBusy()) return;
+            SetProgress(30, "正在重新部署小狼毫...");
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                    if (ok)
+                    {
+                        SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                    }
+                    else if (_state.HighPriorityServer)
+                    {
+                        SystemIntegration.BoostWeaselServerPriority(AppendLog);
+                    }
+                    if (_state.WarmupCache)
+                    {
+                        double mb, sec;
+                        SystemIntegration.WarmupRimeCache(_state, AppendLog, out mb, out sec);
+                    }
+                    SafeUi(delegate
+                    {
+                        SetProgress(100, ok ? "重新部署成功" : "重新部署完成（请查看日志）");
+                        ShowToast(ok ? "小狼毫已重新部署并重启服务" : "重新部署返回异常，请检查日志", !ok);
+                        UpdateSidebarEngineStatusAsync();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("重新部署异常: " + ex.Message);
+                    SetProgress(0, "重新部署出现异常");
+                    SafeUi(delegate { ShowToast("重新部署出现异常", true); });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void SaveAllConfigAndDeployAsync(bool fromPerfTab)
+        {
+            if (!TryBeginBusy()) return;
+
+            _state.ConfigSchemaVersion = 8;
+            if (_pageBuilt[2])
+            {
+                _state.ThemePreset = InstalledState.SanitizeThemePreset(_selectedSkinId);
+                _state.LabelFormatStyle = (_segLabelFmt != null && _segLabelFmt.SelectedIndex == 0) ? "nodot" : "dot";
+                _state.HoverType = (_segHoverType != null && _segHoverType.SelectedIndex == 1) ? "hilite"
+                    : ((_segHoverType != null && _segHoverType.SelectedIndex == 2) ? "none" : "semi_hilite");
+                _state.HorizontalLayout = _segHorizontal.SelectedIndex != 1;
+                _state.PageSize = _segPageSize.SelectedIndex == 1 ? 7 : (_segPageSize.SelectedIndex == 2 ? 9 : 5);
+                _state.FontPoint = _sldFontPoint.Value;
+                _state.CornerRadius = _sldCornerRadius.Value;
+                _state.ShadowRadius = _sldShadowRadius.Value;
+                _state.PaddingPreset = (_segPaddingPreset != null && _segPaddingPreset.SelectedIndex >= 0 && _segPaddingPreset.SelectedIndex < PaddingPresets.Length)
+                    ? PaddingPresets[_segPaddingPreset.SelectedIndex] : "balanced";
+                _state.InlinePreedit = _chkInlinePreedit.Checked;
+                _state.EmojiEnabled = _chkEmoji.Checked;
+            }
+
+            if (_pageBuilt[3])
+            {
+                _state.ShiftLeftAction = (_cmbShiftL.SelectedIndex >= 0 && _cmbShiftL.SelectedIndex < ShiftActions.Length)
+                    ? ShiftActions[_cmbShiftL.SelectedIndex] : "commit_code";
+                _state.ShiftRightAction = (_cmbShiftR.SelectedIndex >= 0 && _cmbShiftR.SelectedIndex < ShiftActions.Length)
+                    ? ShiftActions[_cmbShiftR.SelectedIndex] : "noop";
+                _state.CapsLockAction = (_cmbCapsLock.SelectedIndex >= 0 && _cmbCapsLock.SelectedIndex < CapsActions.Length)
+                    ? CapsActions[_cmbCapsLock.SelectedIndex] : "clear";
+                _state.AsciiTipStyle = (_segAsciiTipStyle != null && _segAsciiTipStyle.SelectedIndex >= 0 && _segAsciiTipStyle.SelectedIndex < AsciiTipStyles.Length)
+                    ? AsciiTipStyles[_segAsciiTipStyle.SelectedIndex] : "bilingual";
+                _state.AsciiTipDurationMs = _sldAsciiTipDuration != null
+                    ? InstalledState.SanitizeAsciiTipDurationMs(_sldAsciiTipDuration.Value)
+                    : InstalledState.SanitizeAsciiTipDurationMs(_state.AsciiTipDurationMs);
+
+                _state.TerminalAsciiMode = _cardAppPresets[0] != null && _cardAppPresets[0].Selected;
+                _state.EditorAsciiMode = _cardAppPresets[1] != null && _cardAppPresets[1].Selected;
+                _state.RemoteAsciiMode = _cardAppPresets[2] != null && _cardAppPresets[2].Selected;
+                _state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(_pendingCustomApps);
+            }
+
+            if (_pageBuilt[1])
+            {
+                _state.EnginePipelineMode = (_segEnginePipeline != null && _segEnginePipeline.SelectedIndex == 1) ? "cpp" : "fast";
+                _state.DictScale = (_segDictScale != null && _segDictScale.SelectedIndex == 1) ? "slim" : "full";
+                _state.RadicalLookupEnabled = _chkRadicalLookup != null ? _chkRadicalLookup.Checked : _state.RadicalLookupEnabled;
+                _state.TraditionalizeEnabled = _chkTraditionalize != null ? _chkTraditionalize.Checked : _state.TraditionalizeEnabled;
+                _state.DisableSuperAbbrev = _chkSuperAbbrev != null ? !_chkSuperAbbrev.Checked : _state.DisableSuperAbbrev;
+
+                _state.GrammarEnabled = _chkGrammarEnabled.Checked;
+                _state.CollocationMaxLength = _sldCollocMax.Value;
+                _state.MaxHomophones = _sldMaxHomophones.Value;
+                _state.MaxHomographs = _sldMaxHomographs.Value;
+                _state.ContextualSuggestions = _chkContextual.Checked;
+                _state.WarmupCache = _chkWarmupCache.Checked;
+                _state.HighPriorityServer = _chkHighPriority.Checked;
+                _state.SlimFontChain = _chkSlimFontChain != null ? _chkSlimFontChain.Checked : _state.SlimFontChain;
+            }
+            _state.PerfProfile = _state.DetectPerfProfile();
+
+            if (_pageBuilt[4] && _toolRows.Count >= 8)
+            {
+                _state.ToolDateEnabled = _toolRows[0].Toggle.Checked;
+                _state.ToolDateTrigger = SanitizeToolTriggerValue(_toolRows[0], _toolRows[0].TxtTrigger.Text);
+                _state.ToolTimeEnabled = _toolRows[1].Toggle.Checked;
+                _state.ToolTimeTrigger = SanitizeToolTriggerValue(_toolRows[1], _toolRows[1].TxtTrigger.Text);
+                _state.ToolWeekEnabled = _toolRows[2].Toggle.Checked;
+                _state.ToolWeekTrigger = SanitizeToolTriggerValue(_toolRows[2], _toolRows[2].TxtTrigger.Text);
+                _state.ToolLunarEnabled = _toolRows[3].Toggle.Checked;
+                _state.ToolLunarTrigger = SanitizeToolTriggerValue(_toolRows[3], _toolRows[3].TxtTrigger.Text);
+                _state.ToolNumberEnabled = _toolRows[4].Toggle.Checked;
+                _state.ToolNumberTrigger = SanitizeToolTriggerValue(_toolRows[4], _toolRows[4].TxtTrigger.Text);
+                _state.ToolCalcEnabled = _toolRows[5].Toggle.Checked;
+                _state.ToolCalcTrigger = SanitizeToolTriggerValue(_toolRows[5], _toolRows[5].TxtTrigger.Text);
+                _state.ToolUuidEnabled = _toolRows[6].Toggle.Checked;
+                _state.ToolUuidTrigger = SanitizeToolTriggerValue(_toolRows[6], _toolRows[6].TxtTrigger.Text);
+                _state.ToolUnicodeEnabled = _toolRows[7].Toggle.Checked;
+                _state.ToolUnicodeTrigger = SanitizeToolTriggerValue(_toolRows[7], _toolRows[7].TxtTrigger.Text);
+                _state.NormalizeQuickTools();
+                LoadToolsControlsFromState();
+            }
+
+            SetFooterStatus("正在写入配置并重新部署...");
+            try
+            {
+                if (_pageBuilt[4] && _phrasesDirty && _customPhraseDoc != null)
+                {
+                    CustomPhraseStore.Save(_state.UserDataDir, _customPhraseDoc);
+                    _phrasesDirty = false;
+                }
+                ConfigGenerator.ApplyAllCustomConfigs(_state);
+                SaveStateSafe();
+                SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                if (_pageBuilt[6]) SyncCompanionControlsFromState();
+                _hasUnsavedConfig = false;
+                RefreshOverviewLabels();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("写入配置文件失败: " + ex.Message);
+                SetFooterStatus("保存失败：" + ex.Message);
+                EndBusy();
+                MessageBox.Show("保存配置失败：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            bool needWarmupTask = _state.WarmupCache || _state.HighPriorityServer;
+            bool applyHighPrio = _state.HighPriorityServer;
+            bool applyWarmup = _state.WarmupCache;
+            AppendLog("已写入配置（档位：" + InstalledState.GetPerfProfileDisplayName(_state.PerfProfile) + "），开始重新部署...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool needTaskSync = SystemIntegration.IsScheduledTaskEnabled(SystemIntegration.TaskWarmupName) != needWarmupTask;
+                    bool needIfeoSync = (SystemIntegration.IsWeaselServerIfeoPriorityEnabled() != applyHighPrio);
+
+                    if (needIfeoSync && SystemIntegration.SetWeaselServerIfeoPriority(applyHighPrio, AppendLog))
+                    {
+                        needIfeoSync = false;
+                    }
+                    else if (!fromPerfTab && SystemIntegration.IsAdministrator() &&
+                             SystemIntegration.IsWeaselServerIfeoPriorityEnabled() != applyHighPrio)
+                    {
+                        SystemIntegration.SetWeaselServerIfeoPriority(applyHighPrio, AppendLog);
+                    }
+
+                    if (needTaskSync)
+                    {
+                        string selfExe = Assembly.GetExecutingAssembly().Location;
+                        if (SystemIntegration.SetLogonWarmupTask(selfExe, needWarmupTask, AppendLog))
+                        {
+                            needTaskSync = false;
+                        }
+                    }
+
+                    if ((needIfeoSync || needTaskSync) && !SystemIntegration.IsAdministrator())
+                    {
+                        if (needIfeoSync && needTaskSync)
+                        {
+                            AppendLog("正在请求管理员权限以同步内核级 IFEO 持久提权与预热计划任务...");
+                            int eCode = ManagerProgram.RelaunchElevated(
+                                "--set-priority " + (applyHighPrio ? "on" : "off") + " " + (needWarmupTask ? "on" : "off"));
+                            AppendLog(eCode == 0 ? "已提权同步 IFEO 持久提权与预热任务。" : "系统级提权/任务未完全更新 (" + eCode + ")，将仅使用运行时提权。");
+                        }
+                        else if (needIfeoSync)
+                        {
+                            AppendLog("正在请求管理员权限以写入内核级 IFEO 持久提权...");
+                            int pCode = ManagerProgram.RelaunchElevated("--set-priority " + (applyHighPrio ? "on" : "off"));
+                            AppendLog(pCode == 0 ? "已提权同步内核级 IFEO 持久提权。" : "IFEO 持久提权未更新 (" + pCode + ")，将仅使用运行时提权。");
+                        }
+                        else
+                        {
+                            AppendLog("当前权限不足以修改开机预热任务，正在尝试提权更新...");
+                            int tCode = ManagerProgram.RelaunchElevated("--set-task warmup " + (needWarmupTask ? "on" : "off"));
+                            AppendLog(tCode == 0 ? "已提权更新开机预热任务。" : "开机预热任务未更新 (" + tCode + ")。");
+                        }
+                    }
+
+                    bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, applyHighPrio, AppendLog);
+                    if (ok)
+                    {
+                        SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, applyHighPrio, AppendLog);
+                    }
+                    else if (applyHighPrio)
+                    {
+                        SystemIntegration.BoostWeaselServerPriority(AppendLog);
+                    }
+                    if (applyWarmup)
+                    {
+                        double mb, sec;
+                        SystemIntegration.WarmupRimeCache(_state, AppendLog, out mb, out sec);
+                    }
+
+                    SafeUi(delegate
+                    {
+                        UpdateSidebarEngineStatusAsync();
+                        if (ok)
+                        {
+                            ClearConfigDirty();
+                            string okText = "已应用并重新部署生效 (" + DateTime.Now.ToString("HH:mm:ss") + ")";
+                            SetFooterStatus(okText);
+                            ShowToast("配置已应用并重新部署生效", false);
+                        }
+                        else
+                        {
+                            SetFooterStatus("已保存，但部署返回异常");
+                            MessageBox.Show("设置已保存，但重新部署返回异常，请打开日志或诊断页检查。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("重新部署异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetFooterStatus("部署异常：" + ex.Message);
+                        MessageBox.Show("配置已保存，但部署时发生异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnTestWebDavClick(object sender, EventArgs e)
+        {
+            string url = (_txtWebDavUrl.Text ?? "").Trim();
+            string remoteDir = (_txtWebDavRemoteDir.Text ?? "").Trim();
+            string user = _txtWebDavUser.Text ?? "";
+            string pass = _txtWebDavPass.Text ?? "";
+            bool allowInsecure = _chkWebDavInsecure.Checked;
+
+            Uri bUri, rUri;
+            string preErr;
+            if (!WebDavSyncClient.BuildEffectiveRootUri(url, remoteDir, out bUri, out rUri, out preErr))
+            {
+                MessageBox.Show(preErr, "WebDAV 连接参数无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (!TryBeginBusy()) return;
+            _lblSyncStatus.Text = "正在测试 WebDAV 连接...";
+            _toolTip.SetToolTip(_lblSyncStatus, _lblSyncStatus.Text);
+            SetFooterStatus("正在测试 WebDAV 连接...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    string msg;
+                    bool ok = WebDavSyncClient.TestConnection(url, remoteDir, user, pass, allowInsecure, out msg);
+                    SafeUi(delegate
+                    {
+                        _lblSyncStatus.Text = ok ? "WebDAV 连接测试通过" : "WebDAV 测试失败";
+                        _toolTip.SetToolTip(_lblSyncStatus, msg);
+                        SetFooterStatus(_lblSyncStatus.Text);
+                        MessageBox.Show(msg, "WebDAV 连接测试", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    SafeUi(delegate
+                    {
+                        _lblSyncStatus.Text = "WebDAV 测试异常";
+                        SetFooterStatus(_lblSyncStatus.Text);
+                        MessageBox.Show("测试连接时发生异常：" + ex.Message, "WebDAV 连接测试", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnApplyAndSyncClick(object sender, EventArgs e)
+        {
+            SaveSyncConfigAsync(true);
+        }
+
+        private void OnSaveSyncOnlyClick(object sender, EventArgs e)
+        {
+            SaveSyncConfigAsync(false);
+        }
+
+        private void SaveSyncConfigAsync(bool executeSyncNow)
+        {
+            string mode = GetSelectedSyncMode();
+            string normSyncDir = _state.SyncDir ?? "";
+            string normRemoteDir = _state.WebDavRemoteDir ?? "RimeSync";
+
+            if (mode == "folder")
+            {
+                string rawDir = (_txtSyncDir.Text ?? "").Trim();
+                if (string.IsNullOrWhiteSpace(rawDir))
+                {
+                    MessageBox.Show("请选择本地云盘同步文件夹；如果不再同步，请将同步方式切换为「纯本地（不同步）」。", "缺少同步目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string syncErr;
+                if (!SystemIntegration.ValidateSyncDir(rawDir, _state.UserDataDir, out normSyncDir, out syncErr))
+                {
+                    MessageBox.Show(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+            else if (mode == "webdav")
+            {
+                Uri bUri, rUri;
+                string davErr;
+                if (!WebDavSyncClient.BuildEffectiveRootUri(_txtWebDavUrl.Text, _txtWebDavRemoteDir.Text, out bUri, out rUri, out davErr))
+                {
+                    MessageBox.Show(davErr, "WebDAV 配置无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string unusedErr;
+                WebDavSyncClient.NormalizeRemoteDir(_txtWebDavRemoteDir.Text, out normRemoteDir, out unusedErr);
+            }
+
+            if (!TryBeginBusy()) return;
+
+            string rawId = _txtInstallId.Text.Trim();
+            if (string.IsNullOrEmpty(rawId))
+            {
+                rawId = InstalledState.MakeSafeInstallationId(Environment.MachineName);
+            }
+            else
+            {
+                rawId = System.Text.RegularExpressions.Regex.Replace(rawId, @"[^A-Za-z0-9_\-]", "-").Trim('-');
+                if (string.IsNullOrEmpty(rawId)) rawId = InstalledState.MakeSafeInstallationId(Environment.MachineName);
+            }
+            _state.InstallationId = rawId;
+            if (_txtInstallId.Text.Trim() != _state.InstallationId)
+            {
+                _txtInstallId.Text = _state.InstallationId;
+            }
+
+            _state.ConfigSchemaVersion = Math.Max(8, _state.ConfigSchemaVersion);
+            _state.SyncMode = mode;
+
+            if (mode == "folder")
+            {
+                _state.SyncDir = normSyncDir;
+                _txtSyncDir.Text = normSyncDir;
+            }
+            else if (mode == "webdav")
+            {
+                int pIdx = _cmbWebDavPreset.SelectedIndex;
+                _state.WebDavPreset = (pIdx >= 0 && pIdx < WebDavPresetKeys.Length) ? WebDavPresetKeys[pIdx] : "custom";
+                _state.WebDavUrl = (_txtWebDavUrl.Text ?? "").Trim();
+                _state.WebDavRemoteDir = normRemoteDir;
+                _txtWebDavRemoteDir.Text = normRemoteDir;
+                _state.WebDavUsername = _txtWebDavUser.Text ?? "";
+                string enteredPass = _txtWebDavPass.Text ?? "";
+                if (_webDavDecryptFailed && string.IsNullOrEmpty(enteredPass))
+                {
+                    AppendLog("保留原有已加密的 WebDAV 密码（未能解密旧凭据且未输入新密码）。");
+                }
+                else
+                {
+                    _state.WebDavPasswordEncrypted = SecretStore.ProtectString(enteredPass);
+                    _webDavDecryptFailed = false;
+                }
+                _state.WebDavAllowInsecureCert = _chkWebDavInsecure.Checked;
+            }
+
+            string syncTimeHHmm = InstalledState.SanitizeTimeHHmm(_dtpSyncTime.TimeHHmm, "21:00");
+            _state.AutoSyncTime = syncTimeHHmm;
+
+            if (mode == "local")
+            {
+                _state.AutoSyncDaily = false;
+                _chkDailySync.Checked = false;
+            }
+            else
+            {
+                _state.AutoSyncDaily = _chkDailySync.Checked;
+            }
+
+            string effectiveSyncDir = _state.GetEffectiveSyncDir();
+            try
+            {
+                ConfigGenerator.WriteInstallationYaml(_state.UserDataDir, _state.InstallationId, effectiveSyncDir, _state.WeaselVersion);
+                SaveStateSafe();
+                UpdateSyncModeUi();
+            }
+            catch (Exception ex)
+            {
+                EndBusy();
+                MessageBox.Show("保存同步配置失败：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            bool enableTask = _state.AutoSyncDaily && mode != "local" && _state.IsSyncConfigured();
+            bool runNow = executeSyncNow && mode != "local";
+            _lblSyncStatus.Text = mode == "local"
+                ? "正在切换为纯本地模式..."
+                : (runNow ? "正在配置同步任务并执行同步..." : "正在保存配置并更新定时同步任务...");
+            SetFooterStatus(_lblSyncStatus.Text);
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool taskOk = ApplyScheduledTaskWithFallback(
+                        SystemIntegration.TaskAutoSyncName,
+                        "sync",
+                        "--auto-sync",
+                        false,
+                        enableTask,
+                        syncTimeHHmm);
+                    if (!taskOk && enableTask)
+                    {
+                        _state.AutoSyncDaily = false;
+                        try { SaveStateSafe(); } catch { }
+                        SafeUi(delegate
+                        {
+                            _chkDailySync.Checked = false;
+                            UpdateSyncModeUi();
+                        });
+                    }
+
+                    if (mode == "local")
+                    {
+                        SafeUi(delegate
+                        {
+                            _lblSyncStatus.Text = "已切换为纯本地模式（无云同步）";
+                            _toolTip.SetToolTip(_lblSyncStatus, _lblSyncStatus.Text);
+                            SetFooterStatus(_lblSyncStatus.Text);
+                            ShowToast("已切换为纯本地模式，配置已保存", false);
+                        });
+                        return;
+                    }
+
+                    if (!runNow)
+                    {
+                        SafeUi(delegate
+                        {
+                            string msg = enableTask
+                                ? "同步配置已保存，每日 " + syncTimeHHmm + " 将自动静默同步。"
+                                : "同步配置已保存（未启用定时同步）。";
+                            _lblSyncStatus.Text = msg;
+                            _toolTip.SetToolTip(_lblSyncStatus, msg);
+                            SetFooterStatus(msg);
+                            ShowToast(msg, false);
+                        });
+                        return;
+                    }
+
+                    string resultSummary;
+                    bool ok = ExecuteSyncNowOnWorker(out resultSummary);
+
+                    if (ok)
+                    {
+                        _state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        SaveStateSafe();
+                    }
+                    SafeUi(delegate
+                    {
+                        _lblSyncStatus.Text = ok
+                            ? "同步成功：" + FormatLocalTime(_state.LastSyncUtc)
+                            : "同步未完成，请检查详情";
+                        _toolTip.SetToolTip(_lblSyncStatus, resultSummary);
+                        SetFooterStatus(_lblSyncStatus.Text);
+                        if (ok)
+                        {
+                            ShowToast(resultSummary, false);
+                        }
+                        else
+                        {
+                            MessageBox.Show(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("多端同步异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        _lblSyncStatus.Text = "同步异常：" + ex.Message;
+                        _toolTip.SetToolTip(_lblSyncStatus, ex.Message);
+                        SetFooterStatus(_lblSyncStatus.Text);
+                        MessageBox.Show("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ExecuteRestartWeaselAsync()
+        {
+            if (!TryBeginBusy()) return;
+            SetFooterStatus("正在重启小狼毫服务...");
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    SystemIntegration.StopWeasel(_state.WeaselDir, AppendLog);
+                    SystemIntegration.StartWeasel(_state.WeaselDir);
+                    Thread.Sleep(500);
+                    if (_state.HighPriorityServer) SystemIntegration.BoostWeaselServerPriority(AppendLog);
+                    AppendLog("已重启小狼毫服务进程 (WeaselServer.exe)。");
+                    SafeUi(delegate
+                    {
+                        SetFooterStatus("小狼毫服务已重启");
+                        ShowToast("小狼毫服务已重启", false);
+                        UpdateSidebarEngineStatusAsync();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("重启小狼毫服务失败: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetFooterStatus("重启服务失败");
+                        ShowToast("重启服务失败：" + ex.Message, true);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ExecuteFixAclAsync()
+        {
+            if (!TryBeginBusy()) return;
+            SetFooterStatus("正在修复目录权限与注册表...");
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    if (SystemIntegration.IsAdministrator())
+                    {
+                        _state.WeaselDir = SystemIntegration.ResolveWeaselDir(_state.WeaselDir, _state.RootDir);
+                        SystemIntegration.GrantUserWritePermissions(_state.UserDataDir, AppendLog);
+                        SystemIntegration.GrantUserWritePermissions(_state.ManagerDir, AppendLog);
+                        SystemIntegration.SetRimeUserDirRegistry(_state.UserDataDir);
+                        SystemIntegration.SetupStartMenuShortcuts(_state);
+                        SystemIntegration.RegisterCleanUninstall(_state);
+                        SystemIntegration.ConfigureWindowsDefenderExclusions(_state.RootDir, true, AppendLog);
+                        SystemIntegration.SetLogonWarmupTask(Assembly.GetExecutingAssembly().Location, _state.WarmupCache || _state.HighPriorityServer, AppendLog);
+                        SaveStateSafe();
+                        AppendLog("权限、RimeUserDir 注册表与快捷方式已修复。");
+                        SafeUi(delegate
+                        {
+                            RefreshOverviewLabels();
+                            SetFooterStatus("环境权限与注册表已修复");
+                            ShowToast("目录权限、注册表与快捷方式已修复完成", false);
+                        });
+                    }
+                    else
+                    {
+                        int code = ManagerProgram.RelaunchElevated("--fix-acl");
+                        if (code == 0)
+                        {
+                            InstalledState reloaded = JsonHelper.LoadState(_statePath);
+                            if (reloaded != null && !string.IsNullOrEmpty(reloaded.WeaselDir))
+                            {
+                                _state.WeaselDir = reloaded.WeaselDir;
+                            }
+                            AppendLog("已提权完成权限与注册表修复。");
+                            SafeUi(delegate
+                            {
+                                RefreshOverviewLabels();
+                                SetFooterStatus("已提权完成环境修复");
+                                ShowToast("已提权完成目录权限、注册表与快捷方式修复", false);
+                            });
+                        }
+                        else
+                        {
+                            AppendLog("已取消或修复失败 (" + code + ")。");
+                            SafeUi(delegate
+                            {
+                                SetFooterStatus("修复已取消或失败 (" + code + ")");
+                                ShowToast("权限修复未完成 (" + code + ")", true);
+                            });
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("修复过程出错: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetFooterStatus("修复失败：" + ex.Message);
+                        MessageBox.Show("修复失败：" + ex.Message, "环境修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private bool ExecuteSyncNowOnWorker(out string resultSummary)
+        {
+            string mode = InstalledState.SanitizeSyncMode(_state.SyncMode, _state.SyncDir);
+            if (mode == "webdav")
+            {
+                return WebDavSyncClient.ExecuteFullWebDavSync(_state, AppendLog, out resultSummary);
+            }
+            string effectiveSyncDir = _state.GetEffectiveSyncDir();
+            CloudSyncDetector.PinCloudFolderLocally(effectiveSyncDir, AppendLog);
+            ConfigGenerator.WriteInstallationYaml(_state.UserDataDir, _state.InstallationId, effectiveSyncDir, _state.WeaselVersion);
+            bool ok = SystemIntegration.SyncWeasel(_state.WeaselDir, _state.RootDir, AppendLog);
+            resultSummary = ok ? "本地云盘目录双向同步成功" : "同步未完成，请检查日志";
+            return ok;
+        }
+
+        private void OnOverviewQuickSyncClick()
+        {
+            if (!_state.IsSyncConfigured())
+            {
+                SelectPage(5);
+                ShowToast("尚未配置多端云同步，已为你打开「多端同步」页", false);
+                return;
+            }
+            if (!TryBeginBusy()) return;
+
+            SetFooterStatus("正在同步个人词库...");
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    string resultSummary;
+                    bool ok = ExecuteSyncNowOnWorker(out resultSummary);
+                    if (ok)
+                    {
+                        _state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        SaveStateSafe();
+                    }
+                    SafeUi(delegate
+                    {
+                        if (_pageBuilt[5] && _lblSyncStatus != null)
+                        {
+                            _lblSyncStatus.Text = ok
+                                ? "同步成功：" + FormatLocalTime(_state.LastSyncUtc)
+                                : "同步未完成，请检查详情";
+                            _toolTip.SetToolTip(_lblSyncStatus, resultSummary);
+                        }
+                        SetFooterStatus(ok ? "词库同步完成：" + FormatLocalTime(_state.LastSyncUtc) : "同步未完成");
+                        if (ok) ShowToast(resultSummary, false);
+                        else MessageBox.Show(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("快捷同步异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetFooterStatus("同步异常：" + ex.Message);
+                        MessageBox.Show("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnExportBackupConfigClick()
+        {
+            if (Thread.VolatileRead(ref _busyFlag) != 0) return;
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            using (var dlg = new SaveFileDialog())
+            {
+                dlg.Title = "一键备份小狼毫配置与词库";
+                dlg.Filter = "小狼毫配置备份 (*.zip)|*.zip";
+                dlg.InitialDirectory = Directory.Exists(desktop) ? desktop : _state.RootDir;
+                dlg.FileName = "Rime配置备份_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                string targetZip = dlg.FileName;
+                if (!TryBeginBusy()) return;
+
+                ReloadCompanionRuntimeFromDisk();
+                SetFooterStatus("正在导出便携配置备份...");
+                var t = new Thread(delegate()
+                {
+                    try
+                    {
+                        ConfigBackupSummary summary;
+                        ConfigBackupHelper.ExportBackupZip(_state, targetZip, AppendLog, out summary);
+                        AppendLog("已导出便携配置备份至: " + targetZip);
+                        SafeUi(delegate
+                        {
+                            string msg = string.Format("已保存配置备份（{0} 条短语 · {1} 组自造词）", summary.PhraseCount, summary.UserDbCount);
+                            SetFooterStatus(msg);
+                            ShowToast("配置备份导出完成", false);
+                            DialogResult openAsk = MessageBox.Show(
+                                "配置备份已保存至：\r\n" + targetZip + "\r\n\r\n" +
+                                string.Format("包含外观/按键/性能设置、自定义短语（{0} 条）及个人自造词（{1} 组），已自动脱敏本机路径与 WebDAV 密码。\r\n\r\n是否打开文件所在位置？",
+                                    summary.PhraseCount, summary.UserDbCount),
+                                "一键备份配置",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (openAsk == DialogResult.Yes)
+                            {
+                                try { Process.Start("explorer.exe", "/select,\"" + targetZip + "\""); } catch { }
+                            }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog("导出配置备份失败: " + ex.Message);
+                        SafeUi(delegate
+                        {
+                            SetFooterStatus("备份失败：" + ex.Message);
+                            MessageBox.Show("导出配置备份失败：" + ex.Message, "一键备份配置", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        });
+                    }
+                    finally
+                    {
+                        EndBusy();
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+        }
+
+        private void OnImportBackupConfigClick()
+        {
+            if (Thread.VolatileRead(ref _busyFlag) != 0) return;
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "选择小狼毫配置备份文件";
+                dlg.Filter = "小狼毫配置备份 (*.zip)|*.zip";
+                dlg.InitialDirectory = Directory.Exists(desktop) ? desktop : _state.RootDir;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                string srcZip = dlg.FileName;
+                ConfigBackupSummary preview;
+                try
+                {
+                    preview = ConfigBackupHelper.InspectBackupZip(srcZip);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("无法识别或校验该备份文件：\r\n" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                string createdDisp = string.IsNullOrEmpty(preview.CreatedUtc) ? "未知" : FormatLocalTime(preview.CreatedUtc);
+                string askText = string.Format(
+                    "确认从以下备份恢复小狼毫配置与个人词库？\r\n\r\n" +
+                    "• 备份文件：{0}\r\n" +
+                    "• 备份时间：{1}\r\n" +
+                    "• 来源设备：{2}\r\n" +
+                    "• 内含词库：{3} 组自造词{4}\r\n\r\n" +
+                    "恢复后将自动保留本机安装路径、云同步/WebDAV 凭据及当前桌宠位置，并立即重新部署生效。",
+                    Path.GetFileName(srcZip),
+                    createdDisp,
+                    string.IsNullOrEmpty(preview.SourceMachine) ? "未知" : preview.SourceMachine,
+                    preview.UserDbCount,
+                    preview.PhraseCount > 0 ? (" · 约 " + preview.PhraseCount + " 条短语") : "");
+
+                if (MessageBox.Show(askText, "导入配置备份", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    return;
+                }
+
+                if (!TryBeginBusy()) return;
+                SetFooterStatus("正在从备份恢复配置与词库...");
+                var t = new Thread(delegate()
+                {
+                    bool stoppedWeasel = false;
+                    try
+                    {
+                        SystemIntegration.StopWeasel(_state.WeaselDir, AppendLog);
+                        stoppedWeasel = true;
+                        ConfigBackupSummary imported;
+                        ConfigBackupHelper.ImportBackupZip(srcZip, _state, AppendLog, out imported);
+                        ConfigGenerator.ApplyAllCustomConfigs(_state);
+                        SaveStateSafe(true, false);
+
+                        string selfExe = Assembly.GetExecutingAssembly().Location;
+                        bool needIfeo = SystemIntegration.IsWeaselServerIfeoPriorityEnabled() != _state.HighPriorityServer;
+                        bool needWarmup = _state.WarmupCache || _state.HighPriorityServer;
+                        bool elevPerfNeeded = false;
+                        if (needIfeo && !SystemIntegration.SetWeaselServerIfeoPriority(_state.HighPriorityServer, AppendLog))
+                        {
+                            elevPerfNeeded = true;
+                        }
+                        if (!SystemIntegration.SetLogonWarmupTask(selfExe, needWarmup, AppendLog))
+                        {
+                            elevPerfNeeded = true;
+                        }
+                        if (elevPerfNeeded && !SystemIntegration.IsAdministrator())
+                        {
+                            AppendLog("正在尝试提权同步系统服务优先级与预热任务...");
+                            ManagerProgram.RelaunchElevated("--apply-performance");
+                        }
+
+                        ApplyScheduledTaskWithFallback(SystemIntegration.TaskAutoUpdateName, "update", "--auto-update", true, _state.AutoUpdateWeekly, "12:30");
+                        bool enableSync = _state.AutoSyncDaily && _state.IsSyncConfigured();
+                        ApplyScheduledTaskWithFallback(SystemIntegration.TaskAutoSyncName, "sync", "--auto-sync", false, enableSync, InstalledState.SanitizeTimeHHmm(_state.AutoSyncTime, "21:00"));
+                        SystemIntegration.ApplyCompanionRuntimeState(_state, selfExe, false);
+
+                        bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                        SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                        stoppedWeasel = false;
+                        SafeUi(delegate
+                        {
+                            RefreshAllBuiltPagesFromState();
+                            UpdateSidebarEngineStatusAsync();
+                            SetFooterStatus(ok ? "已从配置备份恢复并部署生效" : "已恢复备份，但重新部署返回异常");
+                            if (ok) ShowToast("已从备份恢复配置并重新部署生效", false);
+                            else MessageBox.Show("配置与词库已导入，但自动重新部署返回异常，请检查运行日志。", "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog("导入配置备份失败: " + ex.Message);
+                        if (stoppedWeasel)
+                        {
+                            try { SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog); } catch { }
+                        }
+                        SafeUi(delegate
+                        {
+                            SetFooterStatus("导入备份失败：" + ex.Message);
+                            MessageBox.Show("导入配置备份失败：" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        });
+                    }
+                    finally
+                    {
+                        EndBusy();
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+        }
+
+        private static void OpenFolderSafe(string dir)
+        {
+            try
+            {
+                if (Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
+                else MessageBox.Show("目录不存在：" + dir, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法打开目录：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+}
