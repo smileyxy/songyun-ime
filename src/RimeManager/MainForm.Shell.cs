@@ -103,8 +103,13 @@ namespace RimeWeaselSuite
         private Label _lblPetFestSub;
         private Panel _pnlPetFestPill;
         private ModernToggle _chkPetFestivalEgg;
+        private Panel _compDiv8;
+        private Label _lblPetUpdateNotifyTitle;
+        private Label _lblPetUpdateNotifySub;
+        private ModernToggle _chkPetUpdateNotify;
         private bool _suppressCompanionEvents = false;
         private EventWaitHandle _showWindowEvent;
+        private EventWaitHandle _checkUpdateEvent;
         private volatile bool _wakeupStopping = false;
         private Label _lblWeaselVer;
         private Label _lblIceVer;
@@ -249,7 +254,19 @@ namespace RimeWeaselSuite
 
         // Keys & Per-App page (3)
         private ModernCard _cardKeysComposer;
+        private ModernCard _cardKeysShortcuts;
         private ModernCard _cardKeysApps;
+        private ModernButton _btnResetHotkeys;
+        private readonly Label[] _lblShortcutCaptions = new Label[8];
+        private ModernHotkeyBox _hkDeleteCand;
+        private ModernHotkeyBox _hkCompanionPopover;
+        private ModernSelect _cmbPagePreset;
+        private ModernSelect _cmbSelectCharPreset;
+        private ModernHotkeyBox _hkTraditionalize;
+        private ModernHotkeyBox _hkAsciiPunct;
+        private ModernHotkeyBox _hkFullShape;
+        private ModernHotkeyBox _hkSwitcher;
+        private Label _lblShortcutsFooter;
         private ModernSelect _cmbShiftL;
         private ModernSelect _cmbShiftR;
         private ModernSelect _cmbCapsLock;
@@ -458,8 +475,27 @@ namespace RimeWeaselSuite
                 UpdateSidebarEngineStatusAsync();
                 if (_engineStatusTimer != null) _engineStatusTimer.Start();
                 StartSingleInstanceWakeupListener();
+                bool clearedStaleSuite = false;
+                if (!string.IsNullOrEmpty(_state.PendingSuiteUpdateVersion) &&
+                    SystemIntegration.CompareVersions(_state.PendingSuiteUpdateVersion, ProductIdentity.SuiteVersion) <= 0)
+                {
+                    ReloadCompanionRuntimeFromDisk();
+                    _state.PendingSuiteUpdateVersion = "";
+                    _state.DismissedSuiteUpdateVersion = "";
+                    try { SaveStateSafe(true, false); } catch { }
+                    SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                    clearedStaleSuite = true;
+                }
                 if (!string.IsNullOrEmpty(_upgradedFromVersion))
                 {
+                    if (!clearedStaleSuite)
+                    {
+                        ReloadCompanionRuntimeFromDisk();
+                        _state.PendingSuiteUpdateVersion = "";
+                        _state.DismissedSuiteUpdateVersion = "";
+                        try { SaveStateSafe(true, false); } catch { }
+                        SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                    }
                     SetUpdateStatusPill(
                         "已升级 v" + ProductIdentity.SuiteVersion,
                         "已从 v" + _upgradedFromVersion + " 原地升级至 v" + ProductIdentity.SuiteVersion + " 并自动重新部署",
@@ -484,6 +520,11 @@ namespace RimeWeaselSuite
                 {
                     try { _showWindowEvent.Set(); _showWindowEvent.Dispose(); } catch { }
                     _showWindowEvent = null;
+                }
+                if (_checkUpdateEvent != null)
+                {
+                    try { _checkUpdateEvent.Set(); _checkUpdateEvent.Dispose(); } catch { }
+                    _checkUpdateEvent = null;
                 }
                 if (_engineStatusTimer != null)
                 {
@@ -1128,7 +1169,8 @@ namespace RimeWeaselSuite
             }
             else if (index == 6)
             {
-                _btnFooterPrimary.Text = "打开快捷面板 (Ctrl+Alt+R)";
+                string hk = HotkeyHelper.FormatDisplay(_state != null ? _state.HotkeyCompanionPopover : "Control+Alt+r");
+                _btnFooterPrimary.Text = (hk == "未设置") ? "打开快捷面板" : ("打开快捷面板 (" + hk + ")");
                 _btnFooterSecondary.Visible = false;
                 _btnFooterSecondary.Enabled = false;
             }
@@ -1484,24 +1526,31 @@ namespace RimeWeaselSuite
             try
             {
                 _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SystemIntegration.ManagerShowEventName);
+                _checkUpdateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SystemIntegration.ManagerCheckUpdateEventName);
+                var handles = new WaitHandle[] { _showWindowEvent, _checkUpdateEvent };
                 var t = new Thread(delegate()
                 {
-                    while (!_wakeupStopping && _showWindowEvent != null)
+                    while (!_wakeupStopping && _showWindowEvent != null && _checkUpdateEvent != null)
                     {
                         try
                         {
-                            if (_showWindowEvent.WaitOne() && !_wakeupStopping)
+                            int idx = WaitHandle.WaitAny(handles);
+                            if (_wakeupStopping) break;
+                            bool triggerUpdate = (idx == 1);
+                            SafeUi(delegate
                             {
-                                SafeUi(delegate
+                                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                                Show();
+                                Activate();
+                                TopMost = true;
+                                TopMost = false;
+                                NativeCompanionInterop.BringWindowToFront(Handle);
+                                if (triggerUpdate)
                                 {
-                                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                                    Show();
-                                    Activate();
-                                    TopMost = true;
-                                    TopMost = false;
-                                    NativeCompanionInterop.BringWindowToFront(Handle);
-                                });
-                            }
+                                    SelectPage(0);
+                                    OnCheckAndUpdateClick(this, EventArgs.Empty);
+                                }
+                            });
                         }
                         catch
                         {
@@ -1530,6 +1579,8 @@ namespace RimeWeaselSuite
             _suppressCompanionEvents = true;
             try
             {
+                string hkDisp = HotkeyHelper.FormatDisplay(_state.HotkeyCompanionPopover);
+                bool hasHk = (hkDisp != "未设置");
                 for (int i = 0; i < _companionCards.Length; i++)
                 {
                     if (_companionCards[i] != null)
@@ -1539,7 +1590,18 @@ namespace RimeWeaselSuite
                         _companionCards[i].SyncSkinColor = syncColor;
                         _companionCards[i].PetCostume = costume;
                         _companionCards[i].PetFestivalEggEnabled = festEgg;
+                        if (string.Equals(_companionCards[i].ChoiceKey, "tray", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _companionCards[i].TrayHotkeyText = hasHk ? hkDisp : "";
+                            _companionCards[i].Subtitle = hasHk ? ("托盘图标与 " + hkDisp) : "系统托盘常驻入口";
+                        }
                     }
+                }
+                if (_lblCompPopSub != null)
+                {
+                    _lblCompPopSub.Text = hasHk
+                        ? ("点击托盘图标、桌面小狼或按 " + hkDisp + " 呼出，输入过程不抢窗口焦点")
+                        : "点击托盘图标或桌面小狼呼出，输入过程不抢窗口焦点（热键已禁用）";
                 }
                 bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
                 if (_chkCompanionAutoStart != null)
@@ -1591,6 +1653,11 @@ namespace RimeWeaselSuite
                 {
                     _chkPetFestivalEgg.Enabled = (mode == "pet") && notBusy;
                     _chkPetFestivalEgg.Checked = festEgg;
+                }
+                if (_chkPetUpdateNotify != null)
+                {
+                    _chkPetUpdateNotify.Enabled = (mode != "off") && notBusy;
+                    _chkPetUpdateNotify.Checked = _state.PetUpdateNotifyEnabled;
                 }
                 if (_pnlPetFestPill != null)
                 {
@@ -1653,10 +1720,13 @@ namespace RimeWeaselSuite
             if (bounceToast)
             {
                 string mode = InstalledState.SanitizeCompanionMode(_state.CompanionMode);
+                string hkDisp = HotkeyHelper.FormatDisplay(_state.HotkeyCompanionPopover);
                 if (mode == "pet")
                 {
                     string skinName = (InstalledState.SanitizePetSkin(_state.PetSkin) == "3b") ? "拾光" : "白霜";
-                    ShowToast("已启用桌面小狼「" + skinName + "」与快捷键 Ctrl+Alt+R", false);
+                    ShowToast(hkDisp == "未设置"
+                        ? ("已启用桌面小狼「" + skinName + "」")
+                        : ("已启用桌面小狼「" + skinName + "」与快捷键 " + hkDisp), false);
                 }
                 else if (mode == "off")
                 {
@@ -1664,7 +1734,9 @@ namespace RimeWeaselSuite
                 }
                 else
                 {
-                    ShowToast("已切换为「托盘与热键（Ctrl+Alt+R）」", false);
+                    ShowToast(hkDisp == "未设置"
+                        ? "已切换为「系统托盘」模式"
+                        : ("已切换为「托盘与热键（" + hkDisp + "）」"), false);
                 }
             }
         }

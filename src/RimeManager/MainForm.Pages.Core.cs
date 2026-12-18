@@ -1345,7 +1345,7 @@ namespace RimeWeaselSuite
             };
             _lblEmojiTitle = MakeDualLineToggleRow(_cardStyleVisual, 16, 253,
                 "Emoji 表情候选",
-                "输入情绪或物品词时在候选栏靠后附带表情，不抢占高频汉字位（Ctrl+Shift+4 切简繁）",
+                "输入情绪或物品词时在候选栏靠后附带表情，不抢占常用汉字位",
                 _chkEmoji, 666, out _lblEmojiSub);
 
             _cardStyleVisual.Controls.AddRange(new Control[]
@@ -1461,7 +1461,7 @@ namespace RimeWeaselSuite
             };
             _cmbShiftL.AddRange(new object[]
             {
-                "上屏已输入的英文字母并切换英文（推荐左 Shift）",
+                "上屏已输入的英文字母并切换英文（左 Shift 默认）",
                 "临时输入英文，回车后自动切回中文状态",
                 "先上屏当前首选汉字，再切换为英文输入",
                 "清空未上屏拼音并切换英文状态",
@@ -1482,7 +1482,7 @@ namespace RimeWeaselSuite
                 "临时输入英文，回车后自动切回中文状态",
                 "先上屏当前首选汉字，再切换为英文输入",
                 "清空未上屏拼音并切换英文状态",
-                "不作为切换键（防打字误触，推荐右 Shift）"
+                "不作为切换键（防打字误触，右 Shift 默认）"
             });
             _cmbShiftR.SelectedIndexChanged += delegate { MarkConfigDirty(); };
 
@@ -1495,7 +1495,7 @@ namespace RimeWeaselSuite
             };
             _cmbCapsLock.AddRange(new object[]
             {
-                "清空未上屏编码并切换大写锁定（推荐）",
+                "清空未上屏编码并切换大写锁定（默认）",
                 "上屏已输入字母并切换大写锁定",
                 "上屏当前首选汉字并切换大写锁定",
                 "完全保持系统默认大写键行为"
@@ -1556,7 +1556,149 @@ namespace RimeWeaselSuite
             });
             _cardKeysComposer.AddDividerAfter(_cmbCapsLock);
 
-            // Card 2: Spacious Full-Width Per-App Default English
+            // Card 2: Customizable Hotkeys Card
+            _cardKeysShortcuts = new ModernCard
+            {
+                HeaderTitle = "常用快捷键自定义",
+                Location = new Point(20, 392),
+                Size = new Size(666, 232)
+            };
+
+            _btnResetHotkeys = new ModernButton
+            {
+                Text = "恢复默认快捷键",
+                Variant = ModernButtonVariant.Secondary,
+                Size = new Size(124, 26)
+            };
+            _btnResetHotkeys.Click += delegate
+            {
+                if (Thread.VolatileRead(ref _busyFlag) != 0) return;
+                var def = new InstalledState();
+                def.ResetHotkeysToDefault();
+                _suppressConfigEvents = true;
+                try
+                {
+                    _hkDeleteCand.SetCanonicalSilent(def.HotkeyDeleteCandidate);
+                    _hkCompanionPopover.SetCanonicalSilent(def.HotkeyCompanionPopover);
+                    _cmbPagePreset.SelectedIndex = IndexOfAction(HotkeyHelper.PagePresetKeys, def.HotkeyPagePreset, 0);
+                    _cmbSelectCharPreset.SelectedIndex = IndexOfAction(HotkeyHelper.SelectCharPresetKeys, def.HotkeySelectCharPreset, 0);
+                    _hkTraditionalize.SetCanonicalSilent(def.HotkeyTraditionalize);
+                    _hkAsciiPunct.SetCanonicalSilent(def.HotkeyAsciiPunct);
+                    _hkFullShape.SetCanonicalSilent(def.HotkeyFullShape);
+                    _hkSwitcher.SetCanonicalSilent(def.HotkeySwitcher);
+                }
+                finally
+                {
+                    _suppressConfigEvents = false;
+                }
+                MarkConfigDirty();
+                ShowToast("已恢复全部默认快捷键（删除候选词 Ctrl+D），点击「应用更改并部署」生效", false);
+            };
+            _cardKeysShortcuts.Controls.Add(_btnResetHotkeys);
+
+            string[] scTitles = new string[]
+            {
+                "删除候选词", "快捷助手面板",
+                "候选词翻页", "以词定字",
+                "简 / 繁切换", "中 / 英标点",
+                "全 / 半角切换", "方案选单"
+            };
+            for (int si = 0; si < scTitles.Length; si++)
+            {
+                _lblShortcutCaptions[si] = MakeCaptionLabel(scTitles[si], 16, 48, 96, 26);
+                _cardKeysShortcuts.Controls.Add(_lblShortcutCaptions[si]);
+            }
+
+            _hkDeleteCand = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true };
+            _hkCompanionPopover = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = false, AllowClear = true };
+            _hkTraditionalize = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true };
+            _hkAsciiPunct = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true };
+            _hkFullShape = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true };
+            _hkSwitcher = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true };
+
+            _cmbPagePreset = new ModernSelect();
+            _cmbPagePreset.AddRange(HotkeyHelper.PagePresetLabels);
+            _cmbSelectCharPreset = new ModernSelect();
+            _cmbSelectCharPreset.AddRange(HotkeyHelper.SelectCharPresetLabels);
+
+            AttachHotkeyValidationHandlers(_hkDeleteCand, "删除候选词");
+            AttachHotkeyValidationHandlers(_hkCompanionPopover, "快捷助手面板");
+            AttachHotkeyValidationHandlers(_hkTraditionalize, "简 / 繁切换");
+            AttachHotkeyValidationHandlers(_hkAsciiPunct, "中 / 英标点");
+            AttachHotkeyValidationHandlers(_hkFullShape, "全 / 半角切换");
+            AttachHotkeyValidationHandlers(_hkSwitcher, "方案选单");
+
+            _cmbPagePreset.SelectedIndexChanged += delegate
+            {
+                if (_suppressConfigEvents) return;
+                string pg = GetSelectedPairPreset(_cmbPagePreset, HotkeyHelper.PagePresetKeys, "minus_equal");
+                string sc = GetSelectedPairPreset(_cmbSelectCharPreset, HotkeyHelper.SelectCharPresetKeys, "bracket");
+                if (HotkeyHelper.ArePairPresetsConflicting(pg, sc))
+                {
+                    _suppressConfigEvents = true;
+                    try
+                    {
+                        _cmbSelectCharPreset.SelectedIndex = IndexOfAction(HotkeyHelper.SelectCharPresetKeys, "none", 3);
+                    }
+                    finally
+                    {
+                        _suppressConfigEvents = false;
+                    }
+                    ShowToast("翻页与以词定字键位不可重叠，已自动关闭「以词定字」避免冲突", false);
+                }
+                MarkConfigDirty();
+            };
+
+            _cmbSelectCharPreset.SelectedIndexChanged += delegate
+            {
+                if (_suppressConfigEvents) return;
+                string pg = GetSelectedPairPreset(_cmbPagePreset, HotkeyHelper.PagePresetKeys, "minus_equal");
+                string sc = GetSelectedPairPreset(_cmbSelectCharPreset, HotkeyHelper.SelectCharPresetKeys, "bracket");
+                if (HotkeyHelper.ArePairPresetsConflicting(pg, sc))
+                {
+                    _suppressConfigEvents = true;
+                    try
+                    {
+                        _cmbPagePreset.SelectedIndex = IndexOfAction(HotkeyHelper.PagePresetKeys, "none", 4);
+                    }
+                    finally
+                    {
+                        _suppressConfigEvents = false;
+                    }
+                    ShowToast("以词定字与翻页键位不可重叠，已将翻页切为仅 PageUp / PageDown", false);
+                }
+                MarkConfigDirty();
+            };
+
+            _toolTip.SetToolTip(_hkDeleteCand, "仅在候选框出现时拦截该快捷键以删除或降权当前高亮候选，不影响未打字时的 Ctrl+D");
+            _toolTip.SetToolTip(_hkCompanionPopover, "全局呼出松韵快捷面板的热键，修改后需重新部署或重启生效");
+            _toolTip.SetToolTip(_cmbPagePreset, "选择输入法候选页上下翻页按键组");
+            _toolTip.SetToolTip(_cmbSelectCharPreset, "选择「以词定字」（上屏词句首字或尾字）按键组");
+            _toolTip.SetToolTip(_hkTraditionalize, "随心切换简体与繁体中文输出；快捷面板按钮同步联动此键位");
+            _toolTip.SetToolTip(_hkAsciiPunct, "随心切换中文标点与英文半角标点；快捷面板按钮同步联动此键位");
+            _toolTip.SetToolTip(_hkFullShape, "可选绑定全角 / 半角字符切换热键，默认未启用");
+            _toolTip.SetToolTip(_hkSwitcher, "呼出小狼毫内置方案选单与开关面板的快捷键");
+
+            _lblShortcutsFooter = new Label
+            {
+                Text = "删除候选词仅在候选框出现时生效，不影响浏览器与编辑器原本的 Ctrl+D；点击按键框即可录入，点 × 可禁用",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+
+            _cardKeysShortcuts.Controls.AddRange(new Control[]
+            {
+                _hkDeleteCand, _hkCompanionPopover,
+                _cmbPagePreset, _cmbSelectCharPreset,
+                _hkTraditionalize, _hkAsciiPunct,
+                _hkFullShape, _hkSwitcher,
+                _lblShortcutsFooter
+            });
+
+            // Card 3: Spacious Full-Width Per-App Default English
             _cardKeysApps = new ModernCard
             {
                 HeaderTitle = "指定程序自动默认英文",
@@ -1650,8 +1792,62 @@ namespace RimeWeaselSuite
                 _txtCustomApp, _btnAddCustomApp, _btnPickRunningApp, _lblNoCustomApps
             });
 
-            page.Controls.AddRange(new Control[] { _cardKeysComposer, _cardKeysApps });
+            page.Controls.AddRange(new Control[] { _cardKeysComposer, _cardKeysShortcuts, _cardKeysApps });
             LoadKeysControlsFromState();
+        }
+
+        private void AttachHotkeyValidationHandlers(ModernHotkeyBox box, string actionName)
+        {
+            if (box == null) return;
+            box.HotkeyRejected += delegate(string err)
+            {
+                ShowToast(actionName + "：" + err, true);
+            };
+            box.HotkeyChanged += delegate
+            {
+                if (_suppressConfigEvents) return;
+                string cand = box.HotkeyCanonical;
+                if (!string.IsNullOrEmpty(cand))
+                {
+                    ModernHotkeyBox[] all = new ModernHotkeyBox[]
+                    {
+                        _hkDeleteCand, _hkCompanionPopover, _hkTraditionalize,
+                        _hkAsciiPunct, _hkFullShape, _hkSwitcher
+                    };
+                    string[] names = new string[]
+                    {
+                        "删除候选词", "快捷助手面板", "简 / 繁切换",
+                        "中 / 英标点", "全 / 半角切换", "方案选单"
+                    };
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        if (all[i] != null && !object.ReferenceEquals(all[i], box) &&
+                            string.Equals(all[i].HotkeyCanonical, cand, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _suppressConfigEvents = true;
+                            try
+                            {
+                                all[i].SetCanonicalSilent("");
+                            }
+                            finally
+                            {
+                                _suppressConfigEvents = false;
+                            }
+                            ShowToast("快捷键 " + HotkeyHelper.FormatDisplay(cand) + " 与「" + names[i] + "」冲突，已清空原绑定", false);
+                            break;
+                        }
+                    }
+                }
+                MarkConfigDirty();
+            };
+        }
+
+        private static string GetSelectedPairPreset(ModernSelect sel, string[] keys, string fallback)
+        {
+            if (sel == null || keys == null) return fallback;
+            int idx = sel.SelectedIndex;
+            if (idx >= 0 && idx < keys.Length) return keys[idx];
+            return fallback;
         }
 
         private void LoadKeysControlsFromState()
@@ -1659,12 +1855,22 @@ namespace RimeWeaselSuite
             _suppressConfigEvents = true;
             try
             {
+                _state.NormalizeHotkeys();
                 _cmbShiftL.SelectedIndex = IndexOfAction(ShiftActions, _state.ShiftLeftAction, 0);
                 _cmbShiftR.SelectedIndex = IndexOfAction(ShiftActions, _state.ShiftRightAction, 4);
                 _cmbCapsLock.SelectedIndex = IndexOfAction(CapsActions, _state.CapsLockAction, 0);
                 _segAsciiTipStyle.SelectedIndex = IndexOfAction(AsciiTipStyles, _state.AsciiTipStyle, 0);
                 _sldAsciiTipDuration.Value = InstalledState.SanitizeAsciiTipDurationMs(_state.AsciiTipDurationMs);
                 _sldAsciiTipDuration.Enabled = (Thread.VolatileRead(ref _busyFlag) == 0) && (_segAsciiTipStyle.SelectedIndex != 2);
+
+                if (_hkDeleteCand != null) _hkDeleteCand.SetCanonicalSilent(_state.HotkeyDeleteCandidate);
+                if (_hkCompanionPopover != null) _hkCompanionPopover.SetCanonicalSilent(_state.HotkeyCompanionPopover);
+                if (_cmbPagePreset != null) _cmbPagePreset.SelectedIndex = IndexOfAction(HotkeyHelper.PagePresetKeys, _state.HotkeyPagePreset, 0);
+                if (_cmbSelectCharPreset != null) _cmbSelectCharPreset.SelectedIndex = IndexOfAction(HotkeyHelper.SelectCharPresetKeys, _state.HotkeySelectCharPreset, 0);
+                if (_hkTraditionalize != null) _hkTraditionalize.SetCanonicalSilent(_state.HotkeyTraditionalize);
+                if (_hkAsciiPunct != null) _hkAsciiPunct.SetCanonicalSilent(_state.HotkeyAsciiPunct);
+                if (_hkFullShape != null) _hkFullShape.SetCanonicalSilent(_state.HotkeyFullShape);
+                if (_hkSwitcher != null) _hkSwitcher.SetCanonicalSilent(_state.HotkeySwitcher);
 
                 _cardAppPresets[0].Selected = _state.TerminalAsciiMode;
                 _cardAppPresets[0].BadgeText = _state.TerminalAsciiMode ? "已开启" : "";

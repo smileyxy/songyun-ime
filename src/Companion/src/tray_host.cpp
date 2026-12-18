@@ -13,8 +13,10 @@ constexpr UINT kTrayIconId = 1;
 constexpr int  kHotkeyToggleId = 0x524D; // 'RM'
 constexpr UINT_PTR kTimerInitialTrim = 301;
 constexpr UINT_PTR kTimerTraySingleClick = 302;
+constexpr UINT_PTR kTimerQuietUpdateCheck = 303;
 
 enum TrayMenuCmd {
+    IDM_TRAY_UPDATE  = 2000,
     IDM_TRAY_POPOVER = 2001,
     IDM_TRAY_MANAGER = 2002,
     IDM_TRAY_PET     = 2003,
@@ -91,13 +93,16 @@ bool TrayHost::Init(const std::wstring& statePath) {
         cy > 0 ? cy : 16,
         LR_DEFAULTCOLOR));
     AddOrUpdateTrayIcon(true);
-
-    _hotkeyRegistered = (RegisterHotKey(_hwnd, kHotkeyToggleId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'R') == TRUE);
+    ApplyGlobalHotkey();
 
     ApplyModeAndSyncState(false);
 
     // One-shot startup trim after shell registration settles so resident tray WSS stays minimal.
     SetTimer(_hwnd, kTimerInitialTrim, 1500, nullptr);
+    if (_state.petUpdateNotifyEnabled) {
+        _silentCheckInitialPending = true;
+        SetTimer(_hwnd, kTimerQuietUpdateCheck, 60000, nullptr);
+    }
     return true;
 }
 
@@ -105,6 +110,7 @@ void TrayHost::Shutdown() {
     if (_hwnd) {
         KillTimer(_hwnd, kTimerInitialTrim);
         KillTimer(_hwnd, kTimerTraySingleClick);
+        KillTimer(_hwnd, kTimerQuietUpdateCheck);
         _pendingTrayClick = false;
         if (_hotkeyRegistered) {
             UnregisterHotKey(_hwnd, kHotkeyToggleId);
@@ -144,7 +150,14 @@ void TrayHost::AddOrUpdateTrayIcon(bool add) {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = kWmTrayCallback;
     nid.hIcon = _trayIcon;
-    wcscpy_s(nid.szTip, kTrayTipZh);
+    std::wstring hk = FormatHotkeyDisplay(_state.hotkeyCompanionPopover);
+    std::wstring tip = hk.empty()
+        ? std::wstring(kCompanionNameZh)
+        : (std::wstring(kCompanionNameZh) + L" (" + hk + L")");
+    if (_state.HasActiveUpdateNotice()) {
+        tip += L" · 发现新版";
+    }
+    wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     BOOL ok = Shell_NotifyIconW(add ? NIM_ADD : NIM_MODIFY, &nid);
     if (!ok && !add) {
         ok = Shell_NotifyIconW(NIM_ADD, &nid);
@@ -152,6 +165,51 @@ void TrayHost::AddOrUpdateTrayIcon(bool add) {
     if (ok) {
         _trayAdded = true;
     }
+}
+
+void TrayHost::ApplyGlobalHotkey() {
+    if (!_hwnd) return;
+    if (_hotkeyRegistered) {
+        UnregisterHotKey(_hwnd, kHotkeyToggleId);
+        _hotkeyRegistered = false;
+    }
+    UINT mods = 0, vk = 0;
+    if (ParseCanonicalHotkey(_state.hotkeyCompanionPopover, mods, vk)) {
+        _hotkeyRegistered = (RegisterHotKey(_hwnd, kHotkeyToggleId, mods | MOD_NOREPEAT, vk) == TRUE);
+    }
+}
+
+void TrayHost::MaybeTriggerQuietUpdateCheck() {
+    if (!_state.petUpdateNotifyEnabled) return;
+    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+    if (SUCCEEDED(SHQueryUserNotificationState(&quns))) {
+        if (quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN ||
+            quns == QUNS_PRESENTATION_MODE || quns == QUNS_NOT_PRESENT) {
+            return;
+        }
+    }
+    DWORD now = GetTickCount();
+    if (_lastSilentCheckLaunchTick != 0 && (now - _lastSilentCheckLaunchTick) < 1800000u) {
+        return;
+    }
+    if (!IsQuietUpdateCheckDue(_state.lastQuietUpdateCheckUtc, 24ULL)) {
+        return;
+    }
+    _lastSilentCheckLaunchTick = now;
+    LaunchSilentUpdateCheckAsync(_exeDir);
+}
+
+void TrayHost::DismissActiveUpdateNotice() {
+    if (!_state.pendingSuiteUpdateVersion.empty()) {
+        _state.dismissedSuiteUpdateVersion = _state.pendingSuiteUpdateVersion;
+    }
+    if (!_state.pendingWeaselUpdateVersion.empty()) {
+        _state.dismissedWeaselUpdateVersion = _state.pendingWeaselUpdateVersion;
+    }
+    SaveCompanionFields(_statePath, _state);
+    AddOrUpdateTrayIcon(false);
+    if (_pet) _pet->SyncState(_state, _theme);
+    if (_popover) _popover->SyncState(_state, _theme);
 }
 
 void TrayHost::RemoveTrayIcon() {
@@ -188,6 +246,7 @@ void TrayHost::EnsurePetCreated() {
     PetHostCallbacks cb{};
     cb.onPopoverRequested = [this]() { TogglePopoverNearCursor(); };
     cb.onOpenManager = [this]() { OpenOrFocusManager(_exeDir); };
+    cb.onOpenUpdateCheck = [this]() { OpenManagerCheckUpdate(_exeDir); };
     cb.onSwitchSkin = [this](const std::wstring& skin) {
         _state.petSkin = SanitizePetSkin(skin);
         SaveCompanionFields(_statePath, _state);
@@ -254,6 +313,8 @@ void TrayHost::EnsurePopoverCreated() {
 
     PopoverHostCallbacks cb{};
     cb.onOpenManager = [this]() { OpenOrFocusManager(_exeDir); };
+    cb.onOpenUpdateCheck = [this]() { OpenManagerCheckUpdate(_exeDir); };
+    cb.onDismissUpdateNotice = [this]() { DismissActiveUpdateNotice(); };
     cb.onTogglePet = [this]() { TogglePetAndSave(); };
     cb.onRecentChanged = [this](const std::vector<std::wstring>& rec) {
         _state.recentSymbols = rec;
@@ -279,6 +340,18 @@ void TrayHost::ApplyModeAndSyncState(bool reloadFromDisk) {
     _state.petSkin = SanitizePetSkin(_state.petSkin);
     _state.themePreset = SanitizeThemePreset(_state.themePreset);
     _theme = ResolveThemeForSkin(_state.uiThemeMode, _state.themePreset, _state.petSyncSkinColor);
+    if (reloadFromDisk) {
+        ApplyGlobalHotkey();
+        AddOrUpdateTrayIcon(false);
+        if (_hwnd) {
+            if (_state.petUpdateNotifyEnabled) {
+                SetTimer(_hwnd, kTimerQuietUpdateCheck, 1800000, nullptr);
+            } else {
+                KillTimer(_hwnd, kTimerQuietUpdateCheck);
+                _silentCheckInitialPending = false;
+            }
+        }
+    }
 
     if (_state.companionMode == L"off") {
         if (_popover) _popover->Hide();
@@ -359,8 +432,22 @@ void TrayHost::TrimWorkingSet() {
 }
 
 std::vector<std::pair<UINT, ThemedMenuItemData>> TrayHost::BuildTrayMenuEntries(bool isPet) {
+    CompanionState dummy;
+    dummy.companionMode = isPet ? L"pet" : L"tray";
+    return BuildTrayMenuEntries(dummy);
+}
+
+std::vector<std::pair<UINT, ThemedMenuItemData>> TrayHost::BuildTrayMenuEntries(const CompanionState& state) {
+    bool isPet = (SanitizeCompanionMode(state.companionMode) == L"pet");
+    std::wstring hk = FormatHotkeyDisplay(state.hotkeyCompanionPopover);
+    std::wstring popLbl = hk.empty() ? L"打开松韵快捷面板" : (L"打开松韵快捷面板 (" + hk + L")");
+
     std::vector<std::pair<UINT, ThemedMenuItemData>> entries;
-    entries.push_back({ IDM_TRAY_POPOVER, { kOpenPopoverLabelZh, false, false, true, true } });
+    if (state.HasActiveUpdateNotice()) {
+        entries.push_back({ IDM_TRAY_UPDATE, { state.BuildUpdateMenuText(), false, false, true, true } });
+        entries.push_back({ 0,               { L"", true, false, false, false } });
+    }
+    entries.push_back({ IDM_TRAY_POPOVER, { popLbl, false, false, !state.HasActiveUpdateNotice(), true } });
     entries.push_back({ IDM_TRAY_MANAGER, { kOpenManagerLabelZh, false, false, false, true } });
     entries.push_back({ 0,                { L"", true, false, false, false } });
     entries.push_back({ IDM_TRAY_PET,     { isPet ? L"切换：收起桌宠到托盘" : L"切换：唤出桌面小狼", false, isPet, false, true } });
@@ -377,10 +464,9 @@ void TrayHost::ShowTrayContextMenu(POINT pt) {
     CompanionState latest = LoadCompanionState(_statePath, &loaded);
     if (loaded) _state = latest;
     _theme = ResolveThemeForSkin(_state.uiThemeMode, _state.themePreset, _state.petSyncSkinColor);
-    bool isPet = (SanitizeCompanionMode(_state.companionMode) == L"pet");
 
     UINT dpi = GetPointDpiSafe(pt);
-    std::vector<std::pair<UINT, ThemedMenuItemData>> entries = BuildTrayMenuEntries(isPet);
+    std::vector<std::pair<UINT, ThemedMenuItemData>> entries = BuildTrayMenuEntries(_state);
 
     HMENU hMenu = _menuHelper.Build(_theme, dpi, entries);
     if (!hMenu) return;
@@ -396,6 +482,9 @@ void TrayHost::ShowTrayContextMenu(POINT pt) {
     _menuHelper.Destroy();
 
     switch (cmd) {
+        case IDM_TRAY_UPDATE:
+            OpenManagerCheckUpdate(_exeDir);
+            break;
         case IDM_TRAY_POPOVER:
             TogglePopoverNearCursor();
             break;
@@ -444,6 +533,14 @@ LRESULT TrayHost::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 bool fire = _pendingTrayClick;
                 _pendingTrayClick = false;
                 if (fire) TogglePopoverNearCursor();
+                return 0;
+            }
+            if (wParam == kTimerQuietUpdateCheck) {
+                if (_silentCheckInitialPending) {
+                    _silentCheckInitialPending = false;
+                    SetTimer(_hwnd, kTimerQuietUpdateCheck, 1800000, nullptr);
+                }
+                MaybeTriggerQuietUpdateCheck();
                 return 0;
             }
             break;

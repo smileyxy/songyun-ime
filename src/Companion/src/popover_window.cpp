@@ -67,16 +67,30 @@ bool SendUnicodeTextNative(const std::wstring& text) {
     return sent == static_cast<UINT>(inputs.size());
 }
 
-bool SendCtrlShiftKeyNative(WORD vk) {
-    INPUT inputs[6]{};
-    inputs[0].type = INPUT_KEYBOARD; inputs[0].ki.wVk = VK_CONTROL;
-    inputs[1].type = INPUT_KEYBOARD; inputs[1].ki.wVk = VK_SHIFT;
-    inputs[2].type = INPUT_KEYBOARD; inputs[2].ki.wVk = vk;
-    inputs[3].type = INPUT_KEYBOARD; inputs[3].ki.wVk = vk;         inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    inputs[4].type = INPUT_KEYBOARD; inputs[4].ki.wVk = VK_SHIFT;   inputs[4].ki.dwFlags = KEYEVENTF_KEYUP;
-    inputs[5].type = INPUT_KEYBOARD; inputs[5].ki.wVk = VK_CONTROL; inputs[5].ki.dwFlags = KEYEVENTF_KEYUP;
-    UINT sent = SendInput(6, inputs, sizeof(INPUT));
-    return sent == 6u;
+bool SendHotkeyChordNative(UINT mods, UINT vk) {
+    if (vk == 0) return false;
+    std::vector<INPUT> inputs;
+    inputs.reserve(8);
+    bool hasCtrl  = (mods & MOD_CONTROL) != 0;
+    bool hasAlt   = (mods & MOD_ALT) != 0;
+    bool hasShift = (mods & MOD_SHIFT) != 0;
+    auto pushKey = [&](WORD k, DWORD flags) {
+        INPUT in{};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = k;
+        in.ki.dwFlags = flags;
+        inputs.push_back(in);
+    };
+    if (hasCtrl)  pushKey(VK_CONTROL, 0);
+    if (hasAlt)   pushKey(VK_MENU, 0);
+    if (hasShift) pushKey(VK_SHIFT, 0);
+    pushKey(static_cast<WORD>(vk), 0);
+    pushKey(static_cast<WORD>(vk), KEYEVENTF_KEYUP);
+    if (hasShift) pushKey(VK_SHIFT, KEYEVENTF_KEYUP);
+    if (hasAlt)   pushKey(VK_MENU, KEYEVENTF_KEYUP);
+    if (hasCtrl)  pushKey(VK_CONTROL, KEYEVENTF_KEYUP);
+    UINT sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    return sent == static_cast<UINT>(inputs.size());
 }
 
 bool FileExistsPopover(const std::wstring& p) {
@@ -193,8 +207,9 @@ bool PopoverWindow::EnsureWindowCreated(POINT anchorCenter) {
 
     _dpi = GetPointDpiSafe(anchorCenter);
     float s = ScaleFromDpi(_dpi);
+    bool hasUpd = _state.HasActiveUpdateNotice();
     _winW = RoundI(324.0f * s);
-    _winH = RoundI(384.0f * s);
+    _winH = RoundI((hasUpd ? 418.0f : 384.0f) * s);
 
     HWND h = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -323,7 +338,7 @@ void PopoverWindow::ComputeLayout(int wPx, int hPx, float s) {
 
     int markSz = RoundI(22.0f * s);
     int closeW = RoundI(32.0f * s);
-    int hintW = RoundI(68.0f * s);
+    int hintW = RoundI(86.0f * s);
     int hdrY = RoundI(10.0f * s);
     int hdrH = RoundI(24.0f * s);
 
@@ -334,6 +349,22 @@ void PopoverWindow::ComputeLayout(int wPx, int hPx, float s) {
     r.title = RECT{ titleX, hdrY, (std::max)(titleX + 60, static_cast<int>(r.hint.left) - 4), hdrY + hdrH };
 
     int y = hdrY + hdrH + RoundI(10.0f * s);
+    r.showUpdateBanner = _state.HasActiveUpdateNotice();
+    if (r.showUpdateBanner) {
+        y = hdrY + hdrH + RoundI(7.0f * s);
+        int barH = RoundI(28.0f * s);
+        r.updateBar = RECT{ pad, y, pad + innerW, y + barH };
+        int disW = RoundI(22.0f * s);
+        int upgW = RoundI(58.0f * s);
+        int innerGap = RoundI(4.0f * s);
+        r.updateDismissBtn = RECT{ r.updateBar.right - innerGap - disW, y + RoundI(3.0f * s), r.updateBar.right - innerGap, y + barH - RoundI(3.0f * s) };
+        r.updateUpgradeBtn = RECT{ r.updateDismissBtn.left - innerGap - upgW, y + RoundI(3.0f * s), r.updateDismissBtn.left - innerGap, y + barH - RoundI(3.0f * s) };
+        y += barH + RoundI(7.0f * s);
+    } else {
+        r.updateBar = RECT{};
+        r.updateUpgradeBtn = RECT{};
+        r.updateDismissBtn = RECT{};
+    }
     int btnGap = RoundI(8.0f * s);
     int colW = (innerW - btnGap) / 2;
     int rightColW = innerW - colW - btnGap;
@@ -447,10 +478,60 @@ void PopoverWindow::DrawPopover(
         rt->DrawTextW(ttl.c_str(), static_cast<UINT32>(ttl.size()), fmtTitle, ToRectF(lr.title), br);
     }
     if (fmtHint) {
-        fmtHint->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        br->SetColor(ToD2D(theme.muted));
-        const std::wstring hint = L"Ctrl+Alt+R";
-        rt->DrawTextW(hint.c_str(), static_cast<UINT32>(hint.size()), fmtHint, ToRectF(lr.hint), br);
+        std::wstring hint = FormatHotkeyDisplay(state.hotkeyCompanionPopover);
+        if (!hint.empty()) {
+            fmtHint->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            br->SetColor(ToD2D(theme.muted));
+            rt->DrawTextW(hint.c_str(), static_cast<UINT32>(hint.size()), fmtHint, ToRectF(lr.hint), br);
+        }
+    }
+
+    if (lr.showUpdateBanner) {
+        D2D1_RECT_F brc = ToRectF(lr.updateBar);
+        br->SetColor(ToD2D(theme.accentSoft));
+        rt->FillRoundedRectangle(D2D1::RoundedRect(brc, 7.0f * s, 7.0f * s), br);
+        br->SetColor(ToD2D(theme.accent, 0.72f));
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(brc, 7.0f * s, 7.0f * s), br, 1.0f);
+
+        float dotR = 3.0f * s;
+        float dotCx = brc.left + 10.0f * s;
+        float dotCy = (brc.top + brc.bottom) * 0.5f;
+        br->SetColor(ToD2D(theme.accent));
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotCx, dotCy), dotR, dotR), br);
+
+        std::wstring bannerTxt = state.BuildUpdateBannerText();
+        if (fmtHint && !bannerTxt.empty()) {
+            fmtHint->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            D2D1_RECT_F txtR = D2D1::RectF(dotCx + dotR + 6.0f * s, brc.top, static_cast<float>(lr.updateUpgradeBtn.left) - 4.0f * s, brc.bottom);
+            br->SetColor(ToD2D(theme.accentInk));
+            rt->DrawTextW(bannerTxt.c_str(), static_cast<UINT32>(bannerTxt.size()), fmtHint, txtR, br);
+        }
+
+        bool hovU = (hoverId.kind == HIT_UPDATE_OPEN);
+        bool prsU = (pressId.kind == HIT_UPDATE_OPEN);
+        D2D1_RECT_F uRc = ToRectF(lr.updateUpgradeBtn);
+        if (prsU) { uRc.top += 1.0f; uRc.bottom += 1.0f; }
+        br->SetColor((hovU || prsU) ? ToD2D(theme.accentHover) : ToD2D(theme.accent));
+        rt->FillRoundedRectangle(D2D1::RoundedRect(uRc, 5.5f * s, 5.5f * s), br);
+        if (fmtBtnBold) {
+            br->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
+            const std::wstring goLbl = L"去升级";
+            rt->DrawTextW(goLbl.c_str(), static_cast<UINT32>(goLbl.size()), fmtBtnBold, uRc, br);
+        }
+
+        bool hovD = (hoverId.kind == HIT_UPDATE_DISMISS);
+        bool prsD = (pressId.kind == HIT_UPDATE_DISMISS);
+        D2D1_RECT_F dRc = ToRectF(lr.updateDismissBtn);
+        if (prsD) { dRc.top += 1.0f; dRc.bottom += 1.0f; }
+        if (hovD || prsD) {
+            br->SetColor(ToD2D(theme.surface));
+            rt->FillRoundedRectangle(D2D1::RoundedRect(dRc, 5.0f * s, 5.0f * s), br);
+        }
+        if (fmtBtnBold) {
+            br->SetColor(ToD2D(hovD ? theme.ink : theme.muted));
+            const std::wstring xLbl = L"×";
+            rt->DrawTextW(xLbl.c_str(), static_cast<UINT32>(xLbl.size()), fmtBtnBold, dRc, br);
+        }
     }
 
     // Button helper
@@ -619,6 +700,11 @@ void PopoverWindow::RenderSurface() {
 }
 
 PopoverWindow::HitId PopoverWindow::HitTest(POINT pt) const {
+    if (_lr.showUpdateBanner) {
+        if (PtIn(_lr.updateDismissBtn, pt)) return HitId{ HIT_UPDATE_DISMISS, 0 };
+        if (PtIn(_lr.updateUpgradeBtn, pt)) return HitId{ HIT_UPDATE_OPEN, 0 };
+        if (PtIn(_lr.updateBar, pt))        return HitId{ HIT_UPDATE_OPEN, 0 };
+    }
     if (PtIn(_lr.closeBtn, pt))     return HitId{ HIT_CLOSE, 0 };
     if (PtIn(_lr.tradBtn, pt))      return HitId{ HIT_TRAD, 0 };
     if (PtIn(_lr.punctBtn, pt))     return HitId{ HIT_PUNCT, 0 };
@@ -763,24 +849,40 @@ void PopoverWindow::HandleClick(const HitId& id) {
         case HIT_CLOSE:
             Hide();
             break;
-        case HIT_TRAD:
-            if (SendCtrlShiftKeyNative(0x34)) {
-                _feedback = L"已发送简繁切换热键 (Ctrl+Shift+4)";
+        case HIT_UPDATE_OPEN:
+            Hide();
+            if (_cb.onOpenUpdateCheck) _cb.onOpenUpdateCheck();
+            break;
+        case HIT_UPDATE_DISMISS:
+            _feedback = L"已忽略当前版本提醒（可在配置中心随时检查）";
+            if (_cb.onDismissUpdateNotice) _cb.onDismissUpdateNotice();
+            break;
+        case HIT_TRAD: {
+            UINT mods = 0, vk = 0;
+            if (!ParseCanonicalHotkey(_state.hotkeyTraditionalize, mods, vk)) {
+                _feedback = L"当前未绑定简繁切换快捷键，请在配置中心设置";
+            } else if (SendHotkeyChordNative(mods, vk)) {
+                _feedback = L"已发送简繁切换热键 (" + FormatHotkeyDisplay(_state.hotkeyTraditionalize) + L")";
                 if (_cb.onPetReact) _cb.onPetReact(PetExpr::Happy);
             } else {
                 _feedback = L"当前窗口权限受限，未能发送切换热键";
             }
             RenderSurface();
             break;
-        case HIT_PUNCT:
-            if (SendCtrlShiftKeyNative(0x33)) {
-                _feedback = L"已发送标点切换热键 (Ctrl+Shift+3)";
+        }
+        case HIT_PUNCT: {
+            UINT mods = 0, vk = 0;
+            if (!ParseCanonicalHotkey(_state.hotkeyAsciiPunct, mods, vk)) {
+                _feedback = L"当前未绑定标点切换快捷键，请在配置中心设置";
+            } else if (SendHotkeyChordNative(mods, vk)) {
+                _feedback = L"已发送标点切换热键 (" + FormatHotkeyDisplay(_state.hotkeyAsciiPunct) + L")";
                 if (_cb.onPetReact) _cb.onPetReact(PetExpr::Cool);
             } else {
                 _feedback = L"当前窗口权限受限，未能发送标点热键";
             }
             RenderSurface();
             break;
+        }
         case HIT_DEPLOY:
             RunQuickDeployAsync();
             break;
@@ -886,8 +988,9 @@ LRESULT PopoverWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (newDpi >= 72) {
                 _dpi = newDpi;
                 float s = ScaleFromDpi(_dpi);
+                bool hasUpd = _state.HasActiveUpdateNotice();
                 _winW = RoundI(324.0f * s);
-                _winH = RoundI(384.0f * s);
+                _winH = RoundI((hasUpd ? 418.0f : 384.0f) * s);
                 ComputeLayout(_winW, _winH, s);
                 auto pr = reinterpret_cast<const RECT*>(lParam);
                 if (pr) SetWindowPos(_hwnd, HWND_TOPMOST, pr->left, pr->top, _winW, _winH, SWP_NOACTIVATE);
@@ -1004,11 +1107,13 @@ void PopoverWindow::ShowAnchored(POINT anchorCenter, RECT avoidRect, const Compa
     if (!EnsureWindowCreated(anchorCenter)) return;
 
     UINT targetDpi = GetPointDpiSafe(anchorCenter);
-    if (targetDpi != _dpi) {
+    float s = ScaleFromDpi(targetDpi);
+    int desiredW = RoundI(324.0f * s);
+    int desiredH = RoundI((_state.HasActiveUpdateNotice() ? 418.0f : 384.0f) * s);
+    if (targetDpi != _dpi || desiredW != _winW || desiredH != _winH || _lr.showUpdateBanner != _state.HasActiveUpdateNotice()) {
         _dpi = targetDpi;
-        float s = ScaleFromDpi(_dpi);
-        _winW = RoundI(324.0f * s);
-        _winH = RoundI(384.0f * s);
+        _winW = desiredW;
+        _winH = desiredH;
         ComputeLayout(_winW, _winH, s);
     }
 
@@ -1057,6 +1162,15 @@ void PopoverWindow::SyncState(const CompanionState& state, const ThemeColors& th
     _state.recentSymbols = NormalizeRecentSymbols(_state.recentSymbols);
     _theme = theme;
     if (_hwnd && IsWindowVisible(_hwnd)) {
+        float s = ScaleFromDpi(_dpi);
+        int desiredW = RoundI(324.0f * s);
+        int desiredH = RoundI((_state.HasActiveUpdateNotice() ? 418.0f : 384.0f) * s);
+        if (desiredW != _winW || desiredH != _winH || _lr.showUpdateBanner != _state.HasActiveUpdateNotice()) {
+            _winW = desiredW;
+            _winH = desiredH;
+            ComputeLayout(_winW, _winH, s);
+            SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, _winW, _winH, SWP_NOMOVE | SWP_NOACTIVATE);
+        }
         RenderSurface();
     }
 }
@@ -1067,7 +1181,8 @@ bool PopoverWindow::RenderAuditPng(
     SpriteBank& sprites,
     const CompanionState& state,
     bool darkTheme,
-    const std::wstring& outPngPath)
+    const std::wstring& outPngPath,
+    UINT dpi)
 {
     if (!d2d || !dwrite) return false;
     (void)sprites;
@@ -1077,32 +1192,35 @@ bool PopoverWindow::RenderAuditPng(
     dummy._state = state;
     dummy._state.recentSymbols = NormalizeRecentSymbols(dummy._state.recentSymbols);
     dummy._theme = theme;
-    dummy._dpi = 96;
-    dummy._winW = 324;
-    dummy._winH = 384;
-    dummy.ComputeLayout(324, 384, 1.0f);
-    if (!dummy.EnsureD2DSurface(324, 384)) return false;
+    dummy._dpi = (dpi >= 72u) ? dpi : 96u;
+    float s = ScaleFromDpi(dummy._dpi);
+    const int wPx = RoundI(324.0f * s);
+    const int hPx = RoundI((dummy._state.HasActiveUpdateNotice() ? 418.0f : 384.0f) * s);
+    dummy._winW = wPx;
+    dummy._winH = hPx;
+    dummy.ComputeLayout(wPx, hPx, s);
+    if (!dummy.EnsureD2DSurface(wPx, hPx)) return false;
 
-    RECT rc{ 0, 0, 324, 384 };
+    RECT rc{ 0, 0, wPx, hPx };
     dummy._rt->BindDC(dummy._memDc, &rc);
     dummy._rt->BeginDraw();
     DrawPopover(
         dummy._rt, dummy._brush, dummy._roundCapStroke,
         dummy._fmtTitle, dummy._fmtHint, dummy._fmtBtn, dummy._fmtBtnBold, dummy._fmtSym,
         dummy._state, theme, dummy._lr,
-        324, 384, 1.0f,
+        wPx, hPx, s,
         0, L"点击任意符号直接上屏，不抢当前窗口焦点",
         false, false, HitId{ HIT_GRID_CELL, 7 }, HitId{});
     HRESULT hr = dummy._rt->EndDraw();
     if (FAILED(hr) || !dummy._dibBits) return false;
 
     // Make opaque BGRA copy since D2D1_ALPHA_MODE_IGNORE leaves alpha channel zero.
-    std::vector<uint8_t> opaque(static_cast<size_t>(324) * 384 * 4);
+    std::vector<uint8_t> opaque(static_cast<size_t>(wPx) * hPx * 4);
     std::memcpy(opaque.data(), dummy._dibBits, opaque.size());
     for (size_t i = 3; i < opaque.size(); i += 4) {
         opaque[i] = 0xFF;
     }
-    return SpriteBank::SavePbgraToPngFile(outPngPath, opaque.data(), 324, 384, 324 * 4);
+    return SpriteBank::SavePbgraToPngFile(outPngPath, opaque.data(), wPx, hPx, wPx * 4);
 }
 
 } // namespace rime

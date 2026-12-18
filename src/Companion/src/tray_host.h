@@ -25,6 +25,7 @@ public:
     void OnExternalPopoverSignal();
 
     static std::vector<std::pair<UINT, ThemedMenuItemData>> BuildTrayMenuEntries(bool isPet);
+    static std::vector<std::pair<UINT, ThemedMenuItemData>> BuildTrayMenuEntries(const CompanionState& state);
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 private:
@@ -33,6 +34,9 @@ private:
     bool CreateTrayWindow();
     void AddOrUpdateTrayIcon(bool add);
     void RemoveTrayIcon();
+    void ApplyGlobalHotkey();
+    void MaybeTriggerQuietUpdateCheck();
+    void DismissActiveUpdateNotice();
 
     bool EnsureGraphics();
     void EnsurePetCreated();
@@ -56,6 +60,8 @@ private:
     bool _trayAdded = false;
     bool _pendingTrayClick = false;
     bool _suppressNextTrayUp = false;
+    bool _silentCheckInitialPending = false;
+    DWORD _lastSilentCheckLaunchTick = 0;
 
     ID2D1Factory* _d2d = nullptr;
     IDWriteFactory* _dwrite = nullptr;

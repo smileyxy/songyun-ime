@@ -414,6 +414,27 @@ namespace RimeWeaselSuite
             return info;
         }
 
+        public static bool CheckWeaselLatestVersionOnly(string mirrorMode, string customMirrorPrefix, out string latestVersion, Action<string> log)
+        {
+            latestVersion = "";
+            try
+            {
+                EnsureTls();
+                var obj = HttpGetJsonObject("https://api.github.com/repos/rime/weasel/releases/latest", mirrorMode, customMirrorPrefix, 8000);
+                string tag = GetStr(obj, "tag_name");
+                if (!string.IsNullOrEmpty(tag))
+                {
+                    latestVersion = tag.TrimStart('v', 'V');
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("静默查询小狼毫新版提示: " + FormatHttpError(ex));
+            }
+            return false;
+        }
+
         public static string ParseSha256FromSumsText(string content, string assetName)
         {
             if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(assetName)) return "";

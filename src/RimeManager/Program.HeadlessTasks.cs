@@ -83,11 +83,12 @@ namespace RimeWeaselSuite
         {
             try
             {
-                state.ConfigSchemaVersion = 9;
+                state.ConfigSchemaVersion = 10;
                 state.EnginePipelineMode = InstalledState.SanitizeEnginePipelineMode(state.EnginePipelineMode);
                 state.DictScale = InstalledState.SanitizeDictScale(state.DictScale);
                 state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
                 state.NormalizeQuickTools();
+                state.NormalizeHotkeys();
                 ConfigGenerator.ReconcileGrammarStateWithDisk(state);
                 state.PerfProfile = state.DetectPerfProfile();
                 ConfigGenerator.ApplyAllCustomConfigs(state);
@@ -144,6 +145,15 @@ namespace RimeWeaselSuite
                     log("发现" + ProductIdentity.SuiteNameZh + "新版本 v" + newerSuiteVersion + "（当前 v" + ProductIdentity.SuiteVersion + "）。");
                 }
 
+                if (suiteInfo.Checked)
+                {
+                    state.PendingSuiteUpdateVersion = newerSuiteVersion;
+                }
+                state.PendingWeaselUpdateVersion = newerWeaselVersion ?? "";
+                state.LastQuietUpdateCheckUtc = DateTime.UtcNow.ToString("o");
+                JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+
                 if (!string.IsNullOrEmpty(newerSuiteVersion) || !string.IsNullOrEmpty(newerWeaselVersion))
                 {
                     ShowUpdateAvailableBalloon(state, newerSuiteVersion, newerWeaselVersion);
@@ -156,6 +166,79 @@ namespace RimeWeaselSuite
             {
                 sb.AppendLine("自动更新异常: " + ex.Message);
                 WriteLogFile(state, "auto-update.log", sb.ToString());
+                return 1;
+            }
+        }
+
+        private static int RunHeadlessQuietUpdateCheck(InstalledState state, string statePath)
+        {
+            var sb = new StringBuilder();
+            Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
+            try
+            {
+                if (!state.PetUpdateNotifyEnabled)
+                {
+                    log("静默更新提醒已关闭，跳过后台检查。");
+                    WriteLogFile(state, "quiet-update.log", sb.ToString());
+                    return 0;
+                }
+
+                SuiteReleaseInfo suiteInfo = null;
+                bool weaselChecked = false;
+                string weaselLatest = "";
+
+                var tSuite = new Thread(delegate()
+                {
+                    suiteInfo = UpstreamClient.CheckSuiteLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
+                });
+                var tWeasel = new Thread(delegate()
+                {
+                    string ver;
+                    weaselChecked = UpstreamClient.CheckWeaselLatestVersionOnly(state.MirrorMode, state.CustomMirrorPrefix, out ver, log);
+                    weaselLatest = ver ?? "";
+                });
+                tSuite.IsBackground = true;
+                tWeasel.IsBackground = true;
+                tSuite.Start();
+                tWeasel.Start();
+                tSuite.Join();
+                tWeasel.Join();
+
+                bool anyChecked = (suiteInfo != null && suiteInfo.Checked) || weaselChecked;
+                if (suiteInfo != null && suiteInfo.Checked)
+                {
+                    string newerSuite = (!string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
+                        SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0)
+                        ? suiteInfo.LatestVersion
+                        : "";
+                    state.PendingSuiteUpdateVersion = newerSuite;
+                    log("套件版本检查完成: 本地 v" + ProductIdentity.SuiteVersion + ", 远端 v" + (suiteInfo.LatestVersion ?? "") + (string.IsNullOrEmpty(newerSuite) ? "（已是最新）" : "（发现新版）"));
+                }
+                if (weaselChecked)
+                {
+                    string newerWeasel = (!string.IsNullOrEmpty(weaselLatest) &&
+                        !string.IsNullOrEmpty(state.WeaselVersion) &&
+                        SystemIntegration.CompareVersions(weaselLatest, state.WeaselVersion) > 0)
+                        ? weaselLatest
+                        : "";
+                    state.PendingWeaselUpdateVersion = newerWeasel;
+                    log("小狼毫版本检查完成: 本地 " + (state.WeaselVersion ?? "") + ", 远端 " + weaselLatest + (string.IsNullOrEmpty(newerWeasel) ? "（已是最新）" : "（发现新版）"));
+                }
+
+                if (anyChecked)
+                {
+                    state.LastQuietUpdateCheckUtc = DateTime.UtcNow.ToString("o");
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                    SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                }
+
+                WriteLogFile(state, "quiet-update.log", sb.ToString());
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("静默更新检查异常: " + ex.Message);
+                WriteLogFile(state, "quiet-update.log", sb.ToString());
                 return 1;
             }
         }

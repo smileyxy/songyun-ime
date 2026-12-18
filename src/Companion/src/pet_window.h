@@ -14,6 +14,7 @@ namespace rime {
 struct PetHostCallbacks {
     std::function<void()> onPopoverRequested;
     std::function<void()> onOpenManager;
+    std::function<void()> onOpenUpdateCheck;
     std::function<void(const std::wstring& skin)> onSwitchSkin;
     std::function<void(const std::wstring& costume)> onSelectCostume;
     std::function<void(const std::wstring& idleFreq)> onSelectIdleFreq;
@@ -53,7 +54,10 @@ public:
         const std::wstring& outPngPath,
         PetExpr expr = PetExpr::Idle,
         PetFestival forceFestival = PetFestival::None,
-        bool testJumpPeak = false);
+        bool testJumpPeak = false,
+        bool showUpdateBadge = false,
+        bool showUpdateBubble = false,
+        UINT dpi = 96);
 
     static constexpr DWORD kDoubleClickMaxMs = 200;
     static constexpr int kDoubleClickMaxDistPx = 6;
@@ -83,6 +87,18 @@ private:
     void OnAnimTick();
     void FlushPendingSizeSave();
     void RenderAtCurrentLocation(int dockSide);
+    void MaybeStartUpdateBubble();
+    static void RenderUpdateOverlay(
+        ID2D1RenderTarget* rt,
+        ID2D1SolidColorBrush* brush,
+        IDWriteTextFormat* bubbleFmt,
+        float w,
+        float h,
+        const ThemeColors& theme,
+        bool showBadge,
+        bool showBubble,
+        float bubbleAlpha,
+        const std::wstring& bubbleText);
 
     POINT ClampToWorkArea(int rawX, int rawY) const;
     int GetDockSide(RECT& outWork) const;
@@ -124,6 +140,7 @@ private:
     ID2D1DCRenderTarget* _rt = nullptr;
     ID2D1SolidColorBrush* _brush = nullptr;
     IDWriteTextFormat* _partFmt = nullptr;
+    IDWriteTextFormat* _bubbleFmt = nullptr;
     ID2D1Bitmap* _frameBmps[kPetStripFrameCount]{};
     ID2D1Bitmap* _festBmp = nullptr;
     std::wstring _gpuSkinKey;
@@ -162,6 +179,9 @@ private:
     DWORD _lastDragRenderMs = 0;
     DWORD _lastFsCheckMs = 0;
     DWORD _lastInHotZoneMs = 0;
+    std::wstring _lastNotifiedUpdateKey;
+    DWORD _updateBubbleStartMs = 0;
+    bool _updateBubbleVisible = false;
     HWND _weaselIpcHwnd = nullptr;
     DWORD _weaselPid = 0;
     DWORD _lastWeaselProbeMs = 0;

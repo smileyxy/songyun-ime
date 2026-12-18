@@ -77,6 +77,10 @@ namespace RimeWeaselSuite
             {
                 return RunHeadlessAutoUpdate(state, statePath);
             }
+            if (arg0 == "--check-update-silent")
+            {
+                return RunHeadlessQuietUpdateCheck(state, statePath);
+            }
             if (arg0 == "--auto-sync")
             {
                 return RunHeadlessAutoSync(state, statePath);
@@ -316,14 +320,14 @@ namespace RimeWeaselSuite
             }
             catch (UnauthorizedAccessException)
             {
-                SystemIntegration.SignalNamedEvent(SystemIntegration.ManagerShowEventName);
+                SystemIntegration.SignalNamedEvent(autoCheckUpdate ? SystemIntegration.ManagerCheckUpdateEventName : SystemIntegration.ManagerShowEventName);
                 return 0;
             }
             using (guiMutex)
             {
                 if (!createdGui)
                 {
-                    SystemIntegration.SignalNamedEvent(SystemIntegration.ManagerShowEventName);
+                    SystemIntegration.SignalNamedEvent(autoCheckUpdate ? SystemIntegration.ManagerCheckUpdateEventName : SystemIntegration.ManagerShowEventName);
                     return 0;
                 }
                 Application.Run(new MainForm(state, statePath, upgradedFrom, autoCheckUpdate));

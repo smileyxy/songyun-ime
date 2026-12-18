@@ -34,6 +34,7 @@ namespace RimeWeaselSuite
             PetCostume = "auto";
             PetIdleFreq = "normal";
             PetFestivalEggEnabled = true;
+            PetUpdateNotifyEnabled = true;
             AutoUpdateFreq = "weekly";
             AutoUpdateDayOfWeek = 0;
             AutoUpdateDayOfMonth = 1;
@@ -42,6 +43,7 @@ namespace RimeWeaselSuite
             AutoSyncIntervalHours = 4;
             AutoSyncDayOfWeek = 0;
             AutoSyncTime = "21:00";
+            ResetHotkeysToDefault();
         }
 
         public string PackageVersion { get; set; }
@@ -82,6 +84,14 @@ namespace RimeWeaselSuite
         public string ShiftLeftAction { get; set; }
         public string ShiftRightAction { get; set; }
         public string CapsLockAction { get; set; }
+        public string HotkeyDeleteCandidate { get; set; }
+        public string HotkeyPagePreset { get; set; }
+        public string HotkeySelectCharPreset { get; set; }
+        public string HotkeyTraditionalize { get; set; }
+        public string HotkeyAsciiPunct { get; set; }
+        public string HotkeyFullShape { get; set; }
+        public string HotkeySwitcher { get; set; }
+        public string HotkeyCompanionPopover { get; set; }
         public string SyncDir { get; set; }
         public string SyncMode { get; set; }
         public string AutoSyncTime { get; set; }
@@ -137,6 +147,12 @@ namespace RimeWeaselSuite
         public string PetCostume { get; set; }
         public string PetIdleFreq { get; set; }
         public bool PetFestivalEggEnabled { get; set; }
+        public bool PetUpdateNotifyEnabled { get; set; }
+        public string PendingSuiteUpdateVersion { get; set; }
+        public string PendingWeaselUpdateVersion { get; set; }
+        public string DismissedSuiteUpdateVersion { get; set; }
+        public string DismissedWeaselUpdateVersion { get; set; }
+        public string LastQuietUpdateCheckUtc { get; set; }
         public bool CompanionAutoStart { get; set; }
         public bool PetEdgeDock { get; set; }
         public bool PetSyncSkinColor { get; set; }
@@ -170,7 +186,7 @@ namespace RimeWeaselSuite
             var state = new InstalledState
             {
                 PackageVersion = ProductIdentity.SuiteVersion,
-                ConfigSchemaVersion = 9,
+                ConfigSchemaVersion = 10,
                 RootDir = cleanRoot,
                 WeaselDir = Path.Combine(cleanRoot, "Weasel"),
                 UserDataDir = Path.Combine(cleanRoot, "UserData"),
@@ -231,6 +247,12 @@ namespace RimeWeaselSuite
                 PetCostume = "auto",
                 PetIdleFreq = "normal",
                 PetFestivalEggEnabled = true,
+                PetUpdateNotifyEnabled = true,
+                PendingSuiteUpdateVersion = "",
+                PendingWeaselUpdateVersion = "",
+                DismissedSuiteUpdateVersion = "",
+                DismissedWeaselUpdateVersion = "",
+                LastQuietUpdateCheckUtc = "",
                 CompanionAutoStart = true,
                 PetEdgeDock = false,
                 PetSyncSkinColor = true,
@@ -240,6 +262,7 @@ namespace RimeWeaselSuite
                 RecentSymbols = NormalizeRecentSymbols(null)
             };
             state.ResetQuickToolsToDefault();
+            state.ResetHotkeysToDefault();
             state.ApplyPerfProfile("smooth");
             return state;
         }
@@ -786,6 +809,34 @@ namespace RimeWeaselSuite
             ToolCalcTrigger = SanitizePrefixTrigger(ToolCalcTrigger, "cC");
             ToolUuidTrigger = SanitizeWordTrigger(ToolUuidTrigger, "uuid");
             ToolUnicodeTrigger = SanitizeSingleCharTrigger(ToolUnicodeTrigger, "U");
+        }
+
+        public void ResetHotkeysToDefault()
+        {
+            HotkeyDeleteCandidate = "Control+d";
+            HotkeyPagePreset = "minus_equal";
+            HotkeySelectCharPreset = "bracket";
+            HotkeyTraditionalize = "Control+Shift+4";
+            HotkeyAsciiPunct = "Control+Shift+3";
+            HotkeyFullShape = "";
+            HotkeySwitcher = "F4";
+            HotkeyCompanionPopover = "Control+Alt+r";
+        }
+
+        public void NormalizeHotkeys()
+        {
+            HotkeyDeleteCandidate = HotkeyHelper.NormalizeCombo(HotkeyDeleteCandidate, true, true, "Control+d");
+            HotkeyPagePreset = HotkeyHelper.SanitizePagePreset(HotkeyPagePreset);
+            HotkeySelectCharPreset = HotkeyHelper.SanitizeSelectCharPreset(HotkeySelectCharPreset);
+            if (HotkeyHelper.ArePairPresetsConflicting(HotkeyPagePreset, HotkeySelectCharPreset))
+            {
+                HotkeySelectCharPreset = "none";
+            }
+            HotkeyTraditionalize = HotkeyHelper.NormalizeCombo(HotkeyTraditionalize, true, true, "Control+Shift+4");
+            HotkeyAsciiPunct = HotkeyHelper.NormalizeCombo(HotkeyAsciiPunct, true, true, "Control+Shift+3");
+            HotkeyFullShape = HotkeyHelper.NormalizeCombo(HotkeyFullShape, true, true, "");
+            HotkeySwitcher = HotkeyHelper.NormalizeCombo(HotkeySwitcher, true, true, "F4");
+            HotkeyCompanionPopover = HotkeyHelper.NormalizeCombo(HotkeyCompanionPopover, true, false, "Control+Alt+r");
         }
 
         public static string SanitizeCompanionMode(string raw)

@@ -72,6 +72,17 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         RefreshOverviewLabels();
+                        if (suiteInfo.Checked || hasWeaselUpdate || updated)
+                        {
+                            if (suiteInfo.Checked)
+                            {
+                                _state.PendingSuiteUpdateVersion = hasSuiteUpdate ? suiteInfo.LatestVersion : "";
+                            }
+                            _state.PendingWeaselUpdateVersion = hasWeaselUpdate ? newVer : "";
+                            _state.LastQuietUpdateCheckUtc = DateTime.UtcNow.ToString("o");
+                            try { SaveStateSafe(); } catch { }
+                            SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                        }
                         if (hasSuiteUpdate)
                         {
                             _pendingSuiteRelease = suiteInfo;
@@ -189,6 +200,11 @@ namespace RimeWeaselSuite
                                 _state.WeaselDir = diskState.WeaselDir;
                             }
                             _state.WeaselVersion = _pendingWeaselVersion;
+                            ReloadCompanionRuntimeFromDisk();
+                            _state.PendingWeaselUpdateVersion = "";
+                            _state.DismissedWeaselUpdateVersion = "";
+                            try { SaveStateSafe(true, false); } catch { }
+                            SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
                             RefreshOverviewLabels();
                             _btnUpgradeWeasel.Visible = false;
                             SetUpdateStatusPill("已是最新", "小狼毫已升级到 " + _pendingWeaselVersion, 0);
@@ -664,7 +680,7 @@ namespace RimeWeaselSuite
         {
             if (!TryBeginBusy()) return;
 
-            _state.ConfigSchemaVersion = 9;
+            _state.ConfigSchemaVersion = 10;
             if (_pageBuilt[2])
             {
                 _state.ThemePreset = InstalledState.SanitizeThemePreset(_selectedSkinId);
@@ -695,6 +711,16 @@ namespace RimeWeaselSuite
                 _state.AsciiTipDurationMs = _sldAsciiTipDuration != null
                     ? InstalledState.SanitizeAsciiTipDurationMs(_sldAsciiTipDuration.Value)
                     : InstalledState.SanitizeAsciiTipDurationMs(_state.AsciiTipDurationMs);
+
+                if (_hkDeleteCand != null) _state.HotkeyDeleteCandidate = _hkDeleteCand.HotkeyCanonical;
+                if (_hkCompanionPopover != null) _state.HotkeyCompanionPopover = _hkCompanionPopover.HotkeyCanonical;
+                if (_cmbPagePreset != null) _state.HotkeyPagePreset = GetSelectedPairPreset(_cmbPagePreset, HotkeyHelper.PagePresetKeys, "minus_equal");
+                if (_cmbSelectCharPreset != null) _state.HotkeySelectCharPreset = GetSelectedPairPreset(_cmbSelectCharPreset, HotkeyHelper.SelectCharPresetKeys, "bracket");
+                if (_hkTraditionalize != null) _state.HotkeyTraditionalize = _hkTraditionalize.HotkeyCanonical;
+                if (_hkAsciiPunct != null) _state.HotkeyAsciiPunct = _hkAsciiPunct.HotkeyCanonical;
+                if (_hkFullShape != null) _state.HotkeyFullShape = _hkFullShape.HotkeyCanonical;
+                if (_hkSwitcher != null) _state.HotkeySwitcher = _hkSwitcher.HotkeyCanonical;
+                _state.NormalizeHotkeys();
 
                 _state.TerminalAsciiMode = _cardAppPresets[0] != null && _cardAppPresets[0].Selected;
                 _state.EditorAsciiMode = _cardAppPresets[1] != null && _cardAppPresets[1].Selected;
@@ -999,7 +1025,7 @@ namespace RimeWeaselSuite
                 _txtInstallId.Text = _state.InstallationId;
             }
 
-            _state.ConfigSchemaVersion = Math.Max(9, _state.ConfigSchemaVersion);
+            _state.ConfigSchemaVersion = Math.Max(10, _state.ConfigSchemaVersion);
             _state.SyncMode = mode;
 
             if (mode == "folder")

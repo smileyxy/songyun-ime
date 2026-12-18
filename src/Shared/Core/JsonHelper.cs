@@ -237,6 +237,12 @@ namespace RimeWeaselSuite
                             state.SpellingTypoTolerance = true;
                         }
                     }
+                    if (state.ConfigSchemaVersion < 10)
+                    {
+                        state.ConfigSchemaVersion = 10;
+                        state.ResetHotkeysToDefault();
+                        state.PetUpdateNotifyEnabled = true;
+                    }
                     state.CompanionMode = InstalledState.SanitizeCompanionMode(state.CompanionMode);
                     state.PetSkin = InstalledState.SanitizePetSkin(state.PetSkin);
                     state.PetCostume = InstalledState.SanitizePetCostume(state.PetCostume);
@@ -249,6 +255,20 @@ namespace RimeWeaselSuite
                     {
                         state.PetFestivalEggEnabled = true;
                     }
+                    if (json.IndexOf("\"PetUpdateNotifyEnabled\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        state.PetUpdateNotifyEnabled = true;
+                    }
+                    if (json.IndexOf("\"HotkeyDeleteCandidate\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        state.ResetHotkeysToDefault();
+                    }
+                    state.NormalizeHotkeys();
+                    if (state.PendingSuiteUpdateVersion == null) state.PendingSuiteUpdateVersion = "";
+                    if (state.PendingWeaselUpdateVersion == null) state.PendingWeaselUpdateVersion = "";
+                    if (state.DismissedSuiteUpdateVersion == null) state.DismissedSuiteUpdateVersion = "";
+                    if (state.DismissedWeaselUpdateVersion == null) state.DismissedWeaselUpdateVersion = "";
+                    if (state.LastQuietUpdateCheckUtc == null) state.LastQuietUpdateCheckUtc = "";
                     state.PetSizePx = InstalledState.SanitizePetSizePx(state.PetSizePx);
                     state.RecentSymbols = InstalledState.NormalizeRecentSymbols(state.RecentSymbols);
                     state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
@@ -320,6 +340,9 @@ namespace RimeWeaselSuite
                 target.PetCostume = InstalledState.SanitizePetCostume(disk.PetCostume);
                 target.PetIdleFreq = InstalledState.SanitizePetIdleFreq(disk.PetIdleFreq);
                 target.PetFestivalEggEnabled = disk.PetFestivalEggEnabled;
+                target.PetUpdateNotifyEnabled = disk.PetUpdateNotifyEnabled;
+                target.DismissedSuiteUpdateVersion = disk.DismissedSuiteUpdateVersion ?? "";
+                target.DismissedWeaselUpdateVersion = disk.DismissedWeaselUpdateVersion ?? "";
                 target.PetSizePx = InstalledState.SanitizePetSizePx(disk.PetSizePx);
                 target.PetEdgeDock = disk.PetEdgeDock;
                 target.PetSyncSkinColor = disk.PetSyncSkinColor;

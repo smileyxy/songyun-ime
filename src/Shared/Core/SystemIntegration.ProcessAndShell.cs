@@ -30,6 +30,7 @@ namespace RimeWeaselSuite
         public const string CompanionTogglePopoverEventName = @"Local\RimeWeaselSuite_CompanionPopover";
         public const string ManagerGuiMutexName = @"Local\RimeWeaselSuite_ManagerGuiMutex";
         public const string ManagerShowEventName = @"Local\RimeWeaselSuite_ShowManager";
+        public const string ManagerCheckUpdateEventName = @"Local\RimeWeaselSuite_ManagerCheckUpdate";
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr CreateFileW(

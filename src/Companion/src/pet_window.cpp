@@ -21,6 +21,7 @@ constexpr UINT kWmForegroundRecheck = WM_APP + 21;
 constexpr float kPetHeightRatio = 138.0f / 108.0f;
 
 enum PetMenuId : UINT {
+    IDM_PET_UPDATE             = 1000,
     IDM_PET_POPOVER            = 1001,
     IDM_PET_MANAGER            = 1002,
     IDM_PET_SHUANG             = 1003,
@@ -191,9 +192,10 @@ void PetWindow::ReleaseD2DFrameBitmaps() {
 
 void PetWindow::ReleaseD2DSurface() {
     ReleaseD2DFrameBitmaps();
-    if (_partFmt) { _partFmt->Release(); _partFmt = nullptr; }
-    if (_brush)   { _brush->Release(); _brush = nullptr; }
-    if (_rt)      { _rt->Release(); _rt = nullptr; }
+    if (_bubbleFmt) { _bubbleFmt->Release(); _bubbleFmt = nullptr; }
+    if (_partFmt)   { _partFmt->Release();   _partFmt = nullptr; }
+    if (_brush)     { _brush->Release();     _brush = nullptr; }
+    if (_rt)        { _rt->Release();        _rt = nullptr; }
     if (_memDc) {
         if (_oldBmp) SelectObject(_memDc, _oldBmp);
         if (_dibBmp) DeleteObject(_dibBmp);
@@ -255,6 +257,18 @@ bool PetWindow::EnsureD2DSurface(int wPx, int hPx) {
         L"Microsoft YaHei UI", nullptr,
         DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
         fontDip, L"zh-CN", &_partFmt);
+    float bDip = std::max(8.5f, 10.2f * (static_cast<float>(wPx) / 108.0f));
+    if (SUCCEEDED(_dwrite->CreateTextFormat(
+            L"Microsoft YaHei UI", nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            bDip, L"zh-CN", &_bubbleFmt)) && _bubbleFmt) {
+        _bubbleFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        _bubbleFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        _bubbleFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TRIMMING trim{};
+        trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
+        _bubbleFmt->SetTrimming(&trim, nullptr);
+    }
     return true;
 }
 
@@ -472,6 +486,7 @@ void PetWindow::StartVisible(const CompanionState& state, const ThemeColors& the
 
     _engine.SetIdleFreq(ParsePetIdleFreq(_state.petIdleFreq));
     RefreshActiveFestivalAndRestState(false);
+    MaybeStartUpdateBubble();
     RestoreSavedPosition();
     _hiddenByFullscreen = QueryIsFullscreenActive();
     if (!_hiddenByFullscreen && !_lockedSession && !_displayOff) {
@@ -543,6 +558,7 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
             _engine.SetIdleFreq(ParsePetIdleFreq(_state.petIdleFreq));
         }
         RefreshActiveFestivalAndRestState(costumeChanged || festToggleChanged);
+        MaybeStartUpdateBubble();
         if (skinChanged || colorChanged) {
             _engine.TriggerAction(skinChanged ? PetExpr::Wave : PetExpr::Cool, _theme, true);
         }
@@ -636,7 +652,7 @@ void PetWindow::ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wan
     UINT desired = 166u;
     if (_engine.IsEdgePeekTransitioning(wantPeek)) {
         desired = 16u;
-    } else if (_engine.IsBurstActive() || _dragging || _mouseHover || inEdgeDelay) {
+    } else if (_engine.IsBurstActive() || _dragging || _mouseHover || inEdgeDelay || _updateBubbleVisible) {
         desired = 30u;
     }
     if (desired != _curIntervalMs) {
@@ -732,9 +748,88 @@ bool PetWindow::ProbeWeaselCandidateVisible(DWORD nowMs) {
     return false;
 }
 
+void PetWindow::MaybeStartUpdateBubble() {
+    std::wstring key = _state.BuildUpdateKey();
+    if (!key.empty()) {
+        if (key != _lastNotifiedUpdateKey) {
+            _lastNotifiedUpdateKey = key;
+            _updateBubbleStartMs = GetTickCount();
+            _updateBubbleVisible = true;
+            _engine.TriggerAction(PetExpr::Wave, _theme, true);
+        }
+    } else {
+        _lastNotifiedUpdateKey.clear();
+        _updateBubbleVisible = false;
+    }
+}
+
+void PetWindow::RenderUpdateOverlay(
+    ID2D1RenderTarget* rt,
+    ID2D1SolidColorBrush* brush,
+    IDWriteTextFormat* bubbleFmt,
+    float w,
+    float h,
+    const ThemeColors& theme,
+    bool showBadge,
+    bool showBubble,
+    float bubbleAlpha,
+    const std::wstring& bubbleText) {
+    if (!rt || !brush || (!showBadge && !showBubble)) return;
+    float u = std::max(0.35f, w / 108.0f);
+    float padTop = 34.0f * u;
+    float padBot = 8.0f * u;
+    float spriteSize = std::min(w - 12.0f * u, h - padTop - padBot);
+    float spriteX = (w - spriteSize) * 0.5f;
+    float spriteY = h - padBot - spriteSize;
+
+    if (showBadge) {
+        float r = 8.5f * u;
+        float cx = spriteX + spriteSize - 11.0f * u;
+        float cy = spriteY + 11.0f * u;
+        D2D1_ELLIPSE ell = D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r);
+        brush->SetColor(ToD2D(theme.accent));
+        rt->FillEllipse(ell, brush);
+        brush->SetColor(ToD2D(theme.surface));
+        rt->DrawEllipse(ell, brush, 1.6f * u);
+
+        float aw = 3.2f * u;
+        float ah = 3.6f * u;
+        float sw = std::max(1.4f, 1.7f * u);
+        brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
+        rt->DrawLine(D2D1::Point2F(cx, cy + ah), D2D1::Point2F(cx, cy - ah), brush, sw);
+        rt->DrawLine(D2D1::Point2F(cx - aw, cy - 0.3f * u), D2D1::Point2F(cx, cy - ah), brush, sw);
+        rt->DrawLine(D2D1::Point2F(cx + aw, cy - 0.3f * u), D2D1::Point2F(cx, cy - ah), brush, sw);
+    }
+
+    if (showBubble && bubbleAlpha > 0.01f && !bubbleText.empty() && bubbleFmt) {
+        float bx = 3.0f * u;
+        float by = 4.0f * u;
+        float bw = std::max(40.0f * u, w - 6.0f * u);
+        float bh = 21.0f * u;
+        D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), bh * 0.5f, bh * 0.5f);
+        brush->SetColor(ToD2D(theme.surface, 0.96f * bubbleAlpha));
+        rt->FillRoundedRectangle(rr, brush);
+        brush->SetColor(ToD2D(theme.accent, bubbleAlpha));
+        rt->DrawRoundedRectangle(rr, brush, std::max(1.0f, 1.1f * u));
+
+        float dotR = 2.6f * u;
+        float dotCx = bx + 7.5f * u;
+        float dotCy = by + bh * 0.5f;
+        brush->SetColor(ToD2D(theme.accent, bubbleAlpha));
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotCx, dotCy), dotR, dotR), brush);
+
+        D2D1_RECT_F tr = D2D1::RectF(bx + 13.0f * u, by, bx + bw - 6.0f * u, by + bh);
+        brush->SetColor(ToD2D(theme.ink, bubbleAlpha));
+        rt->DrawTextW(bubbleText.c_str(), static_cast<UINT32>(bubbleText.size()), bubbleFmt, tr, brush);
+    }
+}
+
 void PetWindow::OnAnimTick() {
     if (!_hwnd) return;
     DWORD now = GetTickCount();
+    if (_updateBubbleVisible && (now - _updateBubbleStartMs) >= 4500u) {
+        _updateBubbleVisible = false;
+    }
     if ((now - _lastDateCheckMs) >= 60000u) {
         _lastDateCheckMs = now;
         SYSTEMTIME lt{};
@@ -795,6 +890,18 @@ void PetWindow::RenderAtCurrentLocation(int dockSide) {
     _rt->BeginDraw();
     _rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     _engine.Render(_rt, _frameBmps, _festBmp, static_cast<float>(_dibW), static_cast<float>(_dibH), _theme, _brush, _partFmt, true);
+    if (_state.HasActiveUpdateNotice()) {
+        float bAlpha = 1.0f;
+        if (_updateBubbleVisible) {
+            DWORD el = GetTickCount() - _updateBubbleStartMs;
+            if (el >= 4500u) bAlpha = 0.0f;
+            else if (el > 4000u) bAlpha = 1.0f - static_cast<float>(el - 4000u) / 500.0f;
+        }
+        RenderUpdateOverlay(
+            _rt, _brush, _bubbleFmt,
+            static_cast<float>(_dibW), static_cast<float>(_dibH), _theme,
+            true, _updateBubbleVisible && bAlpha > 0.01f, bAlpha, _state.BuildUpdateShortText());
+    }
     HRESULT hr = _rt->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
         ReleaseD2DSurface();
@@ -843,25 +950,31 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
         ? (std::wstring(L"节日彩蛋（当前：") + GetFestivalInfo(_todayFestival).name + L"）")
         : std::wstring(L"节日彩蛋（12 大节庆自动换装）");
 
-    std::vector<std::pair<UINT, ThemedMenuItemData>> entries = {
-        { IDM_PET_POPOVER,      { L"快捷符号与开关面板 (Ctrl+Alt+R)", false, false, false, true } },
-        { IDM_PET_MANAGER,      { kOpenManagerLabelZh, false, false, true, true } },
-        { 0,                    { L"", true, false, false, true } },
-        { IDM_PET_SHUANG,       { L"白霜 · 温润白毛小狼", false, !is3b, false, true } },
-        { IDM_PET_SONGQING,     { L"拾光 · 手绘兜帽小狼", false, is3b, false, true } },
-        { 0,                    std::move(wardrobeParent) },
-        { 0,                    std::move(freqParent) },
-        { IDM_PET_FESTIVAL_EGG, { festLabel, false, _state.petFestivalEggEnabled, false, true } },
-        { IDM_PET_SYNC_COLOR,   { syncLabel, false, _state.petSyncSkinColor, false, true } },
-        { 0,                    { L"", true, false, false, true } },
-        { IDM_PET_SIZE_S,       { L"尺寸：小 (84px)", false, (curSz <= 95), false, true } },
-        { IDM_PET_SIZE_M,       { L"尺寸：中 (108px · 默认)", false, (curSz > 95 && curSz <= 122), false, true } },
-        { IDM_PET_SIZE_L,       { L"尺寸：大 (136px)", false, (curSz > 122), false, true } },
-        { IDM_PET_DOCK,         { L"靠边自动半隐藏", false, _state.petEdgeDock, false, true } },
-        { 0,                    { L"", true, false, false, true } },
-        { IDM_PET_HIDE,         { L"收起到系统托盘", false, false, false, true } },
-        { IDM_PET_EXIT,         { L"退出快捷助手", false, false, false, true } }
-    };
+    std::wstring hk = FormatHotkeyDisplay(_state.hotkeyCompanionPopover);
+    std::wstring popLbl = hk.empty() ? L"快捷符号与开关面板" : (L"快捷符号与开关面板 (" + hk + L")");
+
+    std::vector<std::pair<UINT, ThemedMenuItemData>> entries;
+    if (_state.HasActiveUpdateNotice()) {
+        entries.push_back({ IDM_PET_UPDATE, { _state.BuildUpdateMenuText(), false, false, true, true } });
+        entries.push_back({ 0,              { L"", true, false, false, true } });
+    }
+    entries.push_back({ IDM_PET_POPOVER,      { popLbl, false, false, false, true } });
+    entries.push_back({ IDM_PET_MANAGER,      { kOpenManagerLabelZh, false, false, !_state.HasActiveUpdateNotice(), true } });
+    entries.push_back({ 0,                    { L"", true, false, false, true } });
+    entries.push_back({ IDM_PET_SHUANG,       { L"白霜 · 温润白毛小狼", false, !is3b, false, true } });
+    entries.push_back({ IDM_PET_SONGQING,     { L"拾光 · 手绘兜帽小狼", false, is3b, false, true } });
+    entries.push_back({ 0,                    std::move(wardrobeParent) });
+    entries.push_back({ 0,                    std::move(freqParent) });
+    entries.push_back({ IDM_PET_FESTIVAL_EGG, { festLabel, false, _state.petFestivalEggEnabled, false, true } });
+    entries.push_back({ IDM_PET_SYNC_COLOR,   { syncLabel, false, _state.petSyncSkinColor, false, true } });
+    entries.push_back({ 0,                    { L"", true, false, false, true } });
+    entries.push_back({ IDM_PET_SIZE_S,       { L"尺寸：小 (84px)", false, (curSz <= 95), false, true } });
+    entries.push_back({ IDM_PET_SIZE_M,       { L"尺寸：中 (108px · 默认)", false, (curSz > 95 && curSz <= 122), false, true } });
+    entries.push_back({ IDM_PET_SIZE_L,       { L"尺寸：大 (136px)", false, (curSz > 122), false, true } });
+    entries.push_back({ IDM_PET_DOCK,         { L"靠边自动半隐藏", false, _state.petEdgeDock, false, true } });
+    entries.push_back({ 0,                    { L"", true, false, false, true } });
+    entries.push_back({ IDM_PET_HIDE,         { L"收起到系统托盘", false, false, false, true } });
+    entries.push_back({ IDM_PET_EXIT,         { L"退出快捷助手", false, false, false, true } });
 
     HMENU hMenu = _menuHelper.Build(_theme, _dpi, entries);
     if (!hMenu) return;
@@ -871,7 +984,8 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     _menuHelper.Destroy();
     PostMessageW(_hwnd, WM_NULL, 0, 0);
 
-    if (cmd == IDM_PET_POPOVER && _cb.onPopoverRequested) _cb.onPopoverRequested();
+    if (cmd == IDM_PET_UPDATE && _cb.onOpenUpdateCheck) _cb.onOpenUpdateCheck();
+    else if (cmd == IDM_PET_POPOVER && _cb.onPopoverRequested) _cb.onPopoverRequested();
     else if (cmd == IDM_PET_MANAGER && _cb.onOpenManager) _cb.onOpenManager();
     else if (cmd == IDM_PET_SHUANG && _cb.onSwitchSkin) _cb.onSwitchSkin(L"3a");
     else if (cmd == IDM_PET_SONGQING && _cb.onSwitchSkin) _cb.onSwitchSkin(L"3b");
@@ -1183,13 +1297,18 @@ bool PetWindow::RenderAuditPng(
     const std::wstring& outPngPath,
     PetExpr expr,
     PetFestival forceFestival,
-    bool testJumpPeak) {
+    bool testJumpPeak,
+    bool showUpdateBadge,
+    bool showUpdateBubble,
+    UINT dpi) {
     if (!d2d || !dwrite) return false;
     if (!sprites.EnsurePetSkin(petSkin, themePreset, syncSkinColor)) return false;
     bool useFest = (forceFestival != PetFestival::None) &&
                    sprites.EnsureFestivalFrame(petSkin, static_cast<int>(forceFestival), themePreset, syncSkinColor);
 
-    const int w = 144, h = 184;
+    float s = ScaleFromDpi((dpi >= 72u) ? dpi : 96u);
+    const int w = static_cast<int>(144.0f * s + 0.5f);
+    const int h = static_cast<int>(184.0f * s + 0.5f);
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = w;
@@ -1217,6 +1336,7 @@ bool PetWindow::RenderAuditPng(
     ID2D1DCRenderTarget* rt = nullptr;
     ID2D1SolidColorBrush* br = nullptr;
     IDWriteTextFormat* pFmt = nullptr;
+    IDWriteTextFormat* bFmt = nullptr;
     ID2D1Bitmap* bmps[kPetStripFrameCount]{};
     ID2D1Bitmap* festBmp = nullptr;
     bool ok = false;
@@ -1224,7 +1344,12 @@ bool PetWindow::RenderAuditPng(
     if (SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt)) && rt &&
         SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        dwrite->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"zh-CN", &pFmt);
+        dwrite->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f * s, L"zh-CN", &pFmt);
+        if (SUCCEEDED(dwrite->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.6f * s, L"zh-CN", &bFmt)) && bFmt) {
+            bFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            bFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            bFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
 
         for (int i = 0; i < kPetStripFrameCount; ++i) {
             const SpriteBuffer* sb = sprites.GetPetFrame(i);
@@ -1250,12 +1375,16 @@ bool PetWindow::RenderAuditPng(
         rt->BeginDraw();
         rt->Clear(ToD2D(theme.windowBg));
         eng.Render(rt, bmps, festBmp, static_cast<float>(w), static_cast<float>(h), theme, br, pFmt, true);
+        if (showUpdateBadge || showUpdateBubble) {
+            RenderUpdateOverlay(rt, br, bFmt, static_cast<float>(w), static_cast<float>(h), theme, showUpdateBadge, showUpdateBubble, 1.0f, L"松韵 v1.4.0");
+        }
         if (SUCCEEDED(rt->EndDraw())) {
             bool topClear = true;
             if (testJumpPeak) {
                 const uint8_t* px = static_cast<const uint8_t*>(bits);
                 uint8_t bgB = px[0], bgG = px[1], bgR = px[2];
-                for (int y = 0; y < 2 && topClear; ++y) {
+                int checkRows = (std::max)(2, static_cast<int>(2.0f * s + 0.5f));
+                for (int y = 0; y < checkRows && y < h && topClear; ++y) {
                     const uint8_t* row = px + y * w * 4;
                     for (int x = 0; x < w; ++x) {
                         int dB = std::abs(static_cast<int>(row[x * 4 + 0]) - static_cast<int>(bgB));
@@ -1278,6 +1407,7 @@ bool PetWindow::RenderAuditPng(
     for (int i = 0; i < kPetStripFrameCount; ++i) {
         if (bmps[i]) bmps[i]->Release();
     }
+    if (bFmt) bFmt->Release();
     if (pFmt) pFmt->Release();
     if (br) br->Release();
     if (rt) rt->Release();

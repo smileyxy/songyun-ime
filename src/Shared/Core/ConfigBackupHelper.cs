@@ -54,7 +54,7 @@ namespace RimeWeaselSuite
                 clone = new InstalledState();
             }
 
-            clone.ConfigSchemaVersion = 9;
+            clone.ConfigSchemaVersion = 10;
             clone.RootDir = "";
             clone.WeaselDir = "";
             clone.UserDataDir = "";
@@ -67,6 +67,11 @@ namespace RimeWeaselSuite
             clone.LastUpdateUtc = "";
             clone.LastSyncUtc = "";
             clone.LastSyncSummary = "";
+            clone.PendingSuiteUpdateVersion = "";
+            clone.PendingWeaselUpdateVersion = "";
+            clone.DismissedSuiteUpdateVersion = "";
+            clone.DismissedWeaselUpdateVersion = "";
+            clone.LastQuietUpdateCheckUtc = "";
             clone.InstallationId = "";
             clone.SyncMode = "local";
             clone.SyncDir = "";
@@ -132,6 +137,14 @@ namespace RimeWeaselSuite
             target.ShiftLeftAction = portable.ShiftLeftAction;
             target.ShiftRightAction = portable.ShiftRightAction;
             target.CapsLockAction = portable.CapsLockAction;
+            target.HotkeyDeleteCandidate = portable.HotkeyDeleteCandidate;
+            target.HotkeyPagePreset = portable.HotkeyPagePreset;
+            target.HotkeySelectCharPreset = portable.HotkeySelectCharPreset;
+            target.HotkeyTraditionalize = portable.HotkeyTraditionalize;
+            target.HotkeyAsciiPunct = portable.HotkeyAsciiPunct;
+            target.HotkeyFullShape = portable.HotkeyFullShape;
+            target.HotkeySwitcher = portable.HotkeySwitcher;
+            target.HotkeyCompanionPopover = portable.HotkeyCompanionPopover;
             target.AsciiTipStyle = portable.AsciiTipStyle;
             target.AsciiTipDurationMs = portable.AsciiTipDurationMs;
             target.TerminalAsciiMode = portable.TerminalAsciiMode;
@@ -161,6 +174,7 @@ namespace RimeWeaselSuite
             target.PetCostume = portable.PetCostume;
             target.PetIdleFreq = portable.PetIdleFreq;
             target.PetFestivalEggEnabled = portable.PetFestivalEggEnabled;
+            target.PetUpdateNotifyEnabled = portable.PetUpdateNotifyEnabled;
             target.CompanionAutoStart = portable.CompanionAutoStart;
             target.PetEdgeDock = portable.PetEdgeDock;
             target.PetSyncSkinColor = portable.PetSyncSkinColor;
@@ -173,7 +187,7 @@ namespace RimeWeaselSuite
         private static void SanitizePortableFields(InstalledState st)
         {
             if (st == null) return;
-            st.ConfigSchemaVersion = 9;
+            st.ConfigSchemaVersion = 10;
             if (string.IsNullOrEmpty(st.MirrorMode)) st.MirrorMode = "auto";
             if (st.CustomMirrorPrefix == null) st.CustomMirrorPrefix = "";
             st.AutoUpdateFreq = InstalledState.SanitizeUpdateFreq(st.AutoUpdateFreq);
@@ -202,6 +216,7 @@ namespace RimeWeaselSuite
             st.ShiftLeftAction = InstalledState.SanitizeSwitchAction(st.ShiftLeftAction, "commit_code");
             st.ShiftRightAction = InstalledState.SanitizeSwitchAction(st.ShiftRightAction, "noop");
             st.CapsLockAction = InstalledState.SanitizeSwitchAction(st.CapsLockAction, "clear");
+            st.NormalizeHotkeys();
             st.AsciiTipStyle = InstalledState.SanitizeAsciiTipStyle(st.AsciiTipStyle);
             st.AsciiTipDurationMs = InstalledState.SanitizeAsciiTipDurationMs(st.AsciiTipDurationMs);
             st.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(st.CustomAsciiApps);

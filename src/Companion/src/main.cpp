@@ -58,15 +58,22 @@ int RunSelfTest() {
         return 1;
     }
 
-    // Verify TrayHost menu entries always enable interactive items in both tray & pet modes
-    for (int m = 0; m < 2; ++m) {
-        auto entries = rime::TrayHost::BuildTrayMenuEntries(m == 1);
+    // Verify TrayHost menu entries always enable interactive items in both tray & pet modes (including active update state)
+    for (int m = 0; m < 3; ++m) {
+        rime::CompanionState mst;
+        mst.companionMode = (m >= 1) ? L"pet" : L"tray";
+        if (m == 2) mst.pendingSuiteUpdateVersion = L"1.4.0";
+        auto entries = rime::TrayHost::BuildTrayMenuEntries(mst);
         for (const auto& pair : entries) {
             const auto& item = pair.second;
             if (!item.isSeparator && !item.enabled) {
                 WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: tray menu item disabled\n");
                 return 1;
             }
+        }
+        if (m == 2 && (entries.empty() || entries[0].second.text.find(L"1.4.0") == std::wstring::npos)) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: update menu entry missing\n");
+            return 1;
         }
     }
 
@@ -519,7 +526,9 @@ int RunSelfTest() {
     wchar_t tmpDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmpDir);
     std::wstring tmpPop = std::wstring(tmpDir) + L"rime_companion_selftest_popover.png";
+    std::wstring tmpPopUpd = std::wstring(tmpDir) + L"rime_companion_selftest_popover_upd.png";
     std::wstring tmpPet = std::wstring(tmpDir) + L"rime_companion_selftest_pet.png";
+    std::wstring tmpPetUpd = std::wstring(tmpDir) + L"rime_companion_selftest_pet_upd.png";
     std::wstring tmpFest = std::wstring(tmpDir) + L"rime_companion_selftest_fest.png";
     std::wstring tmpCostume = std::wstring(tmpDir) + L"rime_companion_selftest_redhood.png";
     std::wstring tmpJumpWiz = std::wstring(tmpDir) + L"rime_companion_selftest_jump_wiz.png";
@@ -532,15 +541,22 @@ int RunSelfTest() {
     sample.petSyncSkinColor = true;
     sample.recentSymbols = { L"—", L"…", L"★", L"✓", L"→", L"①" };
 
+    rime::CompanionState sampleUpd = sample;
+    sampleUpd.pendingSuiteUpdateVersion = L"1.4.0";
+
     bool okPop = rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, sample, false, tmpPop) && FileHasBytes(tmpPop);
+    bool okPopUpd = rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, sampleUpd, false, tmpPopUpd) && FileHasBytes(tmpPopUpd);
     bool okPet = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true, tmpPet) && FileHasBytes(tmpPet);
+    bool okPetUpd = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, tmpPetUpd, rime::PetExpr::Wave, rime::PetFestival::None, false, true, true) && FileHasBytes(tmpPetUpd);
     bool okFest = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, tmpFest, rime::PetExpr::Idle, rime::PetFestival::Christmas) && FileHasBytes(tmpFest);
     bool okCostume = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true, tmpCostume, rime::PetExpr::RedHood, rime::PetFestival::None) && FileHasBytes(tmpCostume);
     bool okJumpWiz = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, false, tmpJumpWiz, rime::PetExpr::Wizard, rime::PetFestival::None, true) && FileHasBytes(tmpJumpWiz);
     bool okJumpFest = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, tmpJumpFest, rime::PetExpr::Idle, rime::PetFestival::Christmas, true) && FileHasBytes(tmpJumpFest);
 
     DeleteFileW(tmpPop.c_str());
+    DeleteFileW(tmpPopUpd.c_str());
     DeleteFileW(tmpPet.c_str());
+    DeleteFileW(tmpPetUpd.c_str());
     DeleteFileW(tmpFest.c_str());
     DeleteFileW(tmpCostume.c_str());
     DeleteFileW(tmpJumpWiz.c_str());
@@ -549,7 +565,7 @@ int RunSelfTest() {
     dwrite->Release();
     d2d->Release();
 
-    if (!okPop || !okPet || !okFest || !okCostume || !okJumpWiz || !okJumpFest) {
+    if (!okPop || !okPopUpd || !okPet || !okPetUpd || !okFest || !okCostume || !okJumpWiz || !okJumpFest) {
         WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: headless D2D render or top jump clipping\n");
         return 1;
     }
@@ -558,7 +574,7 @@ int RunSelfTest() {
     return 0;
 }
 
-int RunAuditRender(const std::wstring& outDir) {
+int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
     if (outDir.empty()) {
         WriteStdOutUtf8("COMPANION-AUDIT-RENDER FAIL: missing outDir\n");
         return 1;
@@ -589,14 +605,21 @@ int RunAuditRender(const std::wstring& outDir) {
     std::wstring p4 = outDir + L"\\companion_pet_songqing_dark.png";
     std::wstring p5 = outDir + L"\\companion_pet_shuang_christmas.png";
     std::wstring p6 = outDir + L"\\companion_pet_songqing_redhood.png";
+    std::wstring p7 = outDir + L"\\companion_pet_update.png";
+    std::wstring p8 = outDir + L"\\companion_popover_update.png";
+
+    rime::CompanionState stUpd = st;
+    stUpd.pendingSuiteUpdateVersion = L"1.4.0";
 
     bool ok = true;
-    ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, st, false, p1) && FileHasBytes(p1);
-    ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, st, true,  p2) && FileHasBytes(p2);
-    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p3) && FileHasBytes(p3);
-    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true,  p4) && FileHasBytes(p4);
-    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p5, rime::PetExpr::Idle, rime::PetFestival::Christmas) && FileHasBytes(p5);
-    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true,  p6, rime::PetExpr::RedHood, rime::PetFestival::None) && FileHasBytes(p6);
+    ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, st, false, p1, dpi) && FileHasBytes(p1);
+    ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, st, true,  p2, dpi) && FileHasBytes(p2);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p3, rime::PetExpr::Idle, rime::PetFestival::None, false, false, false, dpi) && FileHasBytes(p3);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true,  p4, rime::PetExpr::Idle, rime::PetFestival::None, false, false, false, dpi) && FileHasBytes(p4);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p5, rime::PetExpr::Idle, rime::PetFestival::Christmas, false, false, false, dpi) && FileHasBytes(p5);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true,  p6, rime::PetExpr::RedHood, rime::PetFestival::None, false, false, false, dpi) && FileHasBytes(p6);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p7, rime::PetExpr::Wave, rime::PetFestival::None, false, true, true, dpi) && FileHasBytes(p7);
+    ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, stUpd, false, p8, dpi) && FileHasBytes(p8);
 
     dwrite->Release();
     d2d->Release();
@@ -621,6 +644,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     bool selfTest = false;
     bool openPopover = false;
     std::wstring auditDir;
+    UINT auditDpi = 96;
     std::wstring statePathOverride;
 
     if (argv) {
@@ -632,6 +656,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 openPopover = true;
             } else if (a == L"--audit-render" && i + 1 < argc) {
                 auditDir = argv[++i];
+            } else if (a == L"--dpi" && i + 1 < argc) {
+                int v = _wtoi(argv[++i]);
+                if (v < 96) v = 96;
+                if (v > 288) v = 288;
+                auditDpi = static_cast<UINT>(v);
             } else if (a == L"--state" && i + 1 < argc) {
                 statePathOverride = argv[++i];
             }
@@ -646,7 +675,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return exitCode;
     }
     if (!auditDir.empty()) {
-        exitCode = RunAuditRender(auditDir);
+        exitCode = RunAuditRender(auditDir, auditDpi);
         if (SUCCEEDED(hrCom)) CoUninitialize();
         return exitCode;
     }

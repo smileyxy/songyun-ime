@@ -29,6 +29,14 @@ function M.init(env)
         env.fast_kc = true
         env.kc1 = 0x5b
         env.kc2 = 0x5d
+    elseif k1 == ""comma"" and k2 == ""period"" then
+        env.fast_kc = true
+        env.kc1 = 0x2c
+        env.kc2 = 0x2e
+    elseif k1 == ""minus"" and k2 == ""equal"" then
+        env.fast_kc = true
+        env.kc1 = 0x2d
+        env.kc2 = 0x3d
     else
         env.fast_kc = false
     end

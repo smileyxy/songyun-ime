@@ -483,6 +483,15 @@ CompanionState LoadCompanionState(const std::wstring& statePath, bool* outLoaded
     TryGetBoolField(spans, "CompanionAutoStart", st.companionAutoStart);
     if (TryGetStringField(spans, "UiThemeMode", tmpW)) st.uiThemeMode = SanitizeUiThemeMode(tmpW);
     if (TryGetStringField(spans, "ThemePreset", tmpW)) st.themePreset = SanitizeThemePreset(tmpW);
+    if (TryGetStringField(spans, "HotkeyCompanionPopover", tmpW)) st.hotkeyCompanionPopover = tmpW;
+    if (TryGetStringField(spans, "HotkeyTraditionalize", tmpW)) st.hotkeyTraditionalize = tmpW;
+    if (TryGetStringField(spans, "HotkeyAsciiPunct", tmpW)) st.hotkeyAsciiPunct = tmpW;
+    TryGetBoolField(spans, "PetUpdateNotifyEnabled", st.petUpdateNotifyEnabled);
+    if (TryGetStringField(spans, "PendingSuiteUpdateVersion", tmpW)) st.pendingSuiteUpdateVersion = tmpW;
+    if (TryGetStringField(spans, "PendingWeaselUpdateVersion", tmpW)) st.pendingWeaselUpdateVersion = tmpW;
+    if (TryGetStringField(spans, "DismissedSuiteUpdateVersion", tmpW)) st.dismissedSuiteUpdateVersion = tmpW;
+    if (TryGetStringField(spans, "DismissedWeaselUpdateVersion", tmpW)) st.dismissedWeaselUpdateVersion = tmpW;
+    if (TryGetStringField(spans, "LastQuietUpdateCheckUtc", tmpW)) st.lastQuietUpdateCheckUtc = tmpW;
     std::vector<std::wstring> rec;
     if (TryGetStringArrayField(spans, "RecentSymbols", rec)) {
         st.recentSymbols = NormalizeRecentSymbols(rec);
@@ -519,6 +528,8 @@ std::string PatchJsonObjectFieldsUtf8(const std::string& origUtf8, const Compani
         { "PetEdgeDock", state.petEdgeDock ? "true" : "false" },
         { "PetSyncSkinColor", state.petSyncSkinColor ? "true" : "false" },
         { "CompanionAutoStart", state.companionAutoStart ? "true" : "false" },
+        { "DismissedSuiteUpdateVersion", EncodeJsonString(state.dismissedSuiteUpdateVersion) },
+        { "DismissedWeaselUpdateVersion", EncodeJsonString(state.dismissedWeaselUpdateVersion) },
         { "RecentSymbols", EncodeJsonStringArray(NormalizeRecentSymbols(state.recentSymbols)) }
     };
 
@@ -617,6 +628,282 @@ void OpenOrFocusManager(const std::wstring& exeDir) {
     if (GetFileAttributesW(mgrExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
         ShellExecuteW(nullptr, L"open", mgrExe.c_str(), nullptr, exeDir.c_str(), SW_SHOWNORMAL);
     }
+}
+
+void OpenManagerCheckUpdate(const std::wstring& exeDir) {
+    if (IsNamedMutexRunning(kManagerGuiMutexName)) {
+        SignalNamedEvent(kManagerCheckUpdateEvent);
+        return;
+    }
+    std::wstring mgrExe = exeDir + L"\\RimeManager.exe";
+    if (GetFileAttributesW(mgrExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(nullptr, L"open", mgrExe.c_str(), L"--check-update", exeDir.c_str(), SW_SHOWNORMAL);
+    }
+}
+
+void LaunchSilentUpdateCheckAsync(const std::wstring& exeDir) {
+    std::wstring mgrExe = exeDir + L"\\RimeManager.exe";
+    DWORD attr = GetFileAttributesW(mgrExe.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) return;
+
+    std::wstring cmdLine = L"\"" + mgrExe + L"\" --check-update-silent";
+    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(
+            mgrExe.c_str(),
+            cmdBuf.data(),
+            nullptr,
+            nullptr,
+            FALSE,
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+            nullptr,
+            exeDir.c_str(),
+            &si,
+            &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+namespace {
+
+std::vector<int> SplitVersionParts(const std::wstring& v) {
+    std::vector<int> parts;
+    size_t i = 0;
+    while (i < v.size() && (v[i] == L'v' || v[i] == L'V' || v[i] == L' ')) ++i;
+    while (i < v.size()) {
+        int val = 0;
+        bool hasDigit = false;
+        while (i < v.size() && v[i] >= L'0' && v[i] <= L'9') {
+            hasDigit = true;
+            if (val < 1000000) val = val * 10 + (v[i] - L'0');
+            ++i;
+        }
+        parts.push_back(hasDigit ? val : 0);
+        while (i < v.size() && v[i] != L'.') ++i;
+        if (i < v.size() && v[i] == L'.') ++i;
+    }
+    return parts;
+}
+
+std::wstring StripLeadingV(const std::wstring& v) {
+    size_t i = 0;
+    while (i < v.size() && (v[i] == L'v' || v[i] == L'V' || v[i] == L' ')) ++i;
+    return v.substr(i);
+}
+
+UINT TokenToVk(const std::wstring& tok, std::wstring& outCleanName) {
+    std::wstring low = TrimLower(tok);
+    if (low.empty()) return 0;
+    if (low.size() == 1) {
+        wchar_t c = low[0];
+        if (c >= L'a' && c <= L'z') {
+            outCleanName = std::wstring(1, static_cast<wchar_t>(c - L'a' + L'A'));
+            return static_cast<UINT>(outCleanName[0]);
+        }
+        if (c >= L'0' && c <= L'9') {
+            outCleanName = std::wstring(1, c);
+            return static_cast<UINT>(c);
+        }
+        return 0;
+    }
+    if (low[0] == L'f' && low.size() <= 3) {
+        int fn = 0;
+        bool ok = true;
+        for (size_t k = 1; k < low.size(); ++k) {
+            if (low[k] < L'0' || low[k] > L'9') { ok = false; break; }
+            fn = fn * 10 + (low[k] - L'0');
+        }
+        if (ok && fn >= 1 && fn <= 12) {
+            outCleanName = L"F" + std::to_wstring(fn);
+            return static_cast<UINT>(VK_F1 + (fn - 1));
+        }
+    }
+    if (low == L"delete" || low == L"del")          { outCleanName = L"Delete";    return VK_DELETE; }
+    if (low == L"backspace" || low == L"bs")        { outCleanName = L"Backspace"; return VK_BACK; }
+    if (low == L"insert" || low == L"ins")          { outCleanName = L"Insert";    return VK_INSERT; }
+    if (low == L"home")                             { outCleanName = L"Home";      return VK_HOME; }
+    if (low == L"end")                              { outCleanName = L"End";       return VK_END; }
+    if (low == L"page_up" || low == L"prior" || low == L"pgup") { outCleanName = L"PageUp";   return VK_PRIOR; }
+    if (low == L"page_down" || low == L"next" || low == L"pgdn") { outCleanName = L"PageDown"; return VK_NEXT; }
+    if (low == L"tab")                              { outCleanName = L"Tab";       return VK_TAB; }
+    if (low == L"space")                            { outCleanName = L"Space";     return VK_SPACE; }
+    if (low == L"grave")                            { outCleanName = L"`";         return VK_OEM_3; }
+    if (low == L"minus")                            { outCleanName = L"-";         return VK_OEM_MINUS; }
+    if (low == L"equal")                            { outCleanName = L"=";         return VK_OEM_PLUS; }
+    if (low == L"bracketleft")                      { outCleanName = L"[";         return VK_OEM_4; }
+    if (low == L"bracketright")                     { outCleanName = L"]";         return VK_OEM_6; }
+    if (low == L"backslash")                        { outCleanName = L"\\";        return VK_OEM_5; }
+    if (low == L"semicolon")                        { outCleanName = L";";         return VK_OEM_1; }
+    if (low == L"apostrophe")                       { outCleanName = L"'";         return VK_OEM_7; }
+    if (low == L"comma")                            { outCleanName = L",";         return VK_OEM_COMMA; }
+    if (low == L"period")                           { outCleanName = L".";         return VK_OEM_PERIOD; }
+    if (low == L"slash")                            { outCleanName = L"/";         return VK_OEM_2; }
+    return 0;
+}
+
+} // namespace
+
+int CompareVersionStrings(const std::wstring& a, const std::wstring& b) {
+    if (a.empty() && b.empty()) return 0;
+    if (b.empty()) return 1;
+    if (a.empty()) return -1;
+    std::vector<int> pa = SplitVersionParts(a);
+    std::vector<int> pb = SplitVersionParts(b);
+    size_t n = std::max(pa.size(), pb.size());
+    for (size_t i = 0; i < n; ++i) {
+        int va = (i < pa.size()) ? pa[i] : 0;
+        int vb = (i < pb.size()) ? pb[i] : 0;
+        if (va != vb) return (va > vb) ? 1 : -1;
+    }
+    return 0;
+}
+
+bool CompanionState::HasActiveSuiteUpdate() const {
+    if (!petUpdateNotifyEnabled || pendingSuiteUpdateVersion.empty()) return false;
+    return CompareVersionStrings(pendingSuiteUpdateVersion, dismissedSuiteUpdateVersion) > 0;
+}
+
+bool CompanionState::HasActiveWeaselUpdate() const {
+    if (!petUpdateNotifyEnabled || pendingWeaselUpdateVersion.empty()) return false;
+    return CompareVersionStrings(pendingWeaselUpdateVersion, dismissedWeaselUpdateVersion) > 0;
+}
+
+bool CompanionState::HasActiveUpdateNotice() const {
+    return HasActiveSuiteUpdate() || HasActiveWeaselUpdate();
+}
+
+std::wstring CompanionState::BuildUpdateKey() const {
+    if (!HasActiveUpdateNotice()) return L"";
+    std::wstring s = HasActiveSuiteUpdate() ? StripLeadingV(pendingSuiteUpdateVersion) : L"";
+    std::wstring w = HasActiveWeaselUpdate() ? StripLeadingV(pendingWeaselUpdateVersion) : L"";
+    return s + L"|" + w;
+}
+
+std::wstring CompanionState::BuildUpdateShortText() const {
+    bool hs = HasActiveSuiteUpdate();
+    bool hw = HasActiveWeaselUpdate();
+    if (hs && hw) return L"发现双端新版";
+    if (hs) return L"松韵 v" + StripLeadingV(pendingSuiteUpdateVersion);
+    if (hw) return L"小狼毫 " + StripLeadingV(pendingWeaselUpdateVersion);
+    return L"";
+}
+
+std::wstring CompanionState::BuildUpdateBannerText() const {
+    bool hs = HasActiveSuiteUpdate();
+    bool hw = HasActiveWeaselUpdate();
+    if (hs && hw) {
+        return L"发现松韵 v" + StripLeadingV(pendingSuiteUpdateVersion) + L" 与小狼毫 " + StripLeadingV(pendingWeaselUpdateVersion);
+    }
+    if (hs) return L"发现松韵新版本 v" + StripLeadingV(pendingSuiteUpdateVersion);
+    if (hw) return L"发现小狼毫新版本 " + StripLeadingV(pendingWeaselUpdateVersion);
+    return L"";
+}
+
+std::wstring CompanionState::BuildUpdateMenuText() const {
+    bool hs = HasActiveSuiteUpdate();
+    bool hw = HasActiveWeaselUpdate();
+    if (hs && hw) return L"发现双端新版 · 点击查看更新";
+    if (hs) return L"发现松韵 v" + StripLeadingV(pendingSuiteUpdateVersion) + L" · 立即升级";
+    if (hw) return L"发现小狼毫 " + StripLeadingV(pendingWeaselUpdateVersion) + L" · 点击更新";
+    return L"";
+}
+
+bool ParseCanonicalHotkey(const std::wstring& canonical, UINT& outMods, UINT& outVk) {
+    outMods = 0;
+    outVk = 0;
+    std::wstring clean = TrimLower(canonical);
+    if (clean.empty()) return false;
+
+    bool hasCtrl = false, hasAlt = false, hasShift = false;
+    std::wstring baseTok;
+    size_t start = 0;
+    while (start < clean.size()) {
+        size_t plus = clean.find(L'+', start);
+        std::wstring part = (plus == std::wstring::npos) ? clean.substr(start) : clean.substr(start, plus - start);
+        part = TrimLower(part);
+        if (!part.empty()) {
+            if (part == L"control" || part == L"ctrl" || part == L"control_l" || part == L"control_r") {
+                hasCtrl = true;
+            } else if (part == L"alt" || part == L"meta" || part == L"alt_l" || part == L"alt_r") {
+                hasAlt = true;
+            } else if (part == L"shift" || part == L"shift_l" || part == L"shift_r") {
+                hasShift = true;
+            } else {
+                if (!baseTok.empty()) return false;
+                baseTok = part;
+            }
+        }
+        if (plus == std::wstring::npos) break;
+        start = plus + 1;
+    }
+
+    std::wstring cleanKey;
+    UINT vk = TokenToVk(baseTok, cleanKey);
+    if (vk == 0) return false;
+    if (hasCtrl)  outMods |= MOD_CONTROL;
+    if (hasAlt)   outMods |= MOD_ALT;
+    if (hasShift) outMods |= MOD_SHIFT;
+    outVk = vk;
+    return true;
+}
+
+std::wstring FormatHotkeyDisplay(const std::wstring& canonical) {
+    UINT mods = 0, vk = 0;
+    if (!ParseCanonicalHotkey(canonical, mods, vk)) return L"";
+    std::wstring clean = TrimLower(canonical);
+    std::wstring baseTok;
+    size_t lastPlus = clean.rfind(L'+');
+    baseTok = (lastPlus == std::wstring::npos) ? clean : clean.substr(lastPlus + 1);
+    std::wstring baseDisp;
+    if (TokenToVk(baseTok, baseDisp) == 0 || baseDisp.empty()) return L"";
+
+    std::wstring out;
+    if ((mods & MOD_CONTROL) != 0) out += L"Ctrl+";
+    if ((mods & MOD_ALT) != 0)     out += L"Alt+";
+    if ((mods & MOD_SHIFT) != 0)   out += L"Shift+";
+    out += baseDisp;
+    return out;
+}
+
+bool IsQuietUpdateCheckDue(const std::wstring& lastCheckUtc, ULONGLONG minIntervalHours) {
+    if (lastCheckUtc.empty()) return true;
+    int yr = 0, mo = 0, dy = 0, hr = 0, mn = 0, sc = 0;
+    if (swscanf_s(lastCheckUtc.c_str(), L"%d-%d-%dT%d:%d:%d", &yr, &mo, &dy, &hr, &mn, &sc) != 6) {
+        return true;
+    }
+    if (yr < 2020 || mo < 1 || mo > 12 || dy < 1 || dy > 31 || hr < 0 || hr > 23 || mn < 0 || mn > 59 || sc < 0 || sc > 59) {
+        return true;
+    }
+    SYSTEMTIME stLast{};
+    stLast.wYear = static_cast<WORD>(yr);
+    stLast.wMonth = static_cast<WORD>(mo);
+    stLast.wDay = static_cast<WORD>(dy);
+    stLast.wHour = static_cast<WORD>(hr);
+    stLast.wMinute = static_cast<WORD>(mn);
+    stLast.wSecond = static_cast<WORD>(sc);
+    FILETIME ftLast{};
+    if (!SystemTimeToFileTime(&stLast, &ftLast)) return true;
+
+    FILETIME ftNow{};
+    GetSystemTimeAsFileTime(&ftNow);
+    ULARGE_INTEGER uLast{}, uNow{};
+    uLast.LowPart = ftLast.dwLowDateTime;
+    uLast.HighPart = ftLast.dwHighDateTime;
+    uNow.LowPart = ftNow.dwLowDateTime;
+    uNow.HighPart = ftNow.dwHighDateTime;
+
+    constexpr ULONGLONG kTicksPerHour = 3600ULL * 10000000ULL;
+    if (uLast.QuadPart > uNow.QuadPart) {
+        return (uLast.QuadPart - uNow.QuadPart) >= kTicksPerHour;
+    }
+    return (uNow.QuadPart - uLast.QuadPart) >= (minIntervalHours * kTicksPerHour);
 }
 
 namespace {
@@ -745,6 +1032,31 @@ bool RunStateStoreSelfTest() {
     if (SanitizePetCostume(L"REDHOOD") != L"redhood" || SanitizePetCostume(L"unknown") != L"auto") return false;
     if (SanitizePetIdleFreq(L"HYPER") != L"hyper" || SanitizePetIdleFreq(L"bad") != L"normal") return false;
     if (SanitizeThemePreset(L"invalid") != L"wechat" || SanitizeThemePreset(L"APPLE_GLASS") != L"apple_glass") return false;
+
+    // 3. Hotkey codec + update notice dismissal/comparison checks
+    UINT hkMods = 0, hkVk = 0;
+    if (!ParseCanonicalHotkey(L"Control+Alt+r", hkMods, hkVk) || hkMods != (MOD_CONTROL | MOD_ALT) || hkVk != 'R') return false;
+    if (!ParseCanonicalHotkey(L"Control+Shift+4", hkMods, hkVk) || hkMods != (MOD_CONTROL | MOD_SHIFT) || hkVk != '4') return false;
+    if (ParseCanonicalHotkey(L"", hkMods, hkVk)) return false;
+    if (FormatHotkeyDisplay(L"Control+Alt+r") != L"Ctrl+Alt+R") return false;
+    if (FormatHotkeyDisplay(L"Control+grave") != L"Ctrl+`") return false;
+    if (!FormatHotkeyDisplay(L"").empty()) return false;
+    if (CompareVersionStrings(L"1.4.0", L"1.3.1") <= 0 || CompareVersionStrings(L"v1.4.0", L"1.4.0") != 0) return false;
+
+    CompanionState upSt;
+    upSt.petUpdateNotifyEnabled = true;
+    upSt.pendingSuiteUpdateVersion = L"1.4.0";
+    if (!upSt.HasActiveUpdateNotice() || !upSt.HasActiveSuiteUpdate()) return false;
+    upSt.dismissedSuiteUpdateVersion = L"1.4.0";
+    if (upSt.HasActiveUpdateNotice()) return false;
+    upSt.pendingSuiteUpdateVersion = L"1.4.1";
+    if (!upSt.HasActiveUpdateNotice()) return false;
+    upSt.petUpdateNotifyEnabled = false;
+    if (upSt.HasActiveUpdateNotice()) return false;
+    upSt.petUpdateNotifyEnabled = true;
+    std::string upPatched = PatchJsonObjectFieldsUtf8(minimal, upSt);
+    if (upPatched.find("\"DismissedSuiteUpdateVersion\":\"1.4.0\"") == std::string::npos) return false;
+    if (!IsQuietUpdateCheckDue(L"", 24) || !IsQuietUpdateCheckDue(L"2020-01-01T00:00:00Z", 24)) return false;
 
     return true;
 }

@@ -490,16 +490,55 @@ namespace RimeWeaselSuite
             _lblPetFestTitle.Click += toggleFestHandler;
             _lblPetFestSub.Click += toggleFestHandler;
 
+            _compDiv8 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetUpdateNotifyTitle = new Label
+            {
+                Text = "新版本静默提醒",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblPetUpdateNotifySub = new Label
+            {
+                Text = "每 24 小时后台静默检查一次版本号（全屏顺延），有新版时由桌宠与快捷面板提醒",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _chkPetUpdateNotify = new ModernToggle { Checked = _state.PetUpdateNotifyEnabled, Size = new Size(40, 22) };
+            _chkPetUpdateNotify.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetUpdateNotifyEnabled = _chkPetUpdateNotify.Checked;
+                ApplyCompanionSettingsLive(false);
+                ShowToast(_state.PetUpdateNotifyEnabled
+                    ? "已开启「新版本静默提醒」 · 将每 24 小时温和检查松韵与引擎新版"
+                    : "已关闭桌宠与快捷面板静默更新提醒（仍可随时在总览页手动检查）", false);
+            };
+            EventHandler toggleNotifyHandler = delegate
+            {
+                if (_chkPetUpdateNotify.Enabled) _chkPetUpdateNotify.Checked = !_chkPetUpdateNotify.Checked;
+            };
+            _lblPetUpdateNotifyTitle.Click += toggleNotifyHandler;
+            _lblPetUpdateNotifySub.Click += toggleNotifyHandler;
+
             _cardCompanionList.Controls.AddRange(new Control[]
             {
                 _lblCompPopTitle, _lblCompPopSub, _btnOpenQuickPopover, _compDiv1,
                 _lblCompanionAutoStart, _lblCompanionAutoSub, _chkCompanionAutoStart, _compDiv2,
-                _lblPetEdgeDock, _lblPetEdgeDockSub, _btnResetPetPos, _chkPetEdgeDock,
-                _compDiv3, _lblPetSizeTitle, _lblPetSizeSub, _sldPetSize,
-                _compDiv4, _lblPetSyncColorTitle, _lblPetSyncColorSub, _pnlPetSyncSwatch, _chkPetSyncSkinColor,
-                _compDiv5, _lblPetCostumeTitle, _lblPetCostumeSub, _cmbPetCostume,
-                _compDiv7, _lblPetIdleFreqTitle, _lblPetIdleFreqSub, _cmbPetIdleFreq,
-                _compDiv6, _lblPetFestTitle, _lblPetFestSub, _pnlPetFestPill, _chkPetFestivalEgg
+                _lblPetEdgeDock, _lblPetEdgeDockSub, _btnResetPetPos, _chkPetEdgeDock, _compDiv3,
+                _lblPetSizeTitle, _lblPetSizeSub, _sldPetSize, _compDiv4,
+                _lblPetSyncColorTitle, _lblPetSyncColorSub, _pnlPetSyncSwatch, _chkPetSyncSkinColor, _compDiv5,
+                _lblPetCostumeTitle, _lblPetCostumeSub, _cmbPetCostume, _compDiv7,
+                _lblPetIdleFreqTitle, _lblPetIdleFreqSub, _cmbPetIdleFreq, _compDiv6,
+                _lblPetFestTitle, _lblPetFestSub, _pnlPetFestPill, _chkPetFestivalEgg,
+                _compDiv8, _lblPetUpdateNotifyTitle, _lblPetUpdateNotifySub, _chkPetUpdateNotify
             });
 
             page.Controls.Add(_cardCompanionList);

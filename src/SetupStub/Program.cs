@@ -571,7 +571,7 @@ namespace RimeWeaselSuite
             bool prevHadGramFile = SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
             if (prev != null)
             {
-                state.ConfigSchemaVersion = 9;
+                state.ConfigSchemaVersion = 10;
                 state.PerfProfile = prev.PerfProfile;
                 state.PaddingPreset = prev.PaddingPreset;
                 state.ThemePreset = InstalledState.SanitizeThemePreset(prev.ThemePreset);
@@ -625,6 +625,15 @@ namespace RimeWeaselSuite
                 state.ShiftLeftAction = prev.ShiftLeftAction;
                 state.ShiftRightAction = prev.ShiftRightAction;
                 state.CapsLockAction = prev.CapsLockAction;
+                state.HotkeyDeleteCandidate = prev.HotkeyDeleteCandidate;
+                state.HotkeyPagePreset = prev.HotkeyPagePreset;
+                state.HotkeySelectCharPreset = prev.HotkeySelectCharPreset;
+                state.HotkeyTraditionalize = prev.HotkeyTraditionalize;
+                state.HotkeyAsciiPunct = prev.HotkeyAsciiPunct;
+                state.HotkeyFullShape = prev.HotkeyFullShape;
+                state.HotkeySwitcher = prev.HotkeySwitcher;
+                state.HotkeyCompanionPopover = prev.HotkeyCompanionPopover;
+                state.NormalizeHotkeys();
                 state.PerfProfile = state.DetectPerfProfile();
                 state.MirrorMode = prev.MirrorMode;
                 state.CustomMirrorPrefix = prev.CustomMirrorPrefix;
@@ -654,6 +663,12 @@ namespace RimeWeaselSuite
                 state.PetPosX = prev.PetPosX;
                 state.PetPosY = prev.PetPosY;
                 state.PetSyncSkinColor = prev.PetSyncSkinColor;
+                state.PetUpdateNotifyEnabled = prev.PetUpdateNotifyEnabled;
+                state.PendingSuiteUpdateVersion = "";
+                state.PendingWeaselUpdateVersion = "";
+                state.DismissedSuiteUpdateVersion = "";
+                state.DismissedWeaselUpdateVersion = "";
+                state.LastQuietUpdateCheckUtc = "";
                 state.RecentSymbols = InstalledState.NormalizeRecentSymbols(prev.RecentSymbols);
                 if (skinUserChanged && !string.IsNullOrWhiteSpace(initialThemePreset))
                 {
@@ -1341,6 +1356,9 @@ namespace RimeWeaselSuite
                 state.DictScale = InstalledState.SanitizeDictScale(state.DictScale);
                 state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
                 state.NormalizeQuickTools();
+                state.NormalizeHotkeys();
+                state.PendingSuiteUpdateVersion = "";
+                state.DismissedSuiteUpdateVersion = "";
                 ConfigGenerator.ReconcileGrammarStateWithDisk(state);
                 state.PerfProfile = state.DetectPerfProfile();
 

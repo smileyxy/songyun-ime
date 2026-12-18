@@ -74,7 +74,8 @@ namespace RimeWeaselSuite
                 state.PageSize,
                 state.ShiftLeftAction,
                 state.ShiftRightAction,
-                state.CapsLockAction);
+                state.CapsLockAction,
+                state.HotkeySwitcher);
             WriteRimeIceCustomYaml(state);
             WriteWeaselCustomYaml(state);
             EnsureCustomPhraseTxt(state.UserDataDir);
@@ -277,10 +278,22 @@ namespace RimeWeaselSuite
             string shiftRightAction,
             string capsLockAction)
         {
+            WriteDefaultCustomYaml(userDataDir, pageSize, shiftLeftAction, shiftRightAction, capsLockAction, "F4");
+        }
+
+        public static void WriteDefaultCustomYaml(
+            string userDataDir,
+            int pageSize,
+            string shiftLeftAction,
+            string shiftRightAction,
+            string capsLockAction,
+            string switcherHotkey)
+        {
             if (pageSize < 3 || pageSize > 9) pageSize = 5;
             string shiftL = InstalledState.SanitizeSwitchAction(shiftLeftAction, "commit_code");
             string shiftR = InstalledState.SanitizeSwitchAction(shiftRightAction, "noop");
             string caps = InstalledState.SanitizeSwitchAction(capsLockAction, "clear");
+            string normSwitcher = HotkeyHelper.NormalizeCombo(switcherHotkey, true, true, "F4");
 
             var sb = new StringBuilder();
             sb.AppendLine("# Managed by " + ProductIdentity.ManagerTitleZh + " (RimeManager)");
@@ -290,6 +303,19 @@ namespace RimeWeaselSuite
             sb.AppendLine("    - schema: rime_ice");
             sb.AppendLine("  menu/page_size: " + pageSize);
             sb.AppendLine("  switcher/fold_options: false");
+            if (string.IsNullOrEmpty(normSwitcher))
+            {
+                sb.AppendLine("  switcher/hotkeys: []");
+            }
+            else
+            {
+                List<string> switcherKeys = HotkeyHelper.ExpandRimeAcceptKeys(normSwitcher);
+                sb.AppendLine("  switcher/hotkeys:");
+                for (int i = 0; i < switcherKeys.Count; i++)
+                {
+                    sb.AppendLine("    - " + switcherKeys[i]);
+                }
+            }
             sb.AppendLine("  ascii_composer/good_old_caps_lock: true");
             sb.AppendLine("  ascii_composer/switch_key/Caps_Lock: " + caps);
             sb.AppendLine("  ascii_composer/switch_key/Shift_L: " + shiftL);
@@ -384,6 +410,97 @@ namespace RimeWeaselSuite
             sb.AppendLine("  translator/always_show_comments: false");
             sb.AppendLine("  translator/enable_word_completion: " + (wordCompletionEnabled ? "true" : "false"));
             state.NormalizeQuickTools();
+            state.NormalizeHotkeys();
+            string scFirst = HotkeyHelper.GetSelectCharFirstKey(state.HotkeySelectCharPreset);
+            string scLast = HotkeyHelper.GetSelectCharLastKey(state.HotkeySelectCharPreset);
+            sb.AppendLine("  key_binder/select_first_character: \"" + scFirst + "\"");
+            sb.AppendLine("  key_binder/select_last_character: \"" + scLast + "\"");
+            sb.AppendLine("  key_binder/bindings:");
+            if (state.HotkeyPagePreset != "tab")
+            {
+                sb.AppendLine("    - { when: composing, accept: Shift+Tab, send: Shift+Left }");
+                sb.AppendLine("    - { when: composing, accept: Tab, send: Shift+Right }");
+            }
+            sb.AppendLine("    - { when: composing, accept: Alt+Left, send: Shift+Left }");
+            sb.AppendLine("    - { when: composing, accept: Alt+Right, send: Shift+Right }");
+            if (state.HotkeyPagePreset == "minus_equal")
+            {
+                sb.AppendLine("    - { when: has_menu, accept: minus, send: Page_Up }");
+                sb.AppendLine("    - { when: has_menu, accept: equal, send: Page_Down }");
+            }
+            else if (state.HotkeyPagePreset == "comma_period")
+            {
+                sb.AppendLine("    - { when: has_menu, accept: comma, send: Page_Up }");
+                sb.AppendLine("    - { when: has_menu, accept: period, send: Page_Down }");
+            }
+            else if (state.HotkeyPagePreset == "bracket")
+            {
+                sb.AppendLine("    - { when: has_menu, accept: bracketleft, send: Page_Up }");
+                sb.AppendLine("    - { when: has_menu, accept: bracketright, send: Page_Down }");
+            }
+            else if (state.HotkeyPagePreset == "tab")
+            {
+                sb.AppendLine("    - { when: has_menu, accept: Shift+Tab, send: Page_Up }");
+                sb.AppendLine("    - { when: has_menu, accept: Tab, send: Page_Down }");
+            }
+
+            AppendToggleBindings(sb, state.HotkeyAsciiPunct, "ascii_punct");
+            AppendToggleBindings(sb, state.HotkeyTraditionalize, "traditionalization");
+            AppendToggleBindings(sb, state.HotkeyFullShape, "full_shape");
+
+            string[] kpBindings = new string[]
+            {
+                "    - { when: composing, accept: KP_0, send: 0 }",
+                "    - { when: composing, accept: KP_1, send: 1 }",
+                "    - { when: composing, accept: KP_2, send: 2 }",
+                "    - { when: composing, accept: KP_3, send: 3 }",
+                "    - { when: composing, accept: KP_4, send: 4 }",
+                "    - { when: composing, accept: KP_5, send: 5 }",
+                "    - { when: composing, accept: KP_6, send: 6 }",
+                "    - { when: composing, accept: KP_7, send: 7 }",
+                "    - { when: composing, accept: KP_8, send: 8 }",
+                "    - { when: composing, accept: KP_9, send: 9 }",
+                "    - { when: composing, accept: KP_Decimal, send: period }",
+                "    - { when: composing, accept: KP_Multiply, send: asterisk }",
+                "    - { when: composing, accept: KP_Add, send: plus }",
+                "    - { when: composing, accept: KP_Subtract, send: minus }",
+                "    - { when: composing, accept: KP_Divide, send: slash }",
+                "    - { when: composing, accept: KP_Enter, send: Return }"
+            };
+            for (int ki = 0; ki < kpBindings.Length; ki++)
+            {
+                sb.AppendLine(kpBindings[ki]);
+            }
+
+            sb.AppendLine("  editor/bindings:");
+            sb.AppendLine("    space: confirm");
+            sb.AppendLine("    Return: commit_raw_input");
+            sb.AppendLine("    Control+Return: commit_script_text");
+            sb.AppendLine("    Control+Shift+Return: commit_comment");
+            sb.AppendLine("    BackSpace: revert");
+            sb.AppendLine("    Delete: delete");
+            if (!string.Equals(state.HotkeyDeleteCandidate, "Control+BackSpace", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.AppendLine("    Control+BackSpace: back_syllable");
+            }
+            if (!string.Equals(state.HotkeyDeleteCandidate, "Control+Delete", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.AppendLine("    Control+Delete: noop");
+            }
+            if (!string.Equals(state.HotkeyDeleteCandidate, "Shift+Delete", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.AppendLine("    Shift+Delete: noop");
+            }
+            sb.AppendLine("    Escape: cancel");
+            if (!string.IsNullOrEmpty(state.HotkeyDeleteCandidate))
+            {
+                List<string> delKeys = HotkeyHelper.ExpandRimeAcceptKeys(state.HotkeyDeleteCandidate);
+                for (int di = 0; di < delKeys.Count; di++)
+                {
+                    sb.AppendLine("    " + delKeys[di] + ": delete_candidate");
+                }
+            }
+
             string safeDate = InstalledState.SanitizeWordTrigger(state.ToolDateTrigger, "rq");
             string safeTime = InstalledState.SanitizeWordTrigger(state.ToolTimeTrigger, "sj");
             string safeWeek = InstalledState.SanitizeWordTrigger(state.ToolWeekTrigger, "xq");
@@ -533,6 +650,16 @@ namespace RimeWeaselSuite
             }
 
             File.WriteAllText(Path.Combine(userDataDir, "rime_ice.custom.yaml"), sb.ToString(), Utf8NoBom);
+        }
+
+        private static void AppendToggleBindings(StringBuilder sb, string canonicalCombo, string toggleOption)
+        {
+            if (sb == null || string.IsNullOrEmpty(canonicalCombo) || string.IsNullOrEmpty(toggleOption)) return;
+            List<string> keys = HotkeyHelper.ExpandRimeAcceptKeys(canonicalCombo);
+            for (int i = 0; i < keys.Count; i++)
+            {
+                sb.AppendLine("    - { when: always, toggle: " + toggleOption + ", accept: " + keys[i] + " }");
+            }
         }
 
         public static void WriteWeaselCustomYaml(

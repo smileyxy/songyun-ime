@@ -1089,6 +1089,7 @@ namespace RimeWeaselSuite
         private string _cardTitle = "";
         private string _subtitle = "";
         private string _cornerTag = "";
+        private string _trayHotkeyText = "Ctrl+Alt+R";
         private bool _selected = false;
         private bool _compactMode = false;
         private bool _hover = false;
@@ -1106,6 +1107,7 @@ namespace RimeWeaselSuite
         public string CardTitle { get { return _cardTitle; } set { _cardTitle = value ?? ""; AccessibleName = _cardTitle; Invalidate(); } }
         public string Subtitle { get { return _subtitle; } set { _subtitle = value ?? ""; Invalidate(); } }
         public string CornerTag { get { return _cornerTag; } set { _cornerTag = value ?? ""; Invalidate(); } }
+        public string TrayHotkeyText { get { return _trayHotkeyText; } set { _trayHotkeyText = value ?? ""; Invalidate(); } }
         public bool Selected { get { return _selected; } set { _selected = value; Invalidate(); } }
         public bool CompactMode { get { return _compactMode; } set { _compactMode = value; Invalidate(); } }
         public int LastContentBottom { get { return _lastContentBottom; } }
@@ -1353,7 +1355,8 @@ namespace RimeWeaselSuite
             {
                 using (var kFnt = new Font(Font.FontFamily, Math.Max(6.5f, Font.Size * 0.68f), FontStyle.Bold))
                 {
-                    Size kSz = TextRenderer.MeasureText(g, "Ctrl+Alt+R", kFnt, new Size(200, 30), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    string pillTxt = string.IsNullOrEmpty(_trayHotkeyText) ? "托盘入口" : _trayHotkeyText;
+                    Size kSz = TextRenderer.MeasureText(g, pillTxt, kFnt, new Size(200, 30), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                     float boxW = Math.Min(Width - pad * 2f, Math.Max(74f * scale, kSz.Width + 16f * scale));
                     float boxX = (Width - boxW) * 0.5f;
                     RectangleF iconBox = new RectangleF(boxX, picY + 2f * scale, boxW, picSz - 4f * scale);
@@ -1372,7 +1375,7 @@ namespace RimeWeaselSuite
                         g.FillPath(kBr, kp);
                         g.DrawPath(kPen, kp);
                     }
-                    TextRenderer.DrawText(g, "Ctrl+Alt+R", kFnt, Rectangle.Round(keyPill), _palette.AccentInk, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(g, pillTxt, kFnt, Rectangle.Round(keyPill), _palette.AccentInk, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                     RectangleF bar = new RectangleF(iconBox.X + 14f * scale, iconBox.Bottom - 10f * scale, iconBox.Width - 28f * scale, 4f * scale);
                     using (var bPath = UiDraw.CreateRoundedRect(bar, 2f * scale))
                     using (var bBr = new SolidBrush(_palette.Muted))
@@ -1429,6 +1432,7 @@ namespace RimeWeaselSuite
 
         public const uint MOD_ALT = 0x0001;
         public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
         public const uint MOD_NOREPEAT = 0x4000;
         public const uint VK_R = 0x52;
 
@@ -1652,23 +1656,34 @@ namespace RimeWeaselSuite
 
         public static bool SendCtrlShiftKey(ushort vkKey)
         {
-            const ushort VK_LCONTROL = 0xA2;
-            const ushort VK_LSHIFT = 0xA0;
-            INPUT[] inputs = new INPUT[6];
-            inputs[0] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[0].u.ki = new KEYBDINPUT { wVk = VK_LCONTROL, dwFlags = 0 };
-            inputs[1] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[1].u.ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = 0 };
-            inputs[2] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[2].u.ki = new KEYBDINPUT { wVk = vkKey, dwFlags = 0 };
+            return SendKeyChord(MOD_CONTROL | MOD_SHIFT, vkKey);
+        }
 
-            inputs[3] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[3].u.ki = new KEYBDINPUT { wVk = vkKey, dwFlags = KEYEVENTF_KEYUP };
-            inputs[4] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[4].u.ki = new KEYBDINPUT { wVk = VK_LSHIFT, dwFlags = KEYEVENTF_KEYUP };
-            inputs[5] = new INPUT { type = INPUT_KEYBOARD };
-            inputs[5].u.ki = new KEYBDINPUT { wVk = VK_LCONTROL, dwFlags = KEYEVENTF_KEYUP };
-
+        public static bool SendKeyChord(uint modifiers, uint vkKey)
+        {
+            const ushort VK_CONTROL = 0x11;
+            const ushort VK_MENU = 0x12;
+            const ushort VK_SHIFT = 0x10;
+            if (vkKey == 0u) return false;
+            var list = new List<INPUT>(8);
+            bool hasCtrl = (modifiers & MOD_CONTROL) != 0;
+            bool hasAlt = (modifiers & MOD_ALT) != 0;
+            bool hasShift = (modifiers & MOD_SHIFT) != 0;
+            Action<ushort, uint> pushKey = delegate(ushort k, uint flags)
+            {
+                var inp = new INPUT { type = INPUT_KEYBOARD };
+                inp.u.ki = new KEYBDINPUT { wVk = k, dwFlags = flags };
+                list.Add(inp);
+            };
+            if (hasCtrl) pushKey(VK_CONTROL, 0);
+            if (hasAlt) pushKey(VK_MENU, 0);
+            if (hasShift) pushKey(VK_SHIFT, 0);
+            pushKey((ushort)vkKey, 0);
+            pushKey((ushort)vkKey, KEYEVENTF_KEYUP);
+            if (hasShift) pushKey(VK_SHIFT, KEYEVENTF_KEYUP);
+            if (hasAlt) pushKey(VK_MENU, KEYEVENTF_KEYUP);
+            if (hasCtrl) pushKey(VK_CONTROL, KEYEVENTF_KEYUP);
+            INPUT[] inputs = list.ToArray();
             return SendInput((uint)inputs.Length, inputs, GetInputStructSize()) == (uint)inputs.Length;
         }
     }

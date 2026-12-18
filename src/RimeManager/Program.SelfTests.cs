@@ -199,13 +199,13 @@ namespace RimeWeaselSuite
                 if (Directory.Exists(specialMgr) || Directory.Exists(specialRoot))
                     throw new InvalidOperationException("ScheduleSelfCleanup failed to remove special-char directory");
 
-                // 12. Presets, v1..v8 -> v9 state migration & zero-loss pipeline / slim dict / speller / terminal / companion options
+                // 12. Presets, v1..v9 -> v10 state migration & zero-loss pipeline / slim dict / speller / terminal / companion options
                 InstalledState pTest = InstalledState.CreateDefault(tmpDir);
-                if (pTest.ConfigSchemaVersion != 9 || pTest.FontPoint != 13 || pTest.PaddingPreset != "balanced" ||
+                if (pTest.ConfigSchemaVersion != 10 || pTest.FontPoint != 13 || pTest.PaddingPreset != "balanced" ||
                     pTest.LabelFormatStyle != "dot" || pTest.HoverType != "semi_hilite" ||
                     pTest.CompanionMode != "tray" || pTest.PetSkin != "3a" || !pTest.CompanionAutoStart ||
                     pTest.RecentSymbols == null || pTest.RecentSymbols.Count != 6)
-                    throw new InvalidOperationException("Default ConfigSchemaVersion=9, FontPoint=13 or Companion defaults mismatch");
+                    throw new InvalidOperationException("Default ConfigSchemaVersion=10, FontPoint=13 or Companion defaults mismatch");
                 if (pTest.PerfProfile != "smooth" || pTest.ShadowRadius != 0 || pTest.CollocationMaxLength != 4 ||
                     pTest.MaxHomophones != 5 || pTest.MaxHomographs != 5 || pTest.ContextualSuggestions ||
                     !pTest.WarmupCache || !pTest.HighPriorityServer ||
@@ -361,7 +361,7 @@ namespace RimeWeaselSuite
                 string v1Path = Path.Combine(tmpDir, "Manager", "v1_state.json");
                 File.WriteAllText(v1Path, "{\"PackageVersion\":\"1.0.0\",\"FontPoint\":12,\"ThemePreset\":\"wechat\"}", new UTF8Encoding(false));
                 InstalledState migrated = JsonHelper.LoadState(v1Path);
-                if (migrated == null || migrated.ConfigSchemaVersion != 9 || migrated.FontPoint != 12 ||
+                if (migrated == null || migrated.ConfigSchemaVersion != 10 || migrated.FontPoint != 12 ||
                     migrated.PerfProfile != "smooth" || migrated.ContextualSuggestions || migrated.ShadowRadius != 0 || !migrated.WarmupCache || !migrated.HighPriorityServer ||
                     migrated.EnginePipelineMode != "fast" || migrated.DictScale != "full" ||
                     migrated.WordCompletionEnabled || !migrated.SpellingTypoTolerance ||
@@ -373,7 +373,7 @@ namespace RimeWeaselSuite
                 string v2FolderPath = Path.Combine(tmpDir, "Manager", "v2_folder_state.json");
                 File.WriteAllText(v2FolderPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":2,\"SyncDir\":\"C:\\\\RimeSync\",\"AutoSyncDaily\":true}", new UTF8Encoding(false));
                 InstalledState migratedV2 = JsonHelper.LoadState(v2FolderPath);
-                if (migratedV2 == null || migratedV2.ConfigSchemaVersion != 9 ||
+                if (migratedV2 == null || migratedV2.ConfigSchemaVersion != 10 ||
                     migratedV2.SyncMode != "folder" || migratedV2.AutoSyncTime != "21:00" ||
                     migratedV2.WebDavPreset != "nutstore" || migratedV2.WebDavRemoteDir != "RimeSync")
                     throw new InvalidOperationException("v2 -> v9 state.json migration failed for folder SyncDir");
@@ -381,14 +381,14 @@ namespace RimeWeaselSuite
                 string v3SmoothPath = Path.Combine(tmpDir, "Manager", "v3_smooth.json");
                 File.WriteAllText(v3SmoothPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":3,\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ShadowRadius\":0}", new UTF8Encoding(false));
                 InstalledState migV3Smo = JsonHelper.LoadState(v3SmoothPath);
-                if (migV3Smo == null || migV3Smo.ConfigSchemaVersion != 9 || migV3Smo.PerfProfile != "smooth" || migV3Smo.ContextualSuggestions ||
+                if (migV3Smo == null || migV3Smo.ConfigSchemaVersion != 10 || migV3Smo.PerfProfile != "smooth" || migV3Smo.ContextualSuggestions ||
                     migV3Smo.EnginePipelineMode != "fast" || migV3Smo.DictScale != "full" || !migV3Smo.SlimFontChain || migV3Smo.TerminalAsciiMode)
                     throw new InvalidOperationException("v3 smooth -> v9 migration failed");
 
                 string v3ExtPath = Path.Combine(tmpDir, "Manager", "v3_ext.json");
                 File.WriteAllText(v3ExtPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":3,\"GrammarEnabled\":true,\"CollocationMaxLength\":3,\"MaxHomophones\":3,\"MaxHomographs\":3,\"ContextualSuggestions\":false,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ShadowRadius\":0}", new UTF8Encoding(false));
                 InstalledState migV3Ext = JsonHelper.LoadState(v3ExtPath);
-                if (migV3Ext == null || migV3Ext.ConfigSchemaVersion != 9 || migV3Ext.PerfProfile != "extreme" ||
+                if (migV3Ext == null || migV3Ext.ConfigSchemaVersion != 10 || migV3Ext.PerfProfile != "extreme" ||
                     migV3Ext.EnginePipelineMode != "cpp" || migV3Ext.DictScale != "slim" ||
                     !migV3Ext.DisableSuperAbbrev || migV3Ext.WordCompletionEnabled || migV3Ext.SpellingTypoTolerance ||
                     migV3Ext.CollocationMaxLength != 4 || migV3Ext.MaxHomophones != 5 || migV3Ext.MaxHomographs != 5)
@@ -397,7 +397,7 @@ namespace RimeWeaselSuite
                 string v4Path = Path.Combine(tmpDir, "Manager", "v4_state.json");
                 File.WriteAllText(v4Path, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":4,\"PerfProfile\":\"smooth\",\"TerminalAsciiMode\":true,\"FontPoint\":14}", new UTF8Encoding(false));
                 InstalledState migV4 = JsonHelper.LoadState(v4Path);
-                if (migV4 == null || migV4.ConfigSchemaVersion != 9 || !migV4.TerminalAsciiMode || migV4.EditorAsciiMode ||
+                if (migV4 == null || migV4.ConfigSchemaVersion != 10 || !migV4.TerminalAsciiMode || migV4.EditorAsciiMode ||
                     migV4.FontPoint != 14 || !migV4.ToolDateEnabled || migV4.ToolNumberTrigger != "R" || migV4.ToolUnicodeTrigger != "U" ||
                     migV4.CustomAsciiApps == null)
                     throw new InvalidOperationException("v4 -> v9 state.json migration failed");
@@ -405,35 +405,35 @@ namespace RimeWeaselSuite
                 string v5Path = Path.Combine(tmpDir, "Manager", "v5_state.json");
                 File.WriteAllText(v5Path, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":5,\"ThemePreset\":\"win11\",\"HoverType\":\"semi_light\",\"FontPoint\":13,\"PaddingPreset\":\"balanced\"}", new UTF8Encoding(false));
                 InstalledState migV5 = JsonHelper.LoadState(v5Path);
-                if (migV5 == null || migV5.ConfigSchemaVersion != 9 || migV5.ThemePreset != "wechat" ||
+                if (migV5 == null || migV5.ConfigSchemaVersion != 10 || migV5.ThemePreset != "wechat" ||
                     migV5.LabelFormatStyle != "dot" || migV5.HoverType != "semi_hilite")
                     throw new InvalidOperationException("v5 -> v9 state.json migration failed");
 
                 string v7SmoothPath = Path.Combine(tmpDir, "Manager", "v7_smooth.json");
                 File.WriteAllText(v7SmoothPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":7,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ThemePreset\":\"apple_sequoia\",\"ShadowRadius\":6}", new UTF8Encoding(false));
                 InstalledState migV7Smo = JsonHelper.LoadState(v7SmoothPath);
-                if (migV7Smo == null || migV7Smo.ConfigSchemaVersion != 9 || migV7Smo.ContextualSuggestions ||
+                if (migV7Smo == null || migV7Smo.ConfigSchemaVersion != 10 || migV7Smo.ContextualSuggestions ||
                     migV7Smo.PerfProfile != "smooth" || migV7Smo.ThemePreset != "apple_sequoia" || migV7Smo.ShadowRadius != 6)
                     throw new InvalidOperationException("v7 legacy smooth -> v9 migration failed");
 
                 string v7CustomPath = Path.Combine(tmpDir, "Manager", "v7_custom.json");
                 File.WriteAllText(v7CustomPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":7,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":6,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
                 InstalledState migV7Cust = JsonHelper.LoadState(v7CustomPath);
-                if (migV7Cust == null || migV7Cust.ConfigSchemaVersion != 9 || !migV7Cust.ContextualSuggestions ||
+                if (migV7Cust == null || migV7Cust.ConfigSchemaVersion != 10 || !migV7Cust.ContextualSuggestions ||
                     migV7Cust.PerfProfile != "custom")
                     throw new InvalidOperationException("v7 custom -> v9 migration failed (must preserve explicit custom ContextualSuggestions)");
 
                 string v8SmoothPath = Path.Combine(tmpDir, "Manager", "v8_smooth.json");
                 File.WriteAllText(v8SmoothPath, "{\"PackageVersion\":\"1.1.0\",\"ConfigSchemaVersion\":8,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":false,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
                 InstalledState migV8Smo = JsonHelper.LoadState(v8SmoothPath);
-                if (migV8Smo == null || migV8Smo.ConfigSchemaVersion != 9 || migV8Smo.WordCompletionEnabled ||
+                if (migV8Smo == null || migV8Smo.ConfigSchemaVersion != 10 || migV8Smo.WordCompletionEnabled ||
                     !migV8Smo.SpellingTypoTolerance || migV8Smo.DisableSuperAbbrev || migV8Smo.PerfProfile != "smooth")
                     throw new InvalidOperationException("v8 smooth -> v9 migration failed");
 
                 string v8ExtPath = Path.Combine(tmpDir, "Manager", "v8_extreme.json");
                 File.WriteAllText(v8ExtPath, "{\"PackageVersion\":\"1.1.0\",\"ConfigSchemaVersion\":8,\"EnginePipelineMode\":\"cpp\",\"DictScale\":\"slim\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":false,\"RadicalLookupEnabled\":false,\"TraditionalizeEnabled\":false,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
                 InstalledState migV8Ext = JsonHelper.LoadState(v8ExtPath);
-                if (migV8Ext == null || migV8Ext.ConfigSchemaVersion != 9 || migV8Ext.WordCompletionEnabled ||
+                if (migV8Ext == null || migV8Ext.ConfigSchemaVersion != 10 || migV8Ext.WordCompletionEnabled ||
                     !migV8Ext.DisableSuperAbbrev || migV8Ext.SpellingTypoTolerance || migV8Ext.PerfProfile != "extreme")
                     throw new InvalidOperationException("v8 legacy extreme -> v9 migration failed");
                 if (InstalledState.SanitizeThemePreset("win11") != "wechat" ||
@@ -1484,10 +1484,108 @@ namespace RimeWeaselSuite
                 if (SystemIntegration.NormalizePickedUserDataDir(emptyCustomPick) != emptyCustomPick)
                     throw new InvalidOperationException("NormalizePickedUserDataDir existing empty folder passthrough failed");
 
+                // 20. Custom shortcuts (Schema v10), strict Ctrl+D replacement, HotkeyHelper, ModernHotkeyBox & update-notice state
+                if (HotkeyHelper.NormalizeCombo("ctrl+alt+R", true, false, "") != "Control+Alt+r" ||
+                    HotkeyHelper.NormalizeCombo("f4", true, true, "") != "F4" ||
+                    HotkeyHelper.NormalizeCombo("Shift+a", true, true, "fallback") != "fallback" ||
+                    HotkeyHelper.NormalizeCombo("", true, false, "Control+Alt+r") != "")
+                    throw new InvalidOperationException("HotkeyHelper.NormalizeCombo failed");
+                if (HotkeyHelper.FormatDisplay("Control+d") != "Ctrl+D" ||
+                    HotkeyHelper.FormatDisplay("Control+Alt+r") != "Ctrl+Alt+R" ||
+                    HotkeyHelper.FormatDisplay("Control+grave") != "Ctrl+`" ||
+                    HotkeyHelper.FormatDisplay("") != "未设置")
+                    throw new InvalidOperationException("HotkeyHelper.FormatDisplay failed");
+                List<string> exp4 = HotkeyHelper.ExpandRimeAcceptKeys("Control+Shift+4");
+                List<string> expF = HotkeyHelper.ExpandRimeAcceptKeys("Control+Shift+f");
+                if (!exp4.Contains("Control+Shift+4") || !exp4.Contains("Control+Shift+dollar") ||
+                    !expF.Contains("Control+Shift+f") || !expF.Contains("Control+Shift+F"))
+                    throw new InvalidOperationException("HotkeyHelper.ExpandRimeAcceptKeys shift expansion failed");
+                uint winMods, winVk;
+                if (!HotkeyHelper.TryParseToWin32("Control+Alt+r", out winMods, out winVk) || winMods != 3u || winVk != 0x52u)
+                    throw new InvalidOperationException("HotkeyHelper.TryParseToWin32 failed");
+                if (!HotkeyHelper.ArePairPresetsConflicting("bracket", "bracket") ||
+                    HotkeyHelper.ArePairPresetsConflicting("minus_equal", "bracket"))
+                    throw new InvalidOperationException("HotkeyHelper.ArePairPresetsConflicting failed");
+
+                string v9StateFile = Path.Combine(tmpDir, "Manager", "v9_migrate.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(v9StateFile));
+                File.WriteAllText(v9StateFile, "{\"ConfigSchemaVersion\":9,\"RootDir\":\"" + tmpDir.Replace("\\", "\\\\") + "\"}", Encoding.UTF8);
+                InstalledState migV10 = JsonHelper.LoadState(v9StateFile);
+                if (migV10 == null || migV10.ConfigSchemaVersion != 10 ||
+                    migV10.HotkeyDeleteCandidate != "Control+d" ||
+                    migV10.HotkeyCompanionPopover != "Control+Alt+r" ||
+                    !migV10.PetUpdateNotifyEnabled)
+                    throw new InvalidOperationException("Schema v9->v10 hotkey migration failed");
+
+                InstalledState hkState = InstalledState.CreateDefault(Path.Combine(tmpDir, "HotkeyProbe"));
+                hkState.EnginePipelineMode = "fast";
+                ConfigGenerator.ApplyAllCustomConfigs(hkState);
+                string hkIceDef = File.ReadAllText(Path.Combine(hkState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (!hkIceDef.Contains("    Control+d: delete_candidate") ||
+                    !hkIceDef.Contains("    Control+Delete: noop") ||
+                    !hkIceDef.Contains("    Shift+Delete: noop") ||
+                    hkIceDef.Contains("Control+Delete: delete_candidate") ||
+                    hkIceDef.Contains("Shift+Delete: delete_candidate") ||
+                    !hkIceDef.Contains("accept: KP_0, send: 0") ||
+                    !hkIceDef.Contains("accept: KP_Enter, send: Return") ||
+                    !hkIceDef.Contains("key_binder/select_first_character: \"bracketleft\""))
+                    throw new InvalidOperationException("Default Ctrl+D editor/bindings or KP_* generation failed");
+
+                hkState.HotkeyDeleteCandidate = "Control+Delete";
+                ConfigGenerator.ApplyAllCustomConfigs(hkState);
+                string hkIceOrigDel = File.ReadAllText(Path.Combine(hkState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (!hkIceOrigDel.Contains("    Control+Delete: delete_candidate") ||
+                    hkIceOrigDel.Contains("    Control+Delete: noop"))
+                    throw new InvalidOperationException("Explicit Control+Delete candidate delete override failed");
+
+                hkState.HotkeyDeleteCandidate = "Control+BackSpace";
+                hkState.HotkeyPagePreset = "comma_period";
+                hkState.HotkeySelectCharPreset = "minus_equal";
+                hkState.HotkeyTraditionalize = "Control+Shift+f";
+                hkState.HotkeySwitcher = "Control+grave";
+                ConfigGenerator.ApplyAllCustomConfigs(hkState);
+                string hkIceCust = File.ReadAllText(Path.Combine(hkState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                string hkDefCust = File.ReadAllText(Path.Combine(hkState.UserDataDir, "default.custom.yaml"), Encoding.UTF8);
+                string hkSelLua = File.ReadAllText(Path.Combine(hkState.UserDataDir, "lua", "suite_select_char.lua"), Encoding.UTF8);
+                if (!hkIceCust.Contains("    Control+BackSpace: delete_candidate") ||
+                    hkIceCust.Contains("Control+BackSpace: back_syllable") ||
+                    !hkIceCust.Contains("when: has_menu, accept: comma, send: Page_Up") ||
+                    !hkIceCust.Contains("toggle: traditionalization, accept: Control+Shift+f") ||
+                    !hkIceCust.Contains("toggle: traditionalization, accept: Control+Shift+F") ||
+                    !hkDefCust.Contains("    - Control+grave") ||
+                    !hkSelLua.Contains("0x2d") || !hkSelLua.Contains("0x2c"))
+                    throw new InvalidOperationException("Custom hotkey YAML/Lua override verification failed");
+
+                hkState.PendingSuiteUpdateVersion = "9.9.9";
+                hkState.DismissedSuiteUpdateVersion = "9.9.8";
+                hkState.LastQuietUpdateCheckUtc = "2026-12-18T00:00:00Z";
+                InstalledState portHk = ConfigBackupHelper.CreatePortableStateSnapshot(hkState);
+                if (portHk.HotkeyDeleteCandidate != "Control+BackSpace" ||
+                    portHk.HotkeyTraditionalize != "Control+Shift+f" ||
+                    !string.IsNullOrEmpty(portHk.PendingSuiteUpdateVersion) ||
+                    !string.IsNullOrEmpty(portHk.DismissedSuiteUpdateVersion) ||
+                    !string.IsNullOrEmpty(portHk.LastQuietUpdateCheckUtc))
+                    throw new InvalidOperationException("Portable state hotkey preserve / update strip failed");
+
+                using (var hkBox = new ModernHotkeyBox { RequireCtrlOrAlt = true, AllowFunctionWithoutMod = true, AllowClear = true })
+                {
+                    bool rejectedBare = false;
+                    hkBox.HotkeyRejected += delegate { rejectedBare = true; };
+                    hkBox.TryProcessCapturedKey(Keys.Control | Keys.D);
+                    if (hkBox.HotkeyCanonical != "Control+d")
+                        throw new InvalidOperationException("ModernHotkeyBox Ctrl+D capture failed");
+                    hkBox.TryProcessCapturedKey(Keys.A);
+                    if (!rejectedBare || hkBox.HotkeyCanonical != "Control+d")
+                        throw new InvalidOperationException("ModernHotkeyBox should reject bare letter A");
+                    hkBox.TryProcessCapturedKey(Keys.Back);
+                    if (!string.IsNullOrEmpty(hkBox.HotkeyCanonical))
+                        throw new InvalidOperationException("ModernHotkeyBox BackSpace clear failed");
+                }
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, hotkeys-v10, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

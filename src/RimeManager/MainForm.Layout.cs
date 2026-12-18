@@ -619,10 +619,10 @@ namespace RimeWeaselSuite
 
             int inPad = (int)Math.Round(16f * s);
             int innerW = cardW - inPad * 2;
-            int y = (int)Math.Round(9f * s);
-            int titleH = (int)Math.Round(19f * s);
-            int subH = (int)Math.Round(15f * s);
-            int rowGap = (int)Math.Round(4f * s);
+            int y = (int)Math.Round(7f * s);
+            int titleH = (int)Math.Round(18f * s);
+            int subH = (int)Math.Round(17f * s);
+            int rowGap = (int)Math.Round(3f * s);
             int togW = (int)Math.Round(40f * s);
             int togH = (int)Math.Round(22f * s);
             int ctlGap = (int)Math.Round(10f * s);
@@ -632,110 +632,110 @@ namespace RimeWeaselSuite
             int txt1W = Math.Max(140, innerW - btnPopW - (int)Math.Round(14f * s));
             _lblCompPopTitle.Location = new Point(inPad, y);
             _lblCompPopTitle.Size = new Size(txt1W, titleH);
-            _lblCompPopSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblCompPopSub.Location = new Point(inPad, y + titleH);
             _lblCompPopSub.Size = new Size(txt1W, subH);
             _btnOpenQuickPopover.Size = new Size(btnPopW, btnPopH);
-            _btnOpenQuickPopover.Location = new Point(cardW - inPad - btnPopW, y + (int)Math.Round(4f * s));
+            _btnOpenQuickPopover.Location = new Point(cardW - inPad - btnPopW, y + (int)Math.Round(3f * s));
             y = _lblCompPopSub.Bottom + rowGap;
 
             _compDiv1.Location = new Point(inPad, y);
             _compDiv1.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
             int txt2W = Math.Max(140, innerW - togW - (int)Math.Round(14f * s));
             _lblCompanionAutoStart.Location = new Point(inPad, y);
             _lblCompanionAutoStart.Size = new Size(txt2W, titleH);
-            _lblCompanionAutoSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblCompanionAutoSub.Location = new Point(inPad, y + titleH);
             _lblCompanionAutoSub.Size = new Size(txt2W, subH);
             _chkCompanionAutoStart.Size = new Size(togW, togH);
-            _chkCompanionAutoStart.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(6f * s));
+            _chkCompanionAutoStart.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(5f * s));
             y = _lblCompanionAutoSub.Bottom + rowGap;
 
             _compDiv2.Location = new Point(inPad, y);
             _compDiv2.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
             int btnRstW = (int)Math.Round(108f * s);
-            int btnRstH = (int)Math.Round(26f * s);
+            int btnRstH = (int)Math.Round(25f * s);
             int txt3W = Math.Max(140, innerW - btnRstW - ctlGap - togW - (int)Math.Round(14f * s));
             _lblPetEdgeDock.Location = new Point(inPad, y);
             _lblPetEdgeDock.Size = new Size(txt3W, titleH);
-            _lblPetEdgeDockSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetEdgeDockSub.Location = new Point(inPad, y + titleH);
             _lblPetEdgeDockSub.Size = new Size(txt3W, subH);
             _chkPetEdgeDock.Size = new Size(togW, togH);
-            _chkPetEdgeDock.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(6f * s));
+            _chkPetEdgeDock.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(5f * s));
             _btnResetPetPos.Size = new Size(btnRstW, btnRstH);
-            _btnResetPetPos.Location = new Point(_chkPetEdgeDock.Left - ctlGap - btnRstW, y + (int)Math.Round(4f * s));
+            _btnResetPetPos.Location = new Point(_chkPetEdgeDock.Left - ctlGap - btnRstW, y + (int)Math.Round(3f * s));
             y = _lblPetEdgeDockSub.Bottom + rowGap;
 
             _compDiv3.Location = new Point(inPad, y);
             _compDiv3.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
             int sldW = Math.Min((int)Math.Round(232f * s), Math.Max((int)Math.Round(160f * s), innerW / 2));
-            int sldSizeH = (int)Math.Round(26f * s);
+            int sldSizeH = (int)Math.Round(25f * s);
             int txt4W = Math.Max(140, innerW - sldW - (int)Math.Round(16f * s));
             _lblPetSizeTitle.Location = new Point(inPad, y);
             _lblPetSizeTitle.Size = new Size(txt4W, titleH);
-            _lblPetSizeSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetSizeSub.Location = new Point(inPad, y + titleH);
             _lblPetSizeSub.Size = new Size(txt4W, subH);
             _sldPetSize.Size = new Size(sldW, sldSizeH);
-            _sldPetSize.Location = new Point(cardW - inPad - sldW, y + (int)Math.Round(4f * s));
+            _sldPetSize.Location = new Point(cardW - inPad - sldW, y + (int)Math.Round(3f * s));
             y = _lblPetSizeSub.Bottom + rowGap;
 
             _compDiv4.Location = new Point(inPad, y);
             _compDiv4.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
-            int swatchH = (int)Math.Round(24f * s);
+            int swatchH = (int)Math.Round(23f * s);
             int swatchW = MeasureCompanionPillWidth(GetPetSyncSwatchText(), s, _cardCompanionList.Font);
             int txt5W = Math.Max(140, innerW - swatchW - ctlGap - togW - (int)Math.Round(14f * s));
             _lblPetSyncColorTitle.Location = new Point(inPad, y);
             _lblPetSyncColorTitle.Size = new Size(txt5W, titleH);
-            _lblPetSyncColorSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetSyncColorSub.Location = new Point(inPad, y + titleH);
             _lblPetSyncColorSub.Size = new Size(txt5W, subH);
             _chkPetSyncSkinColor.Size = new Size(togW, togH);
-            _chkPetSyncSkinColor.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(6f * s));
+            _chkPetSyncSkinColor.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(5f * s));
             _pnlPetSyncSwatch.Size = new Size(swatchW, swatchH);
-            _pnlPetSyncSwatch.Location = new Point(_chkPetSyncSkinColor.Left - ctlGap - swatchW, y + (int)Math.Round(5f * s));
+            _pnlPetSyncSwatch.Location = new Point(_chkPetSyncSkinColor.Left - ctlGap - swatchW, y + (int)Math.Round(4f * s));
             _pnlPetSyncSwatch.Invalidate();
             y = _lblPetSyncColorSub.Bottom + rowGap;
 
             _compDiv5.Location = new Point(inPad, y);
             _compDiv5.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
             int cmbCostW = (int)Math.Round(148f * s);
-            int cmbCostH = (int)Math.Round(26f * s);
+            int cmbCostH = (int)Math.Round(25f * s);
             int txt6W = Math.Max(140, innerW - cmbCostW - (int)Math.Round(14f * s));
             _lblPetCostumeTitle.Location = new Point(inPad, y);
             _lblPetCostumeTitle.Size = new Size(txt6W, titleH);
-            _lblPetCostumeSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetCostumeSub.Location = new Point(inPad, y + titleH);
             _lblPetCostumeSub.Size = new Size(txt6W, subH);
             _cmbPetCostume.Size = new Size(cmbCostW, cmbCostH);
-            _cmbPetCostume.Location = new Point(cardW - inPad - cmbCostW, y + (int)Math.Round(4f * s));
+            _cmbPetCostume.Location = new Point(cardW - inPad - cmbCostW, y + (int)Math.Round(3f * s));
             y = _lblPetCostumeSub.Bottom + rowGap;
 
             _compDiv7.Location = new Point(inPad, y);
             _compDiv7.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
             int cmbFreqW = (int)Math.Round(210f * s);
-            int cmbFreqH = (int)Math.Round(26f * s);
+            int cmbFreqH = (int)Math.Round(25f * s);
             int txt7W = Math.Max(140, innerW - cmbFreqW - (int)Math.Round(14f * s));
             _lblPetIdleFreqTitle.Location = new Point(inPad, y);
             _lblPetIdleFreqTitle.Size = new Size(txt7W, titleH);
-            _lblPetIdleFreqSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetIdleFreqSub.Location = new Point(inPad, y + titleH);
             _lblPetIdleFreqSub.Size = new Size(txt7W, subH);
             _cmbPetIdleFreq.Size = new Size(cmbFreqW, cmbFreqH);
-            _cmbPetIdleFreq.Location = new Point(cardW - inPad - cmbFreqW, y + (int)Math.Round(4f * s));
+            _cmbPetIdleFreq.Location = new Point(cardW - inPad - cmbFreqW, y + (int)Math.Round(3f * s));
             y = _lblPetIdleFreqSub.Bottom + rowGap;
 
             _compDiv6.Location = new Point(inPad, y);
             _compDiv6.Size = new Size(innerW, 1);
-            y += rowGap;
+            y += rowGap + 1;
 
-            int festPillH = (int)Math.Round(24f * s);
+            int festPillH = (int)Math.Round(23f * s);
             int festIdx = PetFestivalCalendar.ResolveTodayFestival();
             bool showFestPill = (_pnlPetFestPill != null && _pnlPetFestPill.Visible && festIdx >= 0);
             int festPillW = showFestPill ? MeasureCompanionPillWidth(PetFestivalCalendar.GetFestivalName(festIdx), s, _cardCompanionList.Font) : 0;
@@ -743,18 +743,31 @@ namespace RimeWeaselSuite
             int txt8W = Math.Max(140, innerW - rightReserve8 - (int)Math.Round(14f * s));
             _lblPetFestTitle.Location = new Point(inPad, y);
             _lblPetFestTitle.Size = new Size(txt8W, titleH);
-            _lblPetFestSub.Location = new Point(inPad, y + titleH + (int)Math.Round(1f * s));
+            _lblPetFestSub.Location = new Point(inPad, y + titleH);
             _lblPetFestSub.Size = new Size(txt8W, subH);
             _chkPetFestivalEgg.Size = new Size(togW, togH);
-            _chkPetFestivalEgg.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(6f * s));
+            _chkPetFestivalEgg.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(5f * s));
             if (showFestPill)
             {
                 _pnlPetFestPill.Size = new Size(festPillW, festPillH);
-                _pnlPetFestPill.Location = new Point(_chkPetFestivalEgg.Left - ctlGap - festPillW, y + (int)Math.Round(5f * s));
+                _pnlPetFestPill.Location = new Point(_chkPetFestivalEgg.Left - ctlGap - festPillW, y + (int)Math.Round(4f * s));
                 _pnlPetFestPill.Invalidate();
             }
+            y = _lblPetFestSub.Bottom + rowGap;
 
-            _cardCompanionList.Height = _lblPetFestSub.Bottom + (int)Math.Round(9f * s);
+            _compDiv8.Location = new Point(inPad, y);
+            _compDiv8.Size = new Size(innerW, 1);
+            y += rowGap + 1;
+
+            int txt9W = Math.Max(140, innerW - togW - (int)Math.Round(14f * s));
+            _lblPetUpdateNotifyTitle.Location = new Point(inPad, y);
+            _lblPetUpdateNotifyTitle.Size = new Size(txt9W, titleH);
+            _lblPetUpdateNotifySub.Location = new Point(inPad, y + titleH);
+            _lblPetUpdateNotifySub.Size = new Size(txt9W, subH);
+            _chkPetUpdateNotify.Size = new Size(togW, togH);
+            _chkPetUpdateNotify.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(5f * s));
+
+            _cardCompanionList.Height = _lblPetUpdateNotifySub.Bottom + (int)Math.Round(7f * s);
             curY = _cardCompanionList.Bottom + gap;
         }
 
@@ -769,6 +782,68 @@ namespace RimeWeaselSuite
             _shiftTipInlinePreview.Size = new Size(innerW, (int)Math.Round(48f * s));
             _cardKeysComposer.Height = _shiftTipInlinePreview.Bottom + inPad;
             curY = _cardKeysComposer.Bottom + gap;
+
+            if (_cardKeysShortcuts != null)
+            {
+                _cardKeysShortcuts.Location = new Point(padX, curY);
+                _cardKeysShortcuts.Width = cardW;
+                if (_btnResetHotkeys != null)
+                {
+                    int hdrH = ModernCard.GetHeaderHeight(s);
+                    int ry, rh;
+                    ModernCard.ComputeHeaderControlLayout(hdrH, (int)Math.Round(25f * s), out ry, out rh);
+                    int rw = Math.Max((int)Math.Round(116f * s),
+                        TextRenderer.MeasureText(_btnResetHotkeys.Text ?? "", _btnResetHotkeys.Font, new Size(300, rh),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(20f * s));
+                    _btnResetHotkeys.Bounds = new Rectangle(cardW - inPad - rw, ry, rw, rh);
+                }
+
+                int colGap = (int)Math.Round(18f * s);
+                int colW = Math.Max(160, (innerW - colGap) / 2);
+                int rightColW = Math.Max(160, innerW - colW - colGap);
+                int lblW = (int)Math.Round(96f * s);
+                int ctlGapX = (int)Math.Round(6f * s);
+                int ctlH = (int)Math.Round(28f * s);
+                int rowStep = (int)Math.Round(36f * s);
+                int y0 = (int)Math.Round(44f * s);
+
+                Control[] rowControls = new Control[]
+                {
+                    _hkDeleteCand, _hkCompanionPopover,
+                    _cmbPagePreset, _cmbSelectCharPreset,
+                    _hkTraditionalize, _hkAsciiPunct,
+                    _hkFullShape, _hkSwitcher
+                };
+                for (int r = 0; r < 4; r++)
+                {
+                    int ry = y0 + r * rowStep;
+                    for (int c = 0; c < 2; c++)
+                    {
+                        int idx = r * 2 + c;
+                        int cx = (c == 0) ? inPad : (inPad + colW + colGap);
+                        int cw = (c == 0) ? colW : rightColW;
+                        if (_lblShortcutCaptions[idx] != null)
+                        {
+                            _lblShortcutCaptions[idx].Location = new Point(cx, ry + (int)Math.Round(1f * s));
+                            _lblShortcutCaptions[idx].Size = new Size(lblW, ctlH - (int)Math.Round(2f * s));
+                        }
+                        Control ctl = rowControls[idx];
+                        if (ctl != null)
+                        {
+                            ctl.Location = new Point(cx + lblW + ctlGapX, ry);
+                            ctl.Size = new Size(Math.Max(90, cw - lblW - ctlGapX), ctlH);
+                        }
+                    }
+                }
+                int footY = y0 + 4 * rowStep;
+                if (_lblShortcutsFooter != null)
+                {
+                    _lblShortcutsFooter.Location = new Point(inPad, footY);
+                    _lblShortcutsFooter.Size = new Size(innerW, (int)Math.Round(20f * s));
+                }
+                _cardKeysShortcuts.Height = footY + (int)Math.Round(20f * s) + (int)Math.Round(10f * s);
+                curY = _cardKeysShortcuts.Bottom + gap;
+            }
 
             _cardKeysApps.Location = new Point(padX, curY);
             _cardKeysApps.Width = cardW;

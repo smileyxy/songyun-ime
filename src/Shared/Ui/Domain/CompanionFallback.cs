@@ -278,7 +278,7 @@ namespace RimeWeaselSuite
 
             _lblShortcutHint = new Label
             {
-                Text = "Ctrl+Alt+R",
+                Text = GetPopoverHotkeyLabel(_state),
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Regular),
                 AutoEllipsis = true,
@@ -296,15 +296,29 @@ namespace RimeWeaselSuite
             _btnTradToggle = new ModernButton { Text = "简 / 繁切换", Variant = ModernButtonVariant.Secondary };
             _btnTradToggle.Click += delegate
             {
-                NativeCompanionInterop.SendCtrlShiftKey(0x34); // Ctrl+Shift+4
-                SetFeedback("已发送简繁切换热键 (Ctrl+Shift+4)");
+                string hk = (_state != null) ? _state.HotkeyTraditionalize : "Control+Shift+4";
+                uint mods, vk;
+                if (!HotkeyHelper.TryParseToWin32(hk, out mods, out vk))
+                {
+                    SetFeedback("当前未绑定简繁切换快捷键，请在配置中心设置");
+                    return;
+                }
+                NativeCompanionInterop.SendKeyChord(mods, vk);
+                SetFeedback("已发送简繁切换热键 (" + HotkeyHelper.FormatDisplay(hk) + ")");
             };
 
             _btnPunctToggle = new ModernButton { Text = "中 / 英标点", Variant = ModernButtonVariant.Secondary };
             _btnPunctToggle.Click += delegate
             {
-                NativeCompanionInterop.SendCtrlShiftKey(0x33); // Ctrl+Shift+3
-                SetFeedback("已发送标点切换热键 (Ctrl+Shift+3)");
+                string hk = (_state != null) ? _state.HotkeyAsciiPunct : "Control+Shift+3";
+                uint mods, vk;
+                if (!HotkeyHelper.TryParseToWin32(hk, out mods, out vk))
+                {
+                    SetFeedback("当前未绑定标点切换快捷键，请在配置中心设置");
+                    return;
+                }
+                NativeCompanionInterop.SendKeyChord(mods, vk);
+                SetFeedback("已发送标点切换热键 (" + HotkeyHelper.FormatDisplay(hk) + ")");
             };
 
             _btnDeployNow = new ModernButton { Text = "重新部署", Variant = ModernButtonVariant.Secondary };
@@ -401,9 +415,17 @@ namespace RimeWeaselSuite
         {
             if (state == null) return;
             _state = state;
+            if (_lblShortcutHint != null) _lblShortcutHint.Text = GetPopoverHotkeyLabel(_state);
             ApplyTheme(ThemePalette.Resolve(_state.UiThemeMode));
             RefreshRecentSymbols();
             UpdatePetToggleButtonText();
+        }
+
+        private static string GetPopoverHotkeyLabel(InstalledState st)
+        {
+            if (st == null) return "Ctrl+Alt+R";
+            string d = HotkeyHelper.FormatDisplay(st.HotkeyCompanionPopover);
+            return (d == "未设置") ? "" : d;
         }
 
         public void UpdatePetToggleButtonText()
@@ -745,6 +767,7 @@ namespace RimeWeaselSuite
 
         private ContextMenuStrip _menu;
         private ModernMenuRenderer _menuRenderer;
+        private ToolStripMenuItem _miPop;
         private ToolStripMenuItem _miSkin3A;
         private ToolStripMenuItem _miSkin3B;
         private ToolStripMenuItem _miEdgeDock;
@@ -805,8 +828,8 @@ namespace RimeWeaselSuite
             _menuRenderer = new ModernMenuRenderer(_palette);
             _menu = new ContextMenuStrip { Renderer = _menuRenderer, ShowImageMargin = true };
 
-            var miPop = new ToolStripMenuItem("快捷符号与开关面板 (Ctrl+Alt+R)");
-            miPop.Click += delegate { if (PopoverRequested != null) PopoverRequested(); };
+            _miPop = new ToolStripMenuItem(FormatPopoverMenuText("快捷符号与开关面板", _state));
+            _miPop.Click += delegate { if (PopoverRequested != null) PopoverRequested(); };
 
             var miOpen = new ToolStripMenuItem("打开" + ProductIdentity.ManagerTitleZh);
             miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
@@ -835,7 +858,7 @@ namespace RimeWeaselSuite
 
             _menu.Items.AddRange(new ToolStripItem[]
             {
-                miPop,
+                _miPop,
                 miOpen,
                 new ToolStripSeparator(),
                 _miSkin3A,
@@ -851,10 +874,17 @@ namespace RimeWeaselSuite
         private void SyncMenuChecks()
         {
             if (_state == null) return;
+            if (_miPop != null) _miPop.Text = FormatPopoverMenuText("快捷符号与开关面板", _state);
             string skin = InstalledState.SanitizePetSkin(_state.PetSkin);
             if (_miSkin3A != null) _miSkin3A.Checked = (skin == "3a");
             if (_miSkin3B != null) _miSkin3B.Checked = (skin == "3b");
             if (_miEdgeDock != null) _miEdgeDock.Checked = _state.PetEdgeDock;
+        }
+
+        private static string FormatPopoverMenuText(string baseLabel, InstalledState st)
+        {
+            string hk = st != null ? HotkeyHelper.FormatDisplay(st.HotkeyCompanionPopover) : "Ctrl+Alt+R";
+            return (hk == "未设置") ? baseLabel : (baseLabel + " (" + hk + ")");
         }
 
         private void SwitchSkin(string skin)
@@ -1110,16 +1140,32 @@ namespace RimeWeaselSuite
         private sealed class HotkeyWindow : NativeWindow, IDisposable
         {
             private const int HotkeyId = 0x5249;
+            private bool _registered = false;
             public event Action HotkeyPressed;
 
-            public HotkeyWindow()
+            public HotkeyWindow(string canonicalCombo)
             {
                 CreateHandle(new CreateParams());
-                NativeCompanionInterop.RegisterHotKey(
-                    Handle,
-                    HotkeyId,
-                    NativeCompanionInterop.MOD_CONTROL | NativeCompanionInterop.MOD_ALT | NativeCompanionInterop.MOD_NOREPEAT,
-                    NativeCompanionInterop.VK_R);
+                UpdateHotkey(canonicalCombo);
+            }
+
+            public void UpdateHotkey(string canonicalCombo)
+            {
+                if (Handle == IntPtr.Zero) return;
+                if (_registered)
+                {
+                    NativeCompanionInterop.UnregisterHotKey(Handle, HotkeyId);
+                    _registered = false;
+                }
+                uint mods, vk;
+                if (HotkeyHelper.TryParseToWin32(canonicalCombo, out mods, out vk))
+                {
+                    _registered = NativeCompanionInterop.RegisterHotKey(
+                        Handle,
+                        HotkeyId,
+                        mods | NativeCompanionInterop.MOD_NOREPEAT,
+                        vk);
+                }
             }
 
             protected override void WndProc(ref Message m)
@@ -1136,7 +1182,11 @@ namespace RimeWeaselSuite
             {
                 if (Handle != IntPtr.Zero)
                 {
-                    NativeCompanionInterop.UnregisterHotKey(Handle, HotkeyId);
+                    if (_registered)
+                    {
+                        NativeCompanionInterop.UnregisterHotKey(Handle, HotkeyId);
+                        _registered = false;
+                    }
                     DestroyHandle();
                 }
             }
@@ -1152,6 +1202,7 @@ namespace RimeWeaselSuite
         private readonly QuickPopoverForm _popover;
         private readonly WolfPetForm _petForm;
 
+        private readonly ToolStripMenuItem _miPop;
         private readonly ToolStripMenuItem _miModeTray;
         private readonly ToolStripMenuItem _miModePet3A;
         private readonly ToolStripMenuItem _miModePet3B;
@@ -1213,8 +1264,8 @@ namespace RimeWeaselSuite
             miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
             miOpen.Click += delegate { OpenOrFocusManager(); };
 
-            var miPop = new ToolStripMenuItem("快捷符号与简繁切换面板 (Ctrl+Alt+R)");
-            miPop.Click += delegate { TogglePopoverNearTray(); };
+            _miPop = new ToolStripMenuItem("快捷符号与简繁切换面板");
+            _miPop.Click += delegate { TogglePopoverNearTray(); };
 
             _miModeTray = new ToolStripMenuItem("托盘与热键（零桌面悬浮）");
             _miModeTray.Click += delegate { ApplyModeAndSkin("tray", _state.PetSkin); };
@@ -1259,7 +1310,7 @@ namespace RimeWeaselSuite
             _trayMenu.Items.AddRange(new ToolStripItem[]
             {
                 miOpen,
-                miPop,
+                _miPop,
                 new ToolStripSeparator(),
                 _miModeTray,
                 _miModePet3A,
@@ -1276,7 +1327,7 @@ namespace RimeWeaselSuite
             _tray = new NotifyIcon
             {
                 Icon = _trayIconHandle ?? SystemIcons.Application,
-                Text = ProductIdentity.CompanionNameZh + " (Ctrl+Alt+R)",
+                Text = ProductIdentity.CompanionNameZh,
                 ContextMenuStrip = _trayMenu,
                 Visible = true
             };
@@ -1299,7 +1350,7 @@ namespace RimeWeaselSuite
             _petForm.HideToTrayRequested += delegate { ApplyModeAndSkin("tray", _state.PetSkin); };
             _petForm.ExitAppRequested += ShutdownHost;
 
-            _hotkeyWnd = new HotkeyWindow();
+            _hotkeyWnd = new HotkeyWindow(_state.HotkeyCompanionPopover);
             _hotkeyWnd.HotkeyPressed += TogglePopoverAtSmartAnchor;
 
             _reloadEv = new EventWaitHandle(false, EventResetMode.AutoReset, SystemIntegration.CompanionReloadEventName);
@@ -1378,6 +1429,13 @@ namespace RimeWeaselSuite
             string skin = InstalledState.SanitizePetSkin(_state.PetSkin);
             ThemePalette pal = ThemePalette.Resolve(_state.UiThemeMode);
             _menuRenderer.SetPalette(pal);
+
+            string hkDisp = HotkeyHelper.FormatDisplay(_state.HotkeyCompanionPopover);
+            if (_miPop != null) _miPop.Text = (hkDisp == "未设置") ? "快捷符号与简繁切换面板" : ("快捷符号与简繁切换面板 (" + hkDisp + ")");
+            string tip = (hkDisp == "未设置") ? ProductIdentity.CompanionNameZh : (ProductIdentity.CompanionNameZh + " (" + hkDisp + ")");
+            if (tip.Length > 63) tip = tip.Substring(0, 63);
+            if (_tray != null) _tray.Text = tip;
+            if (_hotkeyWnd != null) _hotkeyWnd.UpdateHotkey(_state.HotkeyCompanionPopover);
 
             _miModeTray.Checked = (mode == "tray");
             _miModePet3A.Checked = (mode == "pet" && skin == "3a");

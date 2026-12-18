@@ -14,6 +14,8 @@ namespace rime {
 
 struct PopoverHostCallbacks {
     std::function<void()> onOpenManager;
+    std::function<void()> onOpenUpdateCheck;
+    std::function<void()> onDismissUpdateNotice;
     std::function<void()> onTogglePet;
     std::function<void(const std::vector<std::wstring>&)> onRecentChanged;
     std::function<void(PetExpr)> onPetReact;
@@ -37,7 +39,8 @@ public:
         SpriteBank& sprites,
         const CompanionState& state,
         bool darkTheme,
-        const std::wstring& outPngPath);
+        const std::wstring& outPngPath,
+        UINT dpi = 96);
 
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -45,6 +48,8 @@ private:
     enum HitKind {
         HIT_NONE = 0,
         HIT_CLOSE,
+        HIT_UPDATE_OPEN,
+        HIT_UPDATE_DISMISS,
         HIT_TRAD,
         HIT_PUNCT,
         HIT_DEPLOY,
@@ -68,6 +73,10 @@ private:
         RECT title{};
         RECT hint{};
         RECT closeBtn{};
+        bool showUpdateBanner = false;
+        RECT updateBar{};
+        RECT updateUpgradeBtn{};
+        RECT updateDismissBtn{};
         RECT tradBtn{};
         RECT punctBtn{};
         RECT deployBtn{};
