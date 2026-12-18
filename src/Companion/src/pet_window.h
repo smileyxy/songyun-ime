@@ -124,7 +124,7 @@ private:
     ID2D1DCRenderTarget* _rt = nullptr;
     ID2D1SolidColorBrush* _brush = nullptr;
     IDWriteTextFormat* _partFmt = nullptr;
-    ID2D1Bitmap* _frameBmps[kPetExprCount]{};
+    ID2D1Bitmap* _frameBmps[kPetStripFrameCount]{};
     ID2D1Bitmap* _festBmp = nullptr;
     std::wstring _gpuSkinKey;
     std::wstring _gpuFestKey;

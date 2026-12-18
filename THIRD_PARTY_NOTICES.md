@@ -44,12 +44,12 @@ This suite integrates and distributes works from the open-source RIME community.
 
 ## 4. SongYun Original Artwork & Companion Resources
 
-- **Work**: Original SongYun application icon (`src/Assets/RimeManager.ico`, `src/Assets/RimeSetup.ico`, `src/Assets/RimeBrandMark.png`) and desktop companion sprite sheets (`src/Assets/PetStrip3A.png`, `PetStrip3B.png`, `PetFest3A.png`, `PetFest3B.png`).
+- **Work**: Original SongYun application icon (`src/Assets/RimeManager.ico`, `src/Assets/RimeSetup.ico`, `src/Assets/RimeBrandMark.png`) and desktop companion resources defined via `src/Assets/Pet/pet_manifest.json` (`src/Assets/Pet/frames/`).
 - **Copyright**: Copyright (c) 2026 smileyxy
 - **License**: GNU General Public License v3.0 (GPL-3.0)
 
 ---
 
-## 5. Non-Affiliation & Trademark Notice
+## 5. Non-Affiliation Notice
 
-松韵输入套件 (SongYun) is an independent community-maintained Windows suite and is **not** an official release of, nor affiliated with or endorsed by, the RIME / Weasel authors, `iDvel/rime-ice`, `amzxyz`, Apple Inc., or Tencent / WeChat. Any visual theme palette inspired by common desktop aesthetics is an independent color scheme definition without external brand claims or affiliation.
+松韵输入套件 (SongYun) is an independent community-maintained Windows suite and is **not** an official release of, nor affiliated with or endorsed by, the RIME / Weasel authors, `iDvel/rime-ice`, or `amzxyz`. All visual theme palettes and desktop companion characters are original definitions with no external brand affiliation.

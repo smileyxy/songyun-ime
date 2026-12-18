@@ -94,7 +94,7 @@ namespace RimeWeaselSuite
                 Location = new Point(106, 44),
                 Size = new Size(444, 30),
                 Text = _state.SyncDir ?? "",
-                PlaceholderText = "例如 C:\\Users\\...\\iCloudDrive\\iCloud~com~hareime~app 或其他云盘目录",
+                PlaceholderText = "可直接输入/粘贴同步路径（支持隐藏目录与 %AppData%），或点右侧「浏览...」",
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             _txtSyncDir.TextChanged += delegate { UpdateSyncSummaryLabel(); };
@@ -109,27 +109,10 @@ namespace RimeWeaselSuite
             };
             _btnBrowseSyncDir.Click += delegate
             {
-                using (var fbd = new FolderBrowserDialog())
+                string picked;
+                if (ModernFolderPicker.TryPickFolder(this, "选择多端同步云盘文件夹（可直接输入或粘贴隐藏目录路径）", _txtSyncDir.Text, out picked))
                 {
-                    fbd.Description = "选择或新建用于多端同步的云盘文件夹（iOS Rime 输入法请选应用同步根目录，勿选设备子目录 iOS-xxx）";
-                    string cur = (_txtSyncDir.Text ?? "").Trim();
-                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur))
-                    {
-                        fbd.SelectedPath = cur;
-                    }
-                    else if (!string.IsNullOrEmpty(cur))
-                    {
-                        try
-                        {
-                            string p = Path.GetDirectoryName(cur);
-                            if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) fbd.SelectedPath = p;
-                        }
-                        catch { }
-                    }
-                    if (fbd.ShowDialog() == DialogResult.OK)
-                    {
-                        _txtSyncDir.Text = fbd.SelectedPath;
-                    }
+                    _txtSyncDir.Text = picked;
                 }
             };
 
@@ -149,7 +132,9 @@ namespace RimeWeaselSuite
 
             int cy = 112;
             Control lastCloudCtrl = lblCloudsTitle;
-            ContextMenuStrip activeIcloudMenu = null;
+            ModernDropdownPopup activeIcloudPopup = null;
+            long lastIcloudClosedStamp = 0;
+            bool suppressIcloudOpen = false;
             foreach (CloudTarget target in _cloudTargets)
             {
                 CloudTarget captured = target;
@@ -176,10 +161,24 @@ namespace RimeWeaselSuite
                 {
                     btn.Disposed += delegate
                     {
-                        if (activeIcloudMenu != null)
+                        if (activeIcloudPopup != null)
                         {
-                            try { activeIcloudMenu.Dispose(); } catch { }
-                            activeIcloudMenu = null;
+                            try
+                            {
+                                if (activeIcloudPopup.Visible) activeIcloudPopup.Close();
+                                activeIcloudPopup.Dispose();
+                            }
+                            catch { }
+                            activeIcloudPopup = null;
+                        }
+                    };
+                    btn.MouseDown += delegate(object ms, MouseEventArgs me)
+                    {
+                        if (me.Button == MouseButtons.Left)
+                        {
+                            bool closedRecently = (lastIcloudClosedStamp != 0) &&
+                                ((Stopwatch.GetTimestamp() - lastIcloudClosedStamp) * 1000.0 / Stopwatch.Frequency < 240.0);
+                            suppressIcloudOpen = (activeIcloudPopup != null && activeIcloudPopup.Visible) || closedRecently;
                         }
                     };
                 }
@@ -187,18 +186,25 @@ namespace RimeWeaselSuite
                 {
                     if (hasIcloudMenu)
                     {
-                        if (activeIcloudMenu != null)
+                        if (suppressIcloudOpen)
                         {
-                            try { activeIcloudMenu.Dispose(); } catch { }
-                            activeIcloudMenu = null;
+                            suppressIcloudOpen = false;
+                            return;
                         }
-                        var menu = new ContextMenuStrip
+                        if (activeIcloudPopup != null)
                         {
-                            ShowImageMargin = false,
-                            BackColor = _palette.Surface,
-                            ForeColor = _palette.Ink,
-                            Font = Font
-                        };
+                            try
+                            {
+                                if (activeIcloudPopup.Visible) activeIcloudPopup.Close();
+                                activeIcloudPopup.Dispose();
+                            }
+                            catch { }
+                            activeIcloudPopup = null;
+                        }
+
+                        var menuItems = new List<ModernPopupItem>();
+                        string curSync = SystemIntegration.ExpandUserPath(_txtSyncDir != null ? _txtSyncDir.Text : "").TrimEnd('\\', '/');
+                        int selIdx = -1;
                         List<ICloudSyncOption> opts = captured.SubOptions ?? new List<ICloudSyncOption>();
                         bool markedDefault = false;
                         for (int oi = 0; oi < opts.Count; oi++)
@@ -206,51 +212,58 @@ namespace RimeWeaselSuite
                             ICloudSyncOption opt = opts[oi];
                             if (opt == null || string.IsNullOrEmpty(opt.SyncDir)) continue;
                             string suffix = opt.Exists
-                                ? (!markedDefault ? "（已检测到 · 默认优先）" : "（已检测到）")
-                                : "（新建默认目录）";
+                                ? (!markedDefault ? "已检测到 · 默认" : "已检测到")
+                                : "新建默认目录";
                             if (opt.Exists) markedDefault = true;
-                            var item = new ToolStripMenuItem(opt.AppName + "  " + suffix)
-                            {
-                                BackColor = _palette.Surface,
-                                ForeColor = _palette.Ink,
-                                ToolTipText = opt.SyncDir
-                            };
+                            string optClean = SystemIntegration.ExpandUserPath(opt.SyncDir).TrimEnd('\\', '/');
+                            bool isSel = !string.IsNullOrEmpty(curSync) && string.Equals(curSync, optClean, StringComparison.OrdinalIgnoreCase);
+                            if (isSel && selIdx < 0) selIdx = menuItems.Count;
+
                             ICloudSyncOption capturedOpt = opt;
-                            item.Click += delegate
+                            menuItems.Add(new ModernPopupItem
                             {
-                                _txtSyncDir.Text = capturedOpt.SyncDir;
-                                ShowToast("已填入「" + capturedOpt.AppName + "」同步目录", false);
-                            };
-                            menu.Items.Add(item);
-                        }
-                        if (menu.Items.Count > 0)
-                        {
-                            menu.Items.Add(new ToolStripSeparator());
-                        }
-                        var browseItem = new ToolStripMenuItem("浏览 iCloud Drive 其他目录...")
-                        {
-                            BackColor = _palette.Surface,
-                            ForeColor = _palette.AccentInk
-                        };
-                        browseItem.Click += delegate
-                        {
-                            using (var fbd = new FolderBrowserDialog())
-                            {
-                                fbd.Description = "选择 iCloud Drive 下的其他 iOS Rime 应用或自定义同步文件夹（勿选设备子目录 iOS-xxx）";
-                                if (!string.IsNullOrEmpty(captured.DetectedRoot) && Directory.Exists(captured.DetectedRoot))
+                                Text = opt.AppName,
+                                BadgeText = suffix,
+                                ToolTipText = opt.SyncDir,
+                                IsSelected = isSel,
+                                OnClick = delegate
                                 {
-                                    fbd.SelectedPath = captured.DetectedRoot;
+                                    _txtSyncDir.Text = capturedOpt.SyncDir;
+                                    ShowToast("已填入「" + capturedOpt.AppName + "」同步目录", false);
                                 }
-                                if (fbd.ShowDialog() == DialogResult.OK)
+                            });
+                        }
+                        if (menuItems.Count > 0)
+                        {
+                            menuItems.Add(new ModernPopupItem { IsSeparator = true });
+                        }
+                        menuItems.Add(new ModernPopupItem
+                        {
+                            Text = "浏览 iCloud Drive 其他目录...",
+                            IsAccent = true,
+                            ToolTipText = "打开现代资源管理器选择 iCloud Drive 任意子文件夹",
+                            OnClick = delegate
+                            {
+                                string initIcloudDir = (!string.IsNullOrEmpty(captured.DetectedRoot) && Directory.Exists(captured.DetectedRoot))
+                                    ? captured.DetectedRoot
+                                    : _txtSyncDir.Text;
+                                string picked;
+                                if (ModernFolderPicker.TryPickFolder(this, "选择 iCloud Drive 同步文件夹（可直接输入或粘贴隐藏目录路径）", initIcloudDir, out picked))
                                 {
-                                    _txtSyncDir.Text = fbd.SelectedPath;
+                                    _txtSyncDir.Text = picked;
                                     ShowToast("已填入自定义 iCloud 同步目录", false);
                                 }
                             }
+                        });
+
+                        var popup = new ModernDropdownPopup();
+                        popup.Closed += delegate
+                        {
+                            lastIcloudClosedStamp = Stopwatch.GetTimestamp();
                         };
-                        menu.Items.Add(browseItem);
-                        activeIcloudMenu = menu;
-                        menu.Show(btn, new Point(0, btn.Height + 2));
+                        activeIcloudPopup = popup;
+                        int minMenuW = Math.Max(btn.Width, (int)Math.Round(310f * UiDraw.GetControlScale(btn)));
+                        popup.ShowBelow(btn, menuItems, _palette, Font, minMenuW, selIdx);
                     }
                     else if (!string.IsNullOrEmpty(captured.SuggestedSyncDir))
                     {
@@ -259,7 +272,7 @@ namespace RimeWeaselSuite
                     }
                     else
                     {
-                        MessageBox.Show(
+                        ShowMsg(
                             captured.DisplayName + " 尚未在默认路径检测到本地目录。\r\n" +
                             "请确认已安装并登录对应客户端（阿里云盘需开启「同步盘」），或点击「浏览...」手动选择对应文件夹。",
                             "未检测到默认云盘路径",

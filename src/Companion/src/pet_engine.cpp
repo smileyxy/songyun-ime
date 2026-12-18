@@ -14,15 +14,39 @@ uint32_t NextRand(uint32_t& s) {
     return s;
 }
 
-void RefillFullExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, uint32_t& rng) {
-    bag = {
-        PetExpr::Happy, PetExpr::Curious, PetExpr::Sleepy,
-        PetExpr::Wink, PetExpr::Excited, PetExpr::Wave,
-        PetExpr::Shy, PetExpr::Cool, PetExpr::Surprised,
-        PetExpr::Cheer, PetExpr::Snuggle,
-        PetExpr::RedHood, PetExpr::Wizard, PetExpr::Detective, PetExpr::Astronaut,
-        PetExpr::Music, PetExpr::Pout, PetExpr::MilkTea, PetExpr::Typing
-    };
+const PetIdleFreqSpec& GetIdleFreqSpec(PetIdleFreq freq) {
+    int idx = static_cast<int>(freq);
+    if (idx >= 0 && idx < kPetIdleFreqCount && kPetIdleFreqTable[idx].id == freq) {
+        return kPetIdleFreqTable[idx];
+    }
+    for (int i = 0; i < kPetIdleFreqCount; ++i) {
+        if (kPetIdleFreqTable[i].id == freq) return kPetIdleFreqTable[i];
+    }
+    return kPetIdleFreqTable[2];
+}
+
+COLORREF ResolveParticleColor(PetParticleColorRole role, const ThemeColors& pal) {
+    switch (role) {
+        case PetParticleColorRole::Gold: return RGB(245, 158, 11);
+        case PetParticleColorRole::Rose: return RGB(244, 114, 182);
+        case PetParticleColorRole::Sky:  return RGB(56, 189, 248);
+        default:                         return pal.accent;
+    }
+}
+
+void RefillExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, bool autoPool, uint32_t& rng) {
+    bag.clear();
+    bag.reserve(kPetExprCount);
+    for (int i = 0; i < kPetExprCount; ++i) {
+        const PetExprSpec& s = kPetExprTable[i];
+        if (autoPool ? s.inAutoPool : s.inClickPool) {
+            bag.push_back(s.id);
+        }
+    }
+    if (bag.empty()) {
+        bag.push_back(PetExpr::Happy);
+        return;
+    }
     for (size_t i = bag.size() - 1; i > 0; --i) {
         size_t j = static_cast<size_t>(NextRand(rng)) % (i + 1);
         std::swap(bag[i], bag[j]);
@@ -32,16 +56,16 @@ void RefillFullExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, uint32_t& r
     }
 }
 
-PetExpr PopFromExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, PetExpr excludeExpr, uint32_t& rng) {
+PetExpr PopFromExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, PetExpr excludeExpr, bool autoPool, uint32_t& rng) {
     if (bag.empty()) {
-        RefillFullExprBag(bag, avoidBack, rng);
+        RefillExprBag(bag, avoidBack, autoPool, rng);
     }
     if (excludeExpr != PetExpr::Idle && bag.back() == excludeExpr) {
         if (bag.size() > 1) {
             std::swap(bag.back(), bag.front());
         } else {
             bag.pop_back();
-            RefillFullExprBag(bag, avoidBack, rng);
+            RefillExprBag(bag, avoidBack, autoPool, rng);
             if (bag.back() == excludeExpr && bag.size() > 1) {
                 std::swap(bag.back(), bag.front());
             }
@@ -55,11 +79,9 @@ PetExpr PopFromExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, PetExpr exc
 } // namespace
 
 PetIdleFreq ParsePetIdleFreq(const std::wstring& key) {
-    if (key == L"hyper") return PetIdleFreq::Hyper;
-    if (key == L"lively") return PetIdleFreq::Lively;
-    if (key == L"relaxed") return PetIdleFreq::Relaxed;
-    if (key == L"minimal") return PetIdleFreq::Minimal;
-    if (key == L"off") return PetIdleFreq::Off;
+    for (int i = 0; i < kPetIdleFreqCount; ++i) {
+        if (key == kPetIdleFreqTable[i].key) return kPetIdleFreqTable[i].id;
+    }
     return PetIdleFreq::Normal;
 }
 
@@ -83,27 +105,13 @@ void PetMotionEngine::SetDragTilt(float velocityX) {
 }
 
 float PetMotionEngine::RollNextIdleWait() {
-    switch (_idleFreq) {
-        case PetIdleFreq::Hyper:   return 8.0f + static_cast<float>(NextRand(_rngState) % 5u);
-        case PetIdleFreq::Lively:  return 12.0f + static_cast<float>(NextRand(_rngState) % 7u);
-        case PetIdleFreq::Normal:  return 20.0f + static_cast<float>(NextRand(_rngState) % 10u);
-        case PetIdleFreq::Relaxed: return 45.0f + static_cast<float>(NextRand(_rngState) % 16u);
-        case PetIdleFreq::Minimal: return 120.0f + static_cast<float>(NextRand(_rngState) % 61u);
-        case PetIdleFreq::Off:     return 3600.0f;
-        default:                   return 20.0f + static_cast<float>(NextRand(_rngState) % 10u);
-    }
+    const PetIdleFreqSpec& spec = GetIdleFreqSpec(_idleFreq);
+    uint32_t span = (spec.jitterWaitSec > 0u) ? spec.jitterWaitSec : 1u;
+    return spec.minWaitSec + static_cast<float>(NextRand(_rngState) % span);
 }
 
 float PetMotionEngine::TypingCooldownSec() const {
-    switch (_idleFreq) {
-        case PetIdleFreq::Hyper:   return 3.0f;
-        case PetIdleFreq::Lively:  return 4.5f;
-        case PetIdleFreq::Normal:  return 6.0f;
-        case PetIdleFreq::Relaxed: return 18.0f;
-        case PetIdleFreq::Minimal: return 45.0f;
-        case PetIdleFreq::Off:     return 3600.0f;
-        default:                   return 6.0f;
-    }
+    return GetIdleFreqSpec(_idleFreq).typingCooldownSec;
 }
 
 void PetMotionEngine::SetIdleFreq(PetIdleFreq freq) {
@@ -207,80 +215,20 @@ void PetMotionEngine::TriggerAction(PetExpr expr, const ThemeColors& pal, bool e
         _fadeElapsed = 0.0f;
     }
 
+    const PetExprSpec& spec = GetPetExprSpec(expr);
     _hasAction = true;
-    _actionExpr = expr;
+    _actionExpr = spec.id;
     _actionElapsed = 0.0f;
-    switch (expr) {
-        case PetExpr::Sleepy:    _actionDuration = 2.60f; break;
-        case PetExpr::Excited:   _actionDuration = 1.45f; break;
-        case PetExpr::Wave:      _actionDuration = 1.35f; break;
-        case PetExpr::Curious:   _actionDuration = 1.30f; break;
-        case PetExpr::Shy:       _actionDuration = 1.45f; break;
-        case PetExpr::Wink:      _actionDuration = 1.10f; break;
-        case PetExpr::Cool:      _actionDuration = 1.40f; break;
-        case PetExpr::Surprised: _actionDuration = 1.20f; break;
-        case PetExpr::Cheer:     _actionDuration = 1.50f; break;
-        case PetExpr::Snuggle:   _actionDuration = 1.65f; break;
-        case PetExpr::RedHood:   _actionDuration = 1.85f; break;
-        case PetExpr::Wizard:    _actionDuration = 1.85f; break;
-        case PetExpr::Detective: _actionDuration = 1.85f; break;
-        case PetExpr::Astronaut: _actionDuration = 1.85f; break;
-        case PetExpr::Music:     _actionDuration = 1.75f; break;
-        case PetExpr::Pout:      _actionDuration = 1.65f; break;
-        case PetExpr::MilkTea:   _actionDuration = 1.70f; break;
-        case PetExpr::Typing:    _actionDuration = 1.55f; break;
-        default:                 _actionDuration = 1.25f; break;
-    }
+    _actionDuration = spec.durationSec;
 
     if (emitParticles) {
-        COLORREF accent = pal.accent;
-        COLORREF gold   = RGB(245, 158, 11);
-        COLORREF rose   = RGB(244, 114, 182);
-        COLORREF sky    = RGB(56, 189, 248);
-
-        if (expr == PetExpr::Happy) {
-            AddParticle(L"✦", 0.72f, 0.25f, 8.0f, -26.0f, 0.95f, accent);
-            AddParticle(L"✦", 0.28f, 0.30f, -8.0f, -24.0f, 0.90f, gold);
-        } else if (expr == PetExpr::Curious) {
-            AddParticle(L"?", 0.76f, 0.22f, 4.0f, -22.0f, 1.00f, sky);
-        } else if (expr == PetExpr::Sleepy) {
-            AddParticle(L"z", 0.72f, 0.28f, 6.0f, -18.0f, 1.10f, sky);
-            AddParticle(L"Z", 0.80f, 0.20f, 8.0f, -20.0f, 1.30f, sky);
-        } else if (expr == PetExpr::Wink) {
-            AddParticle(L"★", 0.74f, 0.24f, 9.0f, -24.0f, 0.95f, gold);
-        } else if (expr == PetExpr::Excited) {
-            AddParticle(L"★", 0.24f, 0.24f, -10.0f, -28.0f, 1.05f, gold);
-            AddParticle(L"✦", 0.76f, 0.22f, 10.0f, -30.0f, 1.05f, accent);
-        } else if (expr == PetExpr::Wave) {
-            AddParticle(L"Hi~", 0.74f, 0.24f, 6.0f, -20.0f, 1.05f, accent);
-        } else if (expr == PetExpr::Shy) {
-            AddParticle(L"♥", 0.74f, 0.25f, 6.0f, -22.0f, 1.05f, rose);
-            AddParticle(L"♥", 0.24f, 0.28f, -6.0f, -18.0f, 0.95f, rose);
-        } else if (expr == PetExpr::Cool) {
-            AddParticle(L"Cool", 0.68f, 0.20f, 6.0f, -22.0f, 1.05f, accent);
-            AddParticle(L"✦", 0.26f, 0.26f, -8.0f, -20.0f, 0.95f, gold);
-        } else if (expr == PetExpr::Surprised) {
-            AddParticle(L"!", 0.76f, 0.20f, 4.0f, -26.0f, 0.95f, gold);
-        } else if (expr == PetExpr::Cheer) {
-            AddParticle(L"♥", 0.24f, 0.24f, -10.0f, -28.0f, 1.10f, rose);
-            AddParticle(L"★", 0.76f, 0.22f, 10.0f, -30.0f, 1.10f, gold);
-            AddParticle(L"✦", 0.50f, 0.16f, 0.0f, -32.0f, 1.05f, accent);
-        } else if (expr == PetExpr::Snuggle) {
-            AddParticle(L"♥", 0.72f, 0.25f, 6.0f, -20.0f, 1.15f, rose);
-            AddParticle(L"~", 0.26f, 0.28f, -6.0f, -18.0f, 1.00f, accent);
-        } else if (expr == PetExpr::RedHood || expr == PetExpr::Wizard || expr == PetExpr::Detective || expr == PetExpr::Astronaut) {
+        if (spec.emitMagicStarburst) {
             EmitMagicStarburst(pal);
-        } else if (expr == PetExpr::Music) {
-            AddParticle(L"♪", 0.76f, 0.24f, 8.0f, -24.0f, 1.15f, accent);
-            AddParticle(L"♫", 0.22f, 0.26f, -6.0f, -22.0f, 1.15f, sky);
-        } else if (expr == PetExpr::Pout) {
-            AddParticle(L"...", 0.74f, 0.24f, 4.0f, -16.0f, 1.10f, sky);
-        } else if (expr == PetExpr::MilkTea) {
-            AddParticle(L"♥", 0.74f, 0.24f, 6.0f, -22.0f, 1.10f, rose);
-            AddParticle(L"✦", 0.26f, 0.28f, -6.0f, -20.0f, 1.00f, gold);
-        } else if (expr == PetExpr::Typing) {
-            AddParticle(L"✦", 0.76f, 0.24f, 10.0f, -26.0f, 1.00f, accent);
-            AddParticle(L"★", 0.24f, 0.26f, -10.0f, -24.0f, 1.00f, gold);
+        }
+        int endIdx = spec.particleStart + spec.particleCount;
+        for (int i = spec.particleStart; i < endIdx; ++i) {
+            const PetParticleSpec& ps = kPetParticlePool[i];
+            AddParticle(ps.text, ps.normX, ps.normY, ps.vx, ps.vy, ps.life, ResolveParticleColor(ps.colorRole, pal));
         }
     }
 }
@@ -308,7 +256,7 @@ void PetMotionEngine::TriggerClickReaction(const ThemeColors& pal) {
             if (targetFest) EmitFestivalParticles();
             else EmitMagicStarburst(pal);
         } else {
-            PetExpr e = PopFromExprBag(_clickBag, _curExpr, _restExpr, _rngState);
+            PetExpr e = PopFromExprBag(_clickBag, _curExpr, _restExpr, false, _rngState);
             TriggerAction(e, pal, true);
         }
         return;
@@ -318,18 +266,24 @@ void PetMotionEngine::TriggerClickReaction(const ThemeColors& pal) {
 }
 
 PetExpr PetMotionEngine::NextClickExpression() {
-    return PopFromExprBag(_clickBag, _curExpr, PetExpr::Idle, _rngState);
+    return PopFromExprBag(_clickBag, _curExpr, PetExpr::Idle, false, _rngState);
 }
 
 PetExpr PetMotionEngine::NextAutoExpression(PetExpr excludeExpr) {
-    return PopFromExprBag(_autoBag, _curExpr, excludeExpr, _rngState);
+    return PopFromExprBag(_autoBag, _curExpr, excludeExpr, true, _rngState);
 }
 
 PetExpr PetMotionEngine::NextStrokeExpression() {
-    static const PetExpr kStrokes[] = { PetExpr::Snuggle, PetExpr::Shy, PetExpr::Happy, PetExpr::Music, PetExpr::MilkTea };
-    PetExpr pick = kStrokes[NextRand(_rngState) % 5u];
-    if (pick == _curExpr) {
-        pick = (pick == PetExpr::Snuggle) ? PetExpr::MilkTea : PetExpr::Snuggle;
+    std::vector<PetExpr> strokes;
+    strokes.reserve(kPetExprCount);
+    for (int i = 0; i < kPetExprCount; ++i) {
+        if (kPetExprTable[i].inStrokePool) strokes.push_back(kPetExprTable[i].id);
+    }
+    if (strokes.empty()) return PetExpr::Snuggle;
+    size_t idx = static_cast<size_t>(NextRand(_rngState)) % strokes.size();
+    PetExpr pick = strokes[idx];
+    if (pick == _curExpr && strokes.size() > 1) {
+        pick = strokes[(idx + 1) % strokes.size()];
     }
     return pick;
 }
@@ -337,7 +291,7 @@ PetExpr PetMotionEngine::NextStrokeExpression() {
 void PetMotionEngine::SetStaticForAudit(PetExpr expr, bool useFestival) {
     _isTypingCompanionActive = false;
     _typingCompanionElapsed = 0.0f;
-    _restExpr = (expr >= PetExpr::RedHood && expr <= PetExpr::Astronaut) ? expr : PetExpr::Idle;
+    _restExpr = GetPetExprSpec(expr).isCostume ? expr : PetExpr::Idle;
     _curExpr = expr;
     _prevExpr = expr;
     _curIsFestival = useFestival;
@@ -353,7 +307,7 @@ void PetMotionEngine::SetStaticForAudit(PetExpr expr, bool useFestival) {
 void PetMotionEngine::SetAuditJumpPeak(PetExpr expr, bool useFestival) {
     _isTypingCompanionActive = false;
     _typingCompanionElapsed = 0.0f;
-    _restExpr = (expr >= PetExpr::RedHood && expr <= PetExpr::Astronaut) ? expr : PetExpr::Idle;
+    _restExpr = GetPetExprSpec(expr).isCostume ? expr : PetExpr::Idle;
     _curExpr = expr;
     _prevExpr = expr;
     _curIsFestival = useFestival;
@@ -400,7 +354,8 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
         _actionElapsed += dt;
         if (_actionElapsed >= _actionDuration) {
             if (_isTypingCompanionActive && allowAutoIdles && _idleFreq != PetIdleFreq::Off &&
-                _typingGapTime < 1.20f && _typingCompanionElapsed < 8.0f) {
+                _typingGapTime < kPetInteractionConfig.typingGapContinueSec &&
+                _typingCompanionElapsed < kPetInteractionConfig.typingCompanionMaxSec) {
                 _actionElapsed = 0.0f;
                 const wchar_t* glyph = (_actionExpr == PetExpr::Music) ? L"♪" : L"✦";
                 AddParticle(glyph, 0.72f, 0.24f, 6.0f, -24.0f, 0.90f, pal.accent);
@@ -428,7 +383,8 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
             _idleSinceAction = 0.0f;
             _nextIdleWaitSec = RollNextIdleWait();
             bool targetFest = IsRestingInFestival();
-            if ((_restExpr != PetExpr::Idle || targetFest) && (NextRand(_rngState) % 10u) < 3u) {
+            if ((_restExpr != PetExpr::Idle || targetFest) &&
+                (NextRand(_rngState) % 100u) < kPetInteractionConfig.costumeCelebrateChancePct) {
                 if (_curExpr != _restExpr || _curIsFestival != targetFest) {
                     _prevExpr = _curExpr;
                     _prevIsFestival = _curIsFestival;
@@ -444,13 +400,13 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
                 if (targetFest) EmitFestivalParticles();
                 else EmitMagicStarburst(pal);
             } else {
-                bool biasPout = (_sinceUserInteractSec >= 180.0f &&
+                bool biasPout = (_sinceUserInteractSec >= kPetInteractionConfig.poutNeglectSec &&
                                  _typingActiveTime < 0.2f &&
                                  _poutBiasCooldown <= 0.0f &&
                                  _restExpr != PetExpr::Pout &&
                                  (NextRand(_rngState) % 4u) == 0u);
                 PetExpr pick = biasPout ? PetExpr::Pout : NextAutoExpression(_restExpr);
-                if (biasPout) _poutBiasCooldown = 120.0f;
+                if (biasPout) _poutBiasCooldown = kPetInteractionConfig.poutCooldownSec;
                 TriggerAction(pick, pal, true);
             }
         }
@@ -476,7 +432,8 @@ void PetMotionEngine::UpdateTypingActivity(bool candidateVisible, float dt, bool
         if (_typingActiveTime > _typingSessionPeakTime) {
             _typingSessionPeakTime = _typingActiveTime;
         }
-        if (!_hasAction && !_isTypingCompanionActive && _typingActiveTime >= 0.30f && _typingReactCooldown <= 0.0f) {
+        if (!_hasAction && !_isTypingCompanionActive &&
+            _typingActiveTime >= kPetInteractionConfig.typingTriggerSec && _typingReactCooldown <= 0.0f) {
             ++_typingReactSeq;
             PetExpr pick = ((_typingReactSeq % 3u) == 0u) ? PetExpr::Music : PetExpr::Typing;
             TriggerAction(pick, pal, true);
@@ -486,7 +443,9 @@ void PetMotionEngine::UpdateTypingActivity(bool candidateVisible, float dt, bool
         }
     } else {
         _typingGapTime += dt;
-        if (!_hasAction && !_isTypingCompanionActive && _typingSessionPeakTime >= 2.5f && _typingGapTime >= 2.0f && _typingBreakCooldown <= 0.0f) {
+        if (!_hasAction && !_isTypingCompanionActive &&
+            _typingSessionPeakTime >= kPetInteractionConfig.typingBreakPeakSec &&
+            _typingGapTime >= kPetInteractionConfig.typingBreakGapSec && _typingBreakCooldown <= 0.0f) {
             _typingSessionPeakTime = 0.0f;
             _typingActiveTime = 0.0f;
             if ((NextRand(_rngState) % 2u) == 0u) {
@@ -497,7 +456,7 @@ void PetMotionEngine::UpdateTypingActivity(bool candidateVisible, float dt, bool
                 _typingBreakCooldown = std::max(8.0f, TypingCooldownSec() * 1.2f);
             }
         }
-        if (!_isTypingCompanionActive && _typingGapTime >= 5.0f) {
+        if (!_isTypingCompanionActive && _typingGapTime >= kPetInteractionConfig.typingResetGapSec) {
             _typingActiveTime = 0.0f;
             _typingSessionPeakTime = 0.0f;
         }
@@ -527,87 +486,118 @@ void PetMotionEngine::ComputePose(float& outOffX, float& outOffY, float& outScal
     outOffY = 0.0f;
     outRotDeg = _tiltDeg + 1.1f * std::sin(_breathT * 1.4f);
 
-    if (_hasAction && _actionDuration > 0.0f) {
-        float u = std::max(0.0f, std::min(1.0f, _actionElapsed / _actionDuration));
-        PetExpr act = _actionExpr;
-        if (act == PetExpr::Happy || act == PetExpr::Wink) {
+    if (!_hasAction || _actionDuration <= 0.0f) return;
+
+    float u = std::max(0.0f, std::min(1.0f, _actionElapsed / _actionDuration));
+    const PetExprSpec& spec = GetPetExprSpec(_actionExpr);
+
+    switch (spec.motionPreset) {
+        case PetMotionPreset::BounceHop: {
             float arc = std::sin(u * kPi);
-            outOffY = -arc * (act == PetExpr::Happy ? 13.0f : 8.0f);
+            outOffY = -arc * spec.motionAmp;
             float sq = (u > 0.72f) ? std::sin((u - 0.72f) / 0.28f * kPi) : 0.0f;
             outScaleX = 1.0f + 0.08f * sq - 0.04f * arc;
             outScaleY = 1.0f - 0.08f * sq + 0.05f * arc;
-            outRotDeg += (act == PetExpr::Wink ? 5.5f : 3.5f) * std::sin(u * kPi * 2.0f);
-        } else if (act == PetExpr::Excited || act == PetExpr::Cheer) {
+            outRotDeg += spec.motionFreq * std::sin(u * kPi * 2.0f);
+            break;
+        }
+        case PetMotionPreset::MultiHop: {
             float hops = std::fabs(std::sin(u * kPi * 3.0f));
-            outOffY = -hops * (act == PetExpr::Cheer ? 16.0f : 14.0f);
+            outOffY = -hops * spec.motionAmp;
             outScaleX = 1.0f - 0.055f * hops;
             outScaleY = 1.0f + 0.065f * hops;
-            outRotDeg += (act == PetExpr::Cheer ? 6.5f : 5.0f) * std::sin(u * kPi * 6.0f);
-        } else if (act == PetExpr::RedHood || act == PetExpr::Wizard || act == PetExpr::Detective || act == PetExpr::Astronaut) {
+            outRotDeg += spec.motionFreq * std::sin(u * kPi * 6.0f);
+            break;
+        }
+        case PetMotionPreset::CostumeSpring: {
             float spring = std::sin(std::min(1.0f, u * 1.8f) * kPi);
-            outOffY = -13.0f * spring;
+            outOffY = -spec.motionAmp * spring;
             float env = std::sin(u * kPi);
-            outRotDeg += 6.0f * std::sin(u * kPi * 3.0f) * env;
+            outRotDeg += spec.motionFreq * std::sin(u * kPi * 3.0f) * env;
             outScaleX = 1.0f + 0.07f * std::sin(u * kPi * 2.0f) * (1.0f - u * 0.4f);
             outScaleY = 1.0f - 0.06f * std::sin(u * kPi * 2.0f) * (1.0f - u * 0.4f);
-        } else if (act == PetExpr::Music) {
+            break;
+        }
+        case PetMotionPreset::SwayBeat: {
             float env = std::sin(u * kPi);
-            outRotDeg += 8.0f * std::sin(u * kPi * 4.0f) * env;
-            outOffY = -3.5f * std::fabs(std::sin(u * kPi * 4.0f)) * env;
-        } else if (act == PetExpr::Pout) {
+            outRotDeg += spec.motionAmp * std::sin(u * kPi * 4.0f) * env;
+            outOffY = -spec.motionFreq * std::fabs(std::sin(u * kPi * 4.0f)) * env;
+            break;
+        }
+        case PetMotionPreset::PoutSink: {
             float d = std::sin(u * kPi);
             outScaleX = 1.0f + 0.04f * d;
             outScaleY = 1.0f - 0.045f * d;
-            outOffY = 3.0f * d;
-            outRotDeg += -5.5f * d;
-        } else if (act == PetExpr::MilkTea) {
+            outOffY = spec.motionAmp * d;
+            outRotDeg += -spec.motionFreq * d;
+            break;
+        }
+        case PetMotionPreset::SipBounce: {
             float env = std::sin(u * kPi);
-            outOffY = -5.5f * std::fabs(std::sin(u * kPi * 2.0f)) * env;
-            outRotDeg += 4.5f * std::sin(u * kPi * 2.0f) * env;
-        } else if (act == PetExpr::Typing) {
-            float taps = std::fabs(std::sin(u * kPi * 6.0f));
+            outOffY = -spec.motionAmp * std::fabs(std::sin(u * kPi * 2.0f)) * env;
+            outRotDeg += spec.motionFreq * std::sin(u * kPi * 2.0f) * env;
+            break;
+        }
+        case PetMotionPreset::TypeTap: {
+            float taps = std::fabs(std::sin(u * kPi * spec.motionFreq));
             float env = std::sin(u * kPi);
-            outOffY = -4.5f * taps * env;
+            outOffY = -spec.motionAmp * taps * env;
             outScaleY = 1.0f - 0.04f * taps * env;
             outScaleX = 1.0f + 0.035f * taps * env;
-        } else if (act == PetExpr::Curious) {
+            break;
+        }
+        case PetMotionPreset::CuriousTilt: {
             float env = std::sin(u * kPi);
-            outRotDeg += 11.0f * env;
-            outOffX = 2.5f * env;
+            outRotDeg += spec.motionAmp * env;
+            outOffX = spec.motionFreq * env;
             outScaleX = 1.0f + 0.02f * env;
-        } else if (act == PetExpr::Wave) {
+            break;
+        }
+        case PetMotionPreset::WaveRock: {
             float env = std::sin(u * kPi);
-            outRotDeg += 7.5f * std::sin(u * kPi * 4.0f) * env;
-            outOffY = -2.5f * std::fabs(std::sin(u * kPi * 2.0f));
-        } else if (act == PetExpr::Shy || act == PetExpr::Snuggle) {
+            outRotDeg += spec.motionAmp * std::sin(u * kPi * 4.0f) * env;
+            outOffY = -spec.motionFreq * std::fabs(std::sin(u * kPi * 2.0f));
+            break;
+        }
+        case PetMotionPreset::ShyWiggle: {
             float env = std::sin(u * kPi);
             outOffX = 3.5f * std::sin(u * kPi * 5.0f) * env;
-            outScaleX = 1.0f + (act == PetExpr::Snuggle ? 0.055f : 0.03f) * env;
-            outScaleY = 1.0f - (act == PetExpr::Snuggle ? 0.055f : 0.03f) * env;
-            outOffY = (act == PetExpr::Snuggle ? 3.5f : 1.0f) * env;
-        } else if (act == PetExpr::Cool) {
+            outScaleX = 1.0f + spec.motionAmp * env;
+            outScaleY = 1.0f - spec.motionAmp * env;
+            outOffY = spec.motionFreq * env;
+            break;
+        }
+        case PetMotionPreset::CoolSlide: {
             float env = std::sin(u * kPi);
-            outRotDeg += -7.0f * env + 3.0f * std::sin(u * kPi * 4.0f) * env;
-            outOffY = -5.0f * std::fabs(std::sin(u * kPi * 2.0f));
-        } else if (act == PetExpr::Surprised) {
+            outRotDeg += -spec.motionAmp * env + 3.0f * std::sin(u * kPi * 4.0f) * env;
+            outOffY = -spec.motionFreq * std::fabs(std::sin(u * kPi * 2.0f));
+            break;
+        }
+        case PetMotionPreset::SurprisedPop: {
             float pop = std::sin(std::min(1.0f, u * 3.0f) * kPi);
-            outOffY = -11.0f * pop;
+            outOffY = -spec.motionAmp * pop;
             outScaleX = 1.0f - 0.07f * pop;
             outScaleY = 1.0f + 0.09f * pop;
-            outOffX = 2.5f * std::sin(u * kPi * 10.0f) * (1.0f - u);
-        } else if (act == PetExpr::Sleepy) {
+            outOffX = spec.motionFreq * std::sin(u * kPi * 10.0f) * (1.0f - u);
+            break;
+        }
+        case PetMotionPreset::SleepyNod: {
             float d = std::sin(u * kPi);
             outScaleX = 1.0f + 0.035f * d;
             outScaleY = 1.0f - 0.04f * d;
-            outOffY = 2.5f * d;
-            outRotDeg += 3.5f * std::sin(u * kPi * 2.0f);
+            outOffY = spec.motionAmp * d;
+            outRotDeg += spec.motionFreq * std::sin(u * kPi * 2.0f);
+            break;
         }
+        case PetMotionPreset::None:
+        default:
+            break;
     }
 }
 
 void PetMotionEngine::Render(
     ID2D1RenderTarget* rt,
-    ID2D1Bitmap* const frameBmps[kPetExprCount],
+    ID2D1Bitmap* const frameBmps[kPetStripFrameCount],
     ID2D1Bitmap* festivalBmp,
     float width,
     float height,
@@ -647,10 +637,14 @@ void PetMotionEngine::Render(
         D2D1::Matrix3x2F::Translation(pivotX + offX * unitScale, pivotY + offY * unitScale);
     rt->SetTransform(mat);
 
-    int curIdx = static_cast<int>(_curExpr);
-    int prevIdx = static_cast<int>(_prevExpr);
-    if (curIdx < 0 || curIdx >= kPetExprCount) curIdx = 0;
-    if (prevIdx < 0 || prevIdx >= kPetExprCount) prevIdx = curIdx;
+    const PetExprSpec& curSpec = GetPetExprSpec(_curExpr);
+    int sub = (curSpec.frameCount > 1 && curSpec.frameFps > 0 && _hasAction)
+        ? (static_cast<int>(_actionElapsed * static_cast<float>(curSpec.frameFps)) % curSpec.frameCount)
+        : 0;
+    int curIdx = std::max(0, std::min(kPetStripFrameCount - 1, curSpec.firstFrame + sub));
+
+    const PetExprSpec& prevSpec = GetPetExprSpec(_prevExpr);
+    int prevIdx = std::max(0, std::min(kPetStripFrameCount - 1, prevSpec.firstFrame));
 
     ID2D1Bitmap* curBmp = (_curIsFestival && festivalBmp) ? festivalBmp : (frameBmps[curIdx] ? frameBmps[curIdx] : frameBmps[0]);
     ID2D1Bitmap* prevBmp = (_prevIsFestival && festivalBmp) ? festivalBmp : (frameBmps[prevIdx] ? frameBmps[prevIdx] : curBmp);

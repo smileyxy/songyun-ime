@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Verify tag matches VERSION
         shell: pwsh
@@ -25,6 +27,12 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne $expectedTag) {
               throw "Release tag '$($env:GITHUB_REF_NAME)' does not match VERSION '$expectedTag'"
           }
+
+      - name: Validate release version policy
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -Path .\VERSION -Raw).Trim()
+          powershell -ExecutionPolicy Bypass -File .\scripts\check-release-version.ps1 -Version $ver
 
       - name: Repository hygiene & privacy check
         shell: pwsh

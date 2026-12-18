@@ -216,6 +216,27 @@ namespace RimeWeaselSuite
                             state.ContextualSuggestions = false;
                         }
                     }
+                    if (state.ConfigSchemaVersion < 9)
+                    {
+                        state.ConfigSchemaVersion = 9;
+                        state.WordCompletionEnabled = false;
+                        string pPipe = InstalledState.SanitizeEnginePipelineMode(state.EnginePipelineMode);
+                        string pScale = InstalledState.SanitizeDictScale(state.DictScale);
+                        bool wasLegacyExtreme = (pPipe == "cpp" && pScale == "slim" &&
+                            (!state.GrammarEnabled || (state.CollocationMaxLength == 4 && state.MaxHomophones == 5 && state.MaxHomographs == 5)) &&
+                            !state.ContextualSuggestions && !state.RadicalLookupEnabled &&
+                            !state.TraditionalizeEnabled && !state.DisableSuperAbbrev &&
+                            state.WarmupCache && state.HighPriorityServer);
+                        if (wasLegacyExtreme)
+                        {
+                            state.DisableSuperAbbrev = true;
+                            state.SpellingTypoTolerance = false;
+                        }
+                        else
+                        {
+                            state.SpellingTypoTolerance = true;
+                        }
+                    }
                     state.CompanionMode = InstalledState.SanitizeCompanionMode(state.CompanionMode);
                     state.PetSkin = InstalledState.SanitizePetSkin(state.PetSkin);
                     state.PetCostume = InstalledState.SanitizePetCostume(state.PetCostume);

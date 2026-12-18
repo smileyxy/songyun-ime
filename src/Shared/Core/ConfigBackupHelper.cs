@@ -54,7 +54,7 @@ namespace RimeWeaselSuite
                 clone = new InstalledState();
             }
 
-            clone.ConfigSchemaVersion = 8;
+            clone.ConfigSchemaVersion = 9;
             clone.RootDir = "";
             clone.WeaselDir = "";
             clone.UserDataDir = "";
@@ -109,6 +109,8 @@ namespace RimeWeaselSuite
             target.RadicalLookupEnabled = portable.RadicalLookupEnabled;
             target.TraditionalizeEnabled = portable.TraditionalizeEnabled;
             target.DisableSuperAbbrev = portable.DisableSuperAbbrev;
+            target.WordCompletionEnabled = portable.WordCompletionEnabled;
+            target.SpellingTypoTolerance = portable.SpellingTypoTolerance;
             target.WarmupCache = portable.WarmupCache;
             target.HighPriorityServer = portable.HighPriorityServer;
             target.SlimFontChain = portable.SlimFontChain;
@@ -170,7 +172,7 @@ namespace RimeWeaselSuite
         private static void SanitizePortableFields(InstalledState st)
         {
             if (st == null) return;
-            st.ConfigSchemaVersion = 8;
+            st.ConfigSchemaVersion = 9;
             if (string.IsNullOrEmpty(st.MirrorMode)) st.MirrorMode = "auto";
             if (st.CustomMirrorPrefix == null) st.CustomMirrorPrefix = "";
             st.AutoUpdateFreq = InstalledState.SanitizeUpdateFreq(st.AutoUpdateFreq);

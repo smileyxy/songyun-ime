@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -16,6 +17,17 @@ namespace RimeWeaselSuite
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
+
+        private sealed class ScrollThemeState
+        {
+            public bool IsDark;
+            public bool Hooked;
+        }
+
+        private static readonly ConditionalWeakTable<Control, ScrollThemeState> _scrollStates = new ConditionalWeakTable<Control, ScrollThemeState>();
+
         public static void ApplyDarkTitleBar(Form form, bool isDark)
         {
             if (form == null || !form.IsHandleCreated) return;
@@ -26,6 +38,51 @@ namespace RimeWeaselSuite
                 if (hr != 0)
                 {
                     DwmSetWindowAttribute(form.Handle, 19, ref val, sizeof(int));
+                }
+            }
+            catch { }
+        }
+
+        public static bool ApplyRoundedCorners(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int pref = 2; // DWMWCP_ROUND
+                int hr = DwmSetWindowAttribute(hwnd, 33, ref pref, sizeof(int));
+                return hr == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void ApplyControlScrollTheme(Control ctrl, bool isDark)
+        {
+            if (ctrl == null || ctrl.IsDisposed) return;
+            try
+            {
+                ScrollThemeState st = _scrollStates.GetOrCreateValue(ctrl);
+                st.IsDark = isDark;
+                if (!st.Hooked)
+                {
+                    st.Hooked = true;
+                    ctrl.HandleCreated += delegate
+                    {
+                        if (!ctrl.IsDisposed && ctrl.IsHandleCreated)
+                        {
+                            try
+                            {
+                                SetWindowTheme(ctrl.Handle, st.IsDark ? "DarkMode_Explorer" : "Explorer", null);
+                            }
+                            catch { }
+                        }
+                    };
+                }
+                if (ctrl.IsHandleCreated)
+                {
+                    SetWindowTheme(ctrl.Handle, isDark ? "DarkMode_Explorer" : "Explorer", null);
                 }
             }
             catch { }
@@ -431,6 +488,11 @@ namespace RimeWeaselSuite
                 frm.ForeColor = palette.Ink;
                 DwmHelper.ApplyDarkTitleBar(frm, palette.IsDark);
             }
+            ScrollableControl rootSc = root as ScrollableControl;
+            if (rootSc != null && rootSc.AutoScroll)
+            {
+                DwmHelper.ApplyControlScrollTheme(rootSc, palette.IsDark);
+            }
             ApplyThemeRecursive(root, palette);
         }
 
@@ -458,6 +520,11 @@ namespace RimeWeaselSuite
                     {
                         c.BackColor = tag == "log" ? palette.LogBg : palette.InputBg;
                         c.ForeColor = tag == "log" ? palette.Muted : palette.Ink;
+                        TextBox tb = (TextBox)c;
+                        if (tb.Multiline || tb.ScrollBars != ScrollBars.None)
+                        {
+                            DwmHelper.ApplyControlScrollTheme(tb, palette.IsDark);
+                        }
                     }
                     else if (c is Panel)
                     {
@@ -467,6 +534,11 @@ namespace RimeWeaselSuite
                         else if (tag == "window") c.BackColor = palette.WindowBg;
                         else if (tag == "log") c.BackColor = palette.LogBg;
                     }
+                }
+                ScrollableControl sc = c as ScrollableControl;
+                if (sc != null && sc.AutoScroll)
+                {
+                    DwmHelper.ApplyControlScrollTheme(sc, palette.IsDark);
                 }
                 if (c.Controls.Count > 0 && !(c is ModernInputBox))
                 {

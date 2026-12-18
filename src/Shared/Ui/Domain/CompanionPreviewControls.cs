@@ -13,83 +13,9 @@ using System.Windows.Forms;
 
 namespace RimeWeaselSuite
 {
-    public enum PetExpression
-    {
-        Idle = 0,
-        Happy = 1,
-        Curious = 2,
-        Sleepy = 3,
-        Wink = 4,
-        Excited = 5,
-        Wave = 6,
-        Shy = 7,
-        Cool = 8,
-        Surprised = 9,
-        Cheer = 10,
-        Snuggle = 11,
-        RedHood = 12,
-        Wizard = 13,
-        Detective = 14,
-        Astronaut = 15,
-        Music = 16,
-        Pout = 17,
-        MilkTea = 18,
-        Typing = 19
-    }
-
     public static class PetFestivalCalendar
     {
-        public const int FestivalCount = 12;
-
-        private struct LunarYearRow
-        {
-            public int Year;
-            public int CnyM, CnyD;
-            public int QmD;
-            public int DuanM, DuanD;
-            public int QixiM, QixiD;
-            public int MidM, MidD;
-
-            public LunarYearRow(int y, int cm, int cd, int qd, int dm, int dd, int qm, int qdd, int mm, int md)
-            {
-                Year = y; CnyM = cm; CnyD = cd; QmD = qd;
-                DuanM = dm; DuanD = dd; QixiM = qm; QixiD = qdd; MidM = mm; MidD = md;
-            }
-        }
-
-        private static readonly LunarYearRow[] LunarTable = new LunarYearRow[]
-        {
-            new LunarYearRow(2025, 1, 29, 4, 5, 31, 8, 29, 10,  6),
-            new LunarYearRow(2026, 2, 17, 5, 6, 19, 8, 19,  9, 25),
-            new LunarYearRow(2027, 2,  6, 5, 6,  9, 8,  8,  9, 15),
-            new LunarYearRow(2028, 1, 26, 4, 5, 28, 8, 26, 10,  3),
-            new LunarYearRow(2029, 2, 13, 4, 6, 16, 8, 16,  9, 22),
-            new LunarYearRow(2030, 2,  3, 5, 6,  5, 8,  5,  9, 12),
-            new LunarYearRow(2031, 1, 23, 5, 6, 24, 8, 24, 10,  1),
-            new LunarYearRow(2032, 2, 11, 4, 6, 12, 8, 12,  9, 19),
-            new LunarYearRow(2033, 1, 31, 4, 6,  1, 8,  1,  9,  8),
-            new LunarYearRow(2034, 2, 19, 5, 6, 20, 8, 20,  9, 27),
-            new LunarYearRow(2035, 2,  8, 5, 6, 10, 8, 10,  9, 16),
-            new LunarYearRow(2036, 1, 28, 4, 5, 30, 8, 28, 10,  4),
-            new LunarYearRow(2037, 2, 15, 4, 6, 18, 8, 17,  9, 24),
-            new LunarYearRow(2038, 2,  4, 5, 6,  7, 8,  7,  9, 13),
-            new LunarYearRow(2039, 1, 24, 5, 5, 27, 8, 26, 10,  2),
-            new LunarYearRow(2040, 2, 12, 4, 6, 14, 8, 14,  9, 20)
-        };
-
-        private static readonly string[] Names = new string[]
-        {
-            "圣诞暖冬季", "元旦迎新季", "春节大年季", "元宵灯会季",
-            "浪漫情人季", "清明踏青季", "五一春游季", "端午安康季",
-            "七夕鹊桥季", "中秋团圆季", "国庆欢庆季", "万圣奇幻夜"
-        };
-
-        private static readonly string[] Windows = new string[]
-        {
-            "12/12–12/28", "12/29–01/04", "除夕前5–正月十一", "正月十二–十七",
-            "02/11–02/16", "清明前3–后3", "04/28–05/06", "五月初一–初八",
-            "七月初五–初十", "八月十一–十九", "09/26–10/08", "10/24–11/02"
-        };
+        public const int FestivalCount = PetManifest.FestivalCount;
 
         private static int ToJdn(int y, int m, int d)
         {
@@ -102,25 +28,25 @@ namespace RimeWeaselSuite
         public static string GetFestivalName(int festIndex)
         {
             if (festIndex < 0 || festIndex >= FestivalCount) return "日常";
-            return Names[festIndex];
+            return PetManifest.Festivals[festIndex].Name;
         }
 
         public static string GetFestivalWindow(int festIndex)
         {
             if (festIndex < 0 || festIndex >= FestivalCount) return "";
-            return Windows[festIndex];
+            return PetManifest.Festivals[festIndex].WindowDesc;
         }
 
         public static int ResolveFestivalForDate(int year, int month, int day)
         {
             if (month < 1 || month > 12 || day < 1 || day > 31) return -1;
             int jdn = ToJdn(year, month, day);
-            LunarYearRow? found = null;
-            for (int i = 0; i < LunarTable.Length; i++)
+            PetLunarYearRow? found = null;
+            for (int i = 0; i < PetManifest.LunarTable.Length; i++)
             {
-                if (LunarTable[i].Year == year)
+                if (PetManifest.LunarTable[i].Year == year)
                 {
-                    found = LunarTable[i];
+                    found = PetManifest.LunarTable[i];
                     break;
                 }
             }
@@ -162,8 +88,8 @@ namespace RimeWeaselSuite
 
     public static class PetSpriteBank
     {
-        public const int FrameCount = 20;
-        public const int FestivalCount = 12;
+        public const int FrameCount = PetManifest.StripFrameCount;
+        public const int FestivalCount = PetManifest.FestivalCount;
         private static readonly object _syncLock = new object();
         private static readonly Dictionary<string, Bitmap[]> _cache = new Dictionary<string, Bitmap[]>(StringComparer.Ordinal);
         private static readonly Dictionary<string, Bitmap> _festCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
@@ -383,11 +309,12 @@ namespace RimeWeaselSuite
                             }
                             if (applyRecolor)
                             {
-                                if (i < 12 || i >= 16)
+                                PetColorSyncPolicy pol = PetManifest.GetStripColorSyncPolicy(i, is3a);
+                                if (pol == PetColorSyncPolicy.Full)
                                 {
                                     RecolorBitmapAccessories(bmp, targetH, satMul, baseL, slope);
                                 }
-                                else if (is3a)
+                                else if (pol == PetColorSyncPolicy.HeadOnly)
                                 {
                                     RecolorBitmapHeadFeatures(bmp, targetH, satMul, baseL, slope);
                                 }
@@ -435,10 +362,13 @@ namespace RimeWeaselSuite
         {
             if (festIndex < 0 || festIndex >= FestivalCount) return null;
             string skin = InstalledState.SanitizePetSkin(petSkin);
+            bool is3a = (skin == "3a");
+            PetFestivalMeta fm = PetManifest.Festivals[festIndex];
+            PetColorSyncPolicy pol = is3a ? fm.ColorSync3a : fm.ColorSync3b;
             float tH, sMul, bL, sl;
             bool doRecolor = TryGetSyncSpec(themePreset, syncSkinColor, out tH, out sMul, out bL, out sl);
-            bool applyHeadSync = (skin == "3a") && doRecolor;
-            string cacheKey = skin + "|fest|" + festIndex + "|" + (applyHeadSync ? InstalledState.SanitizeThemePreset(themePreset) : "orig");
+            bool applySync = (pol != PetColorSyncPolicy.None) && doRecolor;
+            string cacheKey = skin + "|fest|" + festIndex + "|" + (applySync ? InstalledState.SanitizeThemePreset(themePreset) : "orig");
             lock (_syncLock)
             {
                 Bitmap cached;
@@ -465,9 +395,16 @@ namespace RimeWeaselSuite
                                     g.Clear(Color.Transparent);
                                     g.DrawImage(strip, new Rectangle(0, 0, frameW, frameH), new Rectangle(festIndex * frameW, 0, frameW, frameH), GraphicsUnit.Pixel);
                                 }
-                                if (applyHeadSync)
+                                if (applySync)
                                 {
-                                    RecolorBitmapHeadFeatures(result, tH, sMul, bL, sl);
+                                    if (pol == PetColorSyncPolicy.Full)
+                                    {
+                                        RecolorBitmapAccessories(result, tH, sMul, bL, sl);
+                                    }
+                                    else if (pol == PetColorSyncPolicy.HeadOnly)
+                                    {
+                                        RecolorBitmapHeadFeatures(result, tH, sMul, bL, sl);
+                                    }
                                 }
                             }
                         }
@@ -512,7 +449,7 @@ namespace RimeWeaselSuite
         private PetExpression _curExpr = PetExpression.Idle;
         private PetExpression _prevExpr = PetExpression.Idle;
         private float _fadeElapsed = 0.2f;
-        private const float FadeDuration = 0.15f;
+        private const float FadeDuration = PetManifest.FadeDurationSec;
 
         private float _breathT = 0f;
         private PetExpression? _actionExpr;
@@ -558,24 +495,10 @@ namespace RimeWeaselSuite
                 _fadeElapsed = 0f;
             }
 
-            _actionExpr = expr;
+            PetExpressionMeta meta = PetManifest.GetExpression(expr);
+            _actionExpr = meta.Id;
             _actionElapsed = 0f;
-            if (expr == PetExpression.Sleepy) _actionDuration = 2.6f;
-            else if (expr == PetExpression.Excited) _actionDuration = 1.45f;
-            else if (expr == PetExpression.Wave) _actionDuration = 1.35f;
-            else if (expr == PetExpression.Curious) _actionDuration = 1.3f;
-            else if (expr == PetExpression.Shy) _actionDuration = 1.45f;
-            else if (expr == PetExpression.Wink) _actionDuration = 1.1f;
-            else if (expr == PetExpression.Cool) _actionDuration = 1.4f;
-            else if (expr == PetExpression.Surprised) _actionDuration = 1.2f;
-            else if (expr == PetExpression.Cheer) _actionDuration = 1.5f;
-            else if (expr == PetExpression.Snuggle) _actionDuration = 1.65f;
-            else if (expr == PetExpression.RedHood || expr == PetExpression.Wizard || expr == PetExpression.Detective || expr == PetExpression.Astronaut) _actionDuration = 1.85f;
-            else if (expr == PetExpression.Music) _actionDuration = 1.75f;
-            else if (expr == PetExpression.Pout) _actionDuration = 1.65f;
-            else if (expr == PetExpression.MilkTea) _actionDuration = 1.70f;
-            else if (expr == PetExpression.Typing) _actionDuration = 1.55f;
-            else _actionDuration = 1.25f;
+            _actionDuration = meta.DurationSec;
 
             if (emitParticles)
             {
@@ -584,81 +507,20 @@ namespace RimeWeaselSuite
                 Color rose = Color.FromArgb(244, 114, 182);
                 Color sky = Color.FromArgb(56, 189, 248);
 
-                if (expr == PetExpression.Happy)
-                {
-                    AddParticle("✦", 0.72f, 0.25f, 8f, -26f, 0.95f, gold);
-                    AddParticle("✦", 0.28f, 0.30f, -8f, -24f, 0.9f, accent);
-                }
-                else if (expr == PetExpression.Curious)
-                {
-                    AddParticle("?", 0.76f, 0.22f, 4f, -22f, 1.0f, sky);
-                }
-                else if (expr == PetExpression.Sleepy)
-                {
-                    AddParticle("z", 0.72f, 0.28f, 6f, -18f, 1.1f, sky);
-                    AddParticle("Z", 0.80f, 0.20f, 8f, -20f, 1.3f, sky);
-                }
-                else if (expr == PetExpression.Wink)
-                {
-                    AddParticle("★", 0.74f, 0.24f, 9f, -24f, 0.95f, gold);
-                }
-                else if (expr == PetExpression.Excited)
-                {
-                    AddParticle("★", 0.24f, 0.24f, -10f, -28f, 1.05f, gold);
-                    AddParticle("✦", 0.76f, 0.22f, 10f, -30f, 1.05f, accent);
-                }
-                else if (expr == PetExpression.Wave)
-                {
-                    AddParticle("Hi~", 0.74f, 0.24f, 6f, -20f, 1.05f, accent);
-                }
-                else if (expr == PetExpression.Shy)
-                {
-                    AddParticle("♥", 0.74f, 0.25f, 6f, -22f, 1.0f, rose);
-                }
-                else if (expr == PetExpression.Cool)
-                {
-                    AddParticle("Cool", 0.68f, 0.20f, 6f, -22f, 1.05f, accent);
-                    AddParticle("✦", 0.26f, 0.26f, -8f, -20f, 0.95f, gold);
-                }
-                else if (expr == PetExpression.Surprised)
-                {
-                    AddParticle("!", 0.76f, 0.20f, 4f, -26f, 0.95f, gold);
-                }
-                else if (expr == PetExpression.Cheer)
-                {
-                    AddParticle("♥", 0.24f, 0.24f, -10f, -28f, 1.1f, rose);
-                    AddParticle("★", 0.76f, 0.22f, 10f, -30f, 1.1f, gold);
-                    AddParticle("✦", 0.50f, 0.16f, 0f, -32f, 1.05f, accent);
-                }
-                else if (expr == PetExpression.Snuggle)
-                {
-                    AddParticle("♥", 0.72f, 0.25f, 6f, -20f, 1.15f, rose);
-                    AddParticle("~", 0.26f, 0.28f, -6f, -18f, 1.0f, accent);
-                }
-                else if (expr == PetExpression.RedHood || expr == PetExpression.Wizard || expr == PetExpression.Detective || expr == PetExpression.Astronaut)
+                if (meta.EmitMagicStarburst)
                 {
                     AddParticle("✦", 0.24f, 0.24f, -12f, -28f, 1.05f, accent);
                     AddParticle("★", 0.76f, 0.24f, 12f, -28f, 1.05f, gold);
                     AddParticle("✧", 0.50f, 0.16f, 0f, -32f, 1.0f, rose);
                 }
-                else if (expr == PetExpression.Music)
+                for (int i = 0; i < meta.Particles.Length; i++)
                 {
-                    AddParticle("♪", 0.74f, 0.24f, 8f, -24f, 1.15f, accent);
-                    AddParticle("♫", 0.24f, 0.26f, -6f, -22f, 1.15f, sky);
-                }
-                else if (expr == PetExpression.Pout)
-                {
-                    AddParticle("...", 0.74f, 0.24f, 4f, -16f, 1.1f, sky);
-                }
-                else if (expr == PetExpression.MilkTea)
-                {
-                    AddParticle("♥", 0.74f, 0.24f, 6f, -22f, 1.1f, rose);
-                    AddParticle("✦", 0.26f, 0.28f, -6f, -20f, 1.0f, gold);
-                }
-                else if (expr == PetExpression.Typing)
-                {
-                    AddParticle("✦", 0.76f, 0.24f, 10f, -26f, 1.0f, accent);
-                    AddParticle("★", 0.24f, 0.26f, -10f, -24f, 1.0f, gold);
+                    PetParticleSpec ps = meta.Particles[i];
+                    Color col = accent;
+                    if (ps.ColorRole == PetParticleColorRole.Gold) col = gold;
+                    else if (ps.ColorRole == PetParticleColorRole.Rose) col = rose;
+                    else if (ps.ColorRole == PetParticleColorRole.Sky) col = sky;
+                    AddParticle(ps.Text, ps.NormX, ps.NormY, ps.Vx, ps.Vy, ps.Life, col);
                 }
             }
         }
@@ -735,16 +597,7 @@ namespace RimeWeaselSuite
                 if (_idleSinceAction > 20f)
                 {
                     _idleSinceAction = -(_rng.Next(0, 10));
-                    PetExpression[] pool = new PetExpression[]
-                    {
-                        PetExpression.Wink,
-                        PetExpression.Curious,
-                        PetExpression.Wave,
-                        PetExpression.Happy,
-                        PetExpression.Sleepy,
-                        PetExpression.Cool,
-                        PetExpression.Snuggle
-                    };
+                    PetExpression[] pool = PetManifest.PreviewCycleActions;
                     TriggerAction(pool[_rng.Next(pool.Length)], pal, false);
                 }
             }
@@ -773,83 +626,104 @@ namespace RimeWeaselSuite
             if (_actionExpr.HasValue && _actionDuration > 0f)
             {
                 float u = Math.Max(0f, Math.Min(1f, _actionElapsed / _actionDuration));
-                PetExpression act = _actionExpr.Value;
+                PetExpressionMeta spec = PetManifest.GetExpression(_actionExpr.Value);
 
-                if (act == PetExpression.Happy || act == PetExpression.Wink)
+                if (spec.MotionPreset == PetMotionPreset.BounceHop)
                 {
                     float arc = (float)Math.Sin(u * Math.PI);
-                    offsetY = -arc * (act == PetExpression.Happy ? 13f : 8f);
+                    offsetY = -arc * spec.MotionAmp;
                     float sq = (u > 0.72f) ? (float)Math.Sin((u - 0.72f) / 0.28f * Math.PI) : 0f;
                     scaleX = 1f + 0.08f * sq - 0.04f * arc;
                     scaleY = 1f - 0.08f * sq + 0.05f * arc;
-                    rotDeg += (act == PetExpression.Wink ? 5.5f : 3.5f) * (float)Math.Sin(u * Math.PI * 2.0);
+                    rotDeg += spec.MotionFreq * (float)Math.Sin(u * Math.PI * 2.0);
                 }
-                else if (act == PetExpression.Excited || act == PetExpression.Cheer ||
-                         act == PetExpression.RedHood || act == PetExpression.Wizard ||
-                         act == PetExpression.Detective || act == PetExpression.Astronaut)
+                else if (spec.MotionPreset == PetMotionPreset.MultiHop)
                 {
                     float hops = Math.Abs((float)Math.Sin(u * Math.PI * 3.0));
-                    offsetY = -hops * (act == PetExpression.Cheer ? 16f : 14f);
+                    offsetY = -hops * spec.MotionAmp;
                     scaleX = 1f - 0.055f * hops;
                     scaleY = 1f + 0.065f * hops;
-                    rotDeg += (act == PetExpression.Cheer ? 6.5f : 5f) * (float)Math.Sin(u * Math.PI * 6.0);
+                    rotDeg += spec.MotionFreq * (float)Math.Sin(u * Math.PI * 6.0);
                 }
-                else if (act == PetExpression.Music || act == PetExpression.MilkTea || act == PetExpression.Typing)
+                else if (spec.MotionPreset == PetMotionPreset.CostumeSpring)
+                {
+                    float spring = (float)Math.Sin(Math.Min(1.0, u * 1.8) * Math.PI);
+                    offsetY = -spec.MotionAmp * spring;
+                    float env = (float)Math.Sin(u * Math.PI);
+                    rotDeg += spec.MotionFreq * (float)Math.Sin(u * Math.PI * 3.0) * env;
+                    scaleX = 1f + 0.07f * (float)Math.Sin(u * Math.PI * 2.0) * (1f - u * 0.4f);
+                    scaleY = 1f - 0.06f * (float)Math.Sin(u * Math.PI * 2.0) * (1f - u * 0.4f);
+                }
+                else if (spec.MotionPreset == PetMotionPreset.SwayBeat)
                 {
                     float env = (float)Math.Sin(u * Math.PI);
-                    rotDeg += 6.5f * (float)Math.Sin(u * Math.PI * 4.0) * env;
-                    offsetY = -4.5f * Math.Abs((float)Math.Sin(u * Math.PI * 4.0)) * env;
+                    rotDeg += spec.MotionAmp * (float)Math.Sin(u * Math.PI * 4.0) * env;
+                    offsetY = -spec.MotionFreq * Math.Abs((float)Math.Sin(u * Math.PI * 4.0)) * env;
                 }
-                else if (act == PetExpression.Pout)
+                else if (spec.MotionPreset == PetMotionPreset.PoutSink)
                 {
                     float d = (float)Math.Sin(u * Math.PI);
                     scaleX = 1f + 0.04f * d;
                     scaleY = 1f - 0.045f * d;
-                    offsetY = 3f * d;
-                    rotDeg += -5f * d;
+                    offsetY = spec.MotionAmp * d;
+                    rotDeg += -spec.MotionFreq * d;
                 }
-                else if (act == PetExpression.Curious)
+                else if (spec.MotionPreset == PetMotionPreset.SipBounce)
                 {
                     float env = (float)Math.Sin(u * Math.PI);
-                    rotDeg += 11f * env;
-                    offsetX = 2.5f * env;
+                    offsetY = -spec.MotionAmp * Math.Abs((float)Math.Sin(u * Math.PI * 2.0)) * env;
+                    rotDeg += spec.MotionFreq * (float)Math.Sin(u * Math.PI * 2.0) * env;
+                }
+                else if (spec.MotionPreset == PetMotionPreset.TypeTap)
+                {
+                    float taps = Math.Abs((float)Math.Sin(u * Math.PI * spec.MotionFreq));
+                    float env = (float)Math.Sin(u * Math.PI);
+                    offsetY = -spec.MotionAmp * taps * env;
+                    scaleY = 1f - 0.04f * taps * env;
+                    scaleX = 1f + 0.035f * taps * env;
+                }
+                else if (spec.MotionPreset == PetMotionPreset.CuriousTilt)
+                {
+                    float env = (float)Math.Sin(u * Math.PI);
+                    rotDeg += spec.MotionAmp * env;
+                    offsetX = spec.MotionFreq * env;
                     scaleX = 1f + 0.02f * env;
                 }
-                else if (act == PetExpression.Wave)
+                else if (spec.MotionPreset == PetMotionPreset.WaveRock)
                 {
                     float env = (float)Math.Sin(u * Math.PI);
-                    rotDeg += 7.5f * (float)Math.Sin(u * Math.PI * 4.0) * env;
-                    offsetY = -2.5f * Math.Abs((float)Math.Sin(u * Math.PI * 2.0));
+                    rotDeg += spec.MotionAmp * (float)Math.Sin(u * Math.PI * 4.0) * env;
+                    offsetY = -spec.MotionFreq * Math.Abs((float)Math.Sin(u * Math.PI * 2.0));
                 }
-                else if (act == PetExpression.Shy || act == PetExpression.Snuggle)
+                else if (spec.MotionPreset == PetMotionPreset.ShyWiggle)
                 {
                     float env = (float)Math.Sin(u * Math.PI);
                     offsetX = 3.5f * (float)Math.Sin(u * Math.PI * 5.0) * env;
-                    scaleX = 1f + (act == PetExpression.Snuggle ? 0.055f : 0.03f) * env;
-                    scaleY = 1f - (act == PetExpression.Snuggle ? 0.055f : 0.03f) * env;
-                    offsetY = (act == PetExpression.Snuggle ? 3.5f : 1f) * env;
+                    scaleX = 1f + spec.MotionAmp * env;
+                    scaleY = 1f - spec.MotionAmp * env;
+                    offsetY = spec.MotionFreq * env;
                 }
-                else if (act == PetExpression.Cool)
+                else if (spec.MotionPreset == PetMotionPreset.CoolSlide)
                 {
                     float env = (float)Math.Sin(u * Math.PI);
-                    rotDeg += -7f * env + 3f * (float)Math.Sin(u * Math.PI * 4.0) * env;
-                    offsetY = -5f * Math.Abs((float)Math.Sin(u * Math.PI * 2.0));
+                    rotDeg += -spec.MotionAmp * env + 3f * (float)Math.Sin(u * Math.PI * 4.0) * env;
+                    offsetY = -spec.MotionFreq * Math.Abs((float)Math.Sin(u * Math.PI * 2.0));
                 }
-                else if (act == PetExpression.Surprised)
+                else if (spec.MotionPreset == PetMotionPreset.SurprisedPop)
                 {
                     float pop = (float)Math.Sin(Math.Min(1.0, u * 3.0) * Math.PI);
-                    offsetY = -11f * pop;
+                    offsetY = -spec.MotionAmp * pop;
                     scaleX = 1f - 0.07f * pop;
                     scaleY = 1f + 0.09f * pop;
-                    offsetX = 2.5f * (float)Math.Sin(u * Math.PI * 10.0) * (1f - u);
+                    offsetX = spec.MotionFreq * (float)Math.Sin(u * Math.PI * 10.0) * (1f - u);
                 }
-                else if (act == PetExpression.Sleepy)
+                else if (spec.MotionPreset == PetMotionPreset.SleepyNod)
                 {
                     float d = (float)Math.Sin(u * Math.PI);
                     scaleX = 1f + 0.035f * d;
                     scaleY = 1f - 0.04f * d;
-                    offsetY = 2.5f * d;
-                    rotDeg += 3.5f * (float)Math.Sin(u * Math.PI * 2.0);
+                    offsetY = spec.MotionAmp * d;
+                    rotDeg += spec.MotionFreq * (float)Math.Sin(u * Math.PI * 2.0);
                 }
             }
         }
@@ -906,8 +780,14 @@ namespace RimeWeaselSuite
                 g.TranslateTransform(-pivotX, -pivotY);
 
                 float alpha = (_fadeElapsed >= FadeDuration) ? 1f : Math.Max(0f, Math.Min(1f, _fadeElapsed / FadeDuration));
-                Bitmap curBmp = frames[(int)_curExpr] ?? frames[0];
-                Bitmap prevBmp = frames[(int)_prevExpr] ?? curBmp;
+                PetExpressionMeta curMeta = PetManifest.GetExpression(_curExpr);
+                int sub = (curMeta.FrameCount > 1 && curMeta.FrameFps > 0 && _actionExpr.HasValue)
+                    ? ((int)(_actionElapsed * curMeta.FrameFps) % curMeta.FrameCount)
+                    : 0;
+                int curIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, curMeta.FirstFrame + sub));
+                int prevIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, PetManifest.GetExpression(_prevExpr).FirstFrame));
+                Bitmap curBmp = frames[curIdx] ?? frames[0];
+                Bitmap prevBmp = frames[prevIdx] ?? curBmp;
                 RectangleF destRect = new RectangleF(spriteX, spriteY, spriteSize, spriteSize);
 
                 if (alpha < 0.99f && prevBmp != null && prevBmp != curBmp)
@@ -973,11 +853,6 @@ namespace RimeWeaselSuite
         private bool _syncSkinColor = true;
         private readonly PetMotionEngine _engine = new PetMotionEngine();
         private readonly System.Windows.Forms.Timer _timer;
-        private readonly string[] _cycleActions = new string[]
-        {
-            "happy", "wave", "excited", "curious", "wink", "shy", "cool", "surprised", "cheer", "snuggle",
-            "redhood", "wizard", "detective", "astronaut", "music", "pout", "milktea", "typing"
-        };
         private int _actionCursor = 0;
         private int _idleTicks = 0;
         private bool _staticAudit = false;
@@ -1030,26 +905,8 @@ namespace RimeWeaselSuite
         public void TriggerPlayfulBounce()
         {
             if (_displayMode != "pet_3a" && _displayMode != "pet_3b") return;
-            string act = _cycleActions[_actionCursor % _cycleActions.Length];
+            PetExpression expr = PetManifest.PreviewCycleActions[_actionCursor % PetManifest.PreviewCycleActions.Length];
             _actionCursor++;
-            PetExpression expr = PetExpression.Happy;
-            if (act == "wave") expr = PetExpression.Wave;
-            else if (act == "excited") expr = PetExpression.Excited;
-            else if (act == "curious") expr = PetExpression.Curious;
-            else if (act == "wink") expr = PetExpression.Wink;
-            else if (act == "shy") expr = PetExpression.Shy;
-            else if (act == "cool") expr = PetExpression.Cool;
-            else if (act == "surprised") expr = PetExpression.Surprised;
-            else if (act == "cheer") expr = PetExpression.Cheer;
-            else if (act == "snuggle") expr = PetExpression.Snuggle;
-            else if (act == "redhood") expr = PetExpression.RedHood;
-            else if (act == "wizard") expr = PetExpression.Wizard;
-            else if (act == "detective") expr = PetExpression.Detective;
-            else if (act == "astronaut") expr = PetExpression.Astronaut;
-            else if (act == "music") expr = PetExpression.Music;
-            else if (act == "pout") expr = PetExpression.Pout;
-            else if (act == "milktea") expr = PetExpression.MilkTea;
-            else if (act == "typing") expr = PetExpression.Typing;
 
             _engine.TriggerAction(expr, _palette, true);
             _idleTicks = 0;

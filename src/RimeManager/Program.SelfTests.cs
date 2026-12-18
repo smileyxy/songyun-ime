@@ -199,18 +199,19 @@ namespace RimeWeaselSuite
                 if (Directory.Exists(specialMgr) || Directory.Exists(specialRoot))
                     throw new InvalidOperationException("ScheduleSelfCleanup failed to remove special-char directory");
 
-                // 12. Presets, v1/v2/v3/v4/v5/v6/v7 -> v8 state migration & zero-loss pipeline / slim dict / speller / terminal / companion options
+                // 12. Presets, v1..v8 -> v9 state migration & zero-loss pipeline / slim dict / speller / terminal / companion options
                 InstalledState pTest = InstalledState.CreateDefault(tmpDir);
-                if (pTest.ConfigSchemaVersion != 8 || pTest.FontPoint != 13 || pTest.PaddingPreset != "balanced" ||
+                if (pTest.ConfigSchemaVersion != 9 || pTest.FontPoint != 13 || pTest.PaddingPreset != "balanced" ||
                     pTest.LabelFormatStyle != "dot" || pTest.HoverType != "semi_hilite" ||
                     pTest.CompanionMode != "tray" || pTest.PetSkin != "3a" || !pTest.CompanionAutoStart ||
                     pTest.RecentSymbols == null || pTest.RecentSymbols.Count != 6)
-                    throw new InvalidOperationException("Default ConfigSchemaVersion=8, FontPoint=13 or Companion defaults mismatch");
+                    throw new InvalidOperationException("Default ConfigSchemaVersion=9, FontPoint=13 or Companion defaults mismatch");
                 if (pTest.PerfProfile != "smooth" || pTest.ShadowRadius != 0 || pTest.CollocationMaxLength != 4 ||
                     pTest.MaxHomophones != 5 || pTest.MaxHomographs != 5 || pTest.ContextualSuggestions ||
                     !pTest.WarmupCache || !pTest.HighPriorityServer ||
                     pTest.EnginePipelineMode != "fast" || pTest.DictScale != "full" ||
                     !pTest.RadicalLookupEnabled || !pTest.TraditionalizeEnabled || pTest.DisableSuperAbbrev ||
+                    pTest.WordCompletionEnabled || !pTest.SpellingTypoTolerance ||
                     !pTest.SlimFontChain || pTest.TerminalAsciiMode)
                     throw new InvalidOperationException("Default smooth preset mismatch");
 
@@ -222,7 +223,9 @@ namespace RimeWeaselSuite
                     !smoothIce.Contains("lua_filter@*suite_corrector") ||
                     !smoothIce.Contains("translator/spelling_hints: 0") ||
                     !smoothIce.Contains("translator/always_show_comments: false") ||
+                    !smoothIce.Contains("translator/enable_word_completion: false") ||
                     !smoothIce.Contains("translator/contextual_suggestions: false") ||
+                    smoothIce.Contains("speller/algebra:") ||
                     smoothIce.Contains("force_gc") ||
                     !File.Exists(Path.Combine(pTest.UserDataDir, @"lua\suite_fast_translator.lua")) ||
                     !File.Exists(Path.Combine(pTest.UserDataDir, @"lua\suite_select_char.lua")) ||
@@ -241,14 +244,20 @@ namespace RimeWeaselSuite
                 pTest.ApplyPerfProfile("extreme");
                 if (pTest.DetectPerfProfile() != "extreme" || pTest.EnginePipelineMode != "cpp" || pTest.DictScale != "slim" ||
                     pTest.CollocationMaxLength != 4 || pTest.MaxHomophones != 5 || pTest.MaxHomographs != 5 ||
-                    pTest.ContextualSuggestions || pTest.RadicalLookupEnabled || pTest.TraditionalizeEnabled)
+                    pTest.ContextualSuggestions || pTest.RadicalLookupEnabled || pTest.TraditionalizeEnabled ||
+                    !pTest.DisableSuperAbbrev || pTest.WordCompletionEnabled || pTest.SpellingTypoTolerance)
                     throw new InvalidOperationException("Extreme preset mismatch");
                 ConfigGenerator.ApplyAllCustomConfigs(pTest);
                 string extIce = File.ReadAllText(Path.Combine(pTest.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
                 string slimDict = File.ReadAllText(Path.Combine(pTest.UserDataDir, "rime_ice_slim.dict.yaml"), Encoding.UTF8);
                 if (!extIce.Contains("translator/dictionary: rime_ice_slim") ||
                     !extIce.Contains("translator/user_dict: rime_ice") ||
+                    !extIce.Contains("translator/enable_word_completion: false") ||
                     !extIce.Contains("radical_reverse_lookup/dictionary: rime_ice_slim") ||
+                    !extIce.Contains("speller/algebra:") ||
+                    extIce.Contains("- abbrev/") ||
+                    !extIce.Contains("- derive/^([jqxy])u/$1v/") ||
+                    extIce.Contains("ang$/$1nag/") ||
                     extIce.Contains("lua_processor@") ||
                     extIce.Contains("lua_translator@") ||
                     extIce.Contains("lua_filter@") ||
@@ -271,7 +280,7 @@ namespace RimeWeaselSuite
                 if (liteIce.Contains("grammar/language:") || !liteIce.Contains("contextual_suggestions: false"))
                     throw new InvalidOperationException("Lite preset YAML did not disable grammar properly");
 
-                // Test Emoji off, DisableSuperAbbrev, and TerminalAsciiMode
+                // Test Emoji off, DisableSuperAbbrev, WordCompletionEnabled, SpellingTypoTolerance, and TerminalAsciiMode
                 pTest.ApplyPerfProfile("smooth");
                 pTest.EmojiEnabled = false;
                 pTest.DisableSuperAbbrev = true;
@@ -284,8 +293,26 @@ namespace RimeWeaselSuite
                 if (advIce.Contains("simplifier@emoji") ||
                     !advIce.Contains("speller/algebra:") ||
                     advIce.Contains("- abbrev/") ||
+                    !advIce.Contains("ang$/$1nag/") ||
                     !advIce.Contains("- derive/"))
                     throw new InvalidOperationException("Emoji-off / DisableSuperAbbrev YAML check failed");
+
+                pTest.ApplyPerfProfile("smooth");
+                pTest.WordCompletionEnabled = true;
+                pTest.SpellingTypoTolerance = false;
+                if (pTest.DetectPerfProfile() != "custom")
+                    throw new InvalidOperationException("WordCompletionEnabled / SpellingTypoTolerance off should mark profile as custom");
+                ConfigGenerator.ApplyAllCustomConfigs(pTest);
+                string advIce2 = File.ReadAllText(Path.Combine(pTest.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (!advIce2.Contains("translator/enable_word_completion: true") ||
+                    !advIce2.Contains("speller/algebra:") ||
+                    !advIce2.Contains("- abbrev/^([a-z]).+$/$1/") ||
+                    advIce2.Contains("ang$/$1nag/"))
+                    throw new InvalidOperationException("WordCompletionEnabled / SpellingTypoTolerance YAML check failed");
+                pTest.WordCompletionEnabled = false;
+                pTest.SpellingTypoTolerance = true;
+                pTest.EmojiEnabled = false;
+                pTest.TerminalAsciiMode = true;
                 if (!advWsl.Contains("style/font_face: \"Microsoft YaHei, Segoe UI\"") ||
                     advWsl.Contains("Segoe UI Emoji") ||
                     !advWsl.Contains("app_options/wt.exe/ascii_mode: true") ||
@@ -334,65 +361,81 @@ namespace RimeWeaselSuite
                 string v1Path = Path.Combine(tmpDir, "Manager", "v1_state.json");
                 File.WriteAllText(v1Path, "{\"PackageVersion\":\"1.0.0\",\"FontPoint\":12,\"ThemePreset\":\"wechat\"}", new UTF8Encoding(false));
                 InstalledState migrated = JsonHelper.LoadState(v1Path);
-                if (migrated == null || migrated.ConfigSchemaVersion != 8 || migrated.FontPoint != 12 ||
+                if (migrated == null || migrated.ConfigSchemaVersion != 9 || migrated.FontPoint != 12 ||
                     migrated.PerfProfile != "smooth" || migrated.ContextualSuggestions || migrated.ShadowRadius != 0 || !migrated.WarmupCache || !migrated.HighPriorityServer ||
                     migrated.EnginePipelineMode != "fast" || migrated.DictScale != "full" ||
+                    migrated.WordCompletionEnabled || !migrated.SpellingTypoTolerance ||
                     migrated.SyncMode != "local" || migrated.AutoSyncTime != "21:00" ||
                     migrated.CompanionMode != "tray" || migrated.PetSkin != "3a" ||
                     !migrated.ToolDateEnabled || migrated.ToolDateTrigger != "rq" || migrated.ToolCalcTrigger != "cC")
-                    throw new InvalidOperationException("v1 -> v8 state.json migration failed");
+                    throw new InvalidOperationException("v1 -> v9 state.json migration failed");
 
                 string v2FolderPath = Path.Combine(tmpDir, "Manager", "v2_folder_state.json");
                 File.WriteAllText(v2FolderPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":2,\"SyncDir\":\"C:\\\\RimeSync\",\"AutoSyncDaily\":true}", new UTF8Encoding(false));
                 InstalledState migratedV2 = JsonHelper.LoadState(v2FolderPath);
-                if (migratedV2 == null || migratedV2.ConfigSchemaVersion != 8 ||
+                if (migratedV2 == null || migratedV2.ConfigSchemaVersion != 9 ||
                     migratedV2.SyncMode != "folder" || migratedV2.AutoSyncTime != "21:00" ||
                     migratedV2.WebDavPreset != "nutstore" || migratedV2.WebDavRemoteDir != "RimeSync")
-                    throw new InvalidOperationException("v2 -> v8 state.json migration failed for folder SyncDir");
+                    throw new InvalidOperationException("v2 -> v9 state.json migration failed for folder SyncDir");
 
                 string v3SmoothPath = Path.Combine(tmpDir, "Manager", "v3_smooth.json");
                 File.WriteAllText(v3SmoothPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":3,\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ShadowRadius\":0}", new UTF8Encoding(false));
                 InstalledState migV3Smo = JsonHelper.LoadState(v3SmoothPath);
-                if (migV3Smo == null || migV3Smo.ConfigSchemaVersion != 8 || migV3Smo.PerfProfile != "smooth" || migV3Smo.ContextualSuggestions ||
+                if (migV3Smo == null || migV3Smo.ConfigSchemaVersion != 9 || migV3Smo.PerfProfile != "smooth" || migV3Smo.ContextualSuggestions ||
                     migV3Smo.EnginePipelineMode != "fast" || migV3Smo.DictScale != "full" || !migV3Smo.SlimFontChain || migV3Smo.TerminalAsciiMode)
-                    throw new InvalidOperationException("v3 smooth -> v8 migration failed");
+                    throw new InvalidOperationException("v3 smooth -> v9 migration failed");
 
                 string v3ExtPath = Path.Combine(tmpDir, "Manager", "v3_ext.json");
                 File.WriteAllText(v3ExtPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":3,\"GrammarEnabled\":true,\"CollocationMaxLength\":3,\"MaxHomophones\":3,\"MaxHomographs\":3,\"ContextualSuggestions\":false,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ShadowRadius\":0}", new UTF8Encoding(false));
                 InstalledState migV3Ext = JsonHelper.LoadState(v3ExtPath);
-                if (migV3Ext == null || migV3Ext.ConfigSchemaVersion != 8 || migV3Ext.PerfProfile != "extreme" ||
+                if (migV3Ext == null || migV3Ext.ConfigSchemaVersion != 9 || migV3Ext.PerfProfile != "extreme" ||
                     migV3Ext.EnginePipelineMode != "cpp" || migV3Ext.DictScale != "slim" ||
+                    !migV3Ext.DisableSuperAbbrev || migV3Ext.WordCompletionEnabled || migV3Ext.SpellingTypoTolerance ||
                     migV3Ext.CollocationMaxLength != 4 || migV3Ext.MaxHomophones != 5 || migV3Ext.MaxHomographs != 5)
-                    throw new InvalidOperationException("v3 extreme -> v8 migration failed");
+                    throw new InvalidOperationException("v3 extreme -> v9 migration failed");
 
                 string v4Path = Path.Combine(tmpDir, "Manager", "v4_state.json");
                 File.WriteAllText(v4Path, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":4,\"PerfProfile\":\"smooth\",\"TerminalAsciiMode\":true,\"FontPoint\":14}", new UTF8Encoding(false));
                 InstalledState migV4 = JsonHelper.LoadState(v4Path);
-                if (migV4 == null || migV4.ConfigSchemaVersion != 8 || !migV4.TerminalAsciiMode || migV4.EditorAsciiMode ||
+                if (migV4 == null || migV4.ConfigSchemaVersion != 9 || !migV4.TerminalAsciiMode || migV4.EditorAsciiMode ||
                     migV4.FontPoint != 14 || !migV4.ToolDateEnabled || migV4.ToolNumberTrigger != "R" || migV4.ToolUnicodeTrigger != "U" ||
                     migV4.CustomAsciiApps == null)
-                    throw new InvalidOperationException("v4 -> v8 state.json migration failed");
+                    throw new InvalidOperationException("v4 -> v9 state.json migration failed");
 
                 string v5Path = Path.Combine(tmpDir, "Manager", "v5_state.json");
                 File.WriteAllText(v5Path, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":5,\"ThemePreset\":\"win11\",\"HoverType\":\"semi_light\",\"FontPoint\":13,\"PaddingPreset\":\"balanced\"}", new UTF8Encoding(false));
                 InstalledState migV5 = JsonHelper.LoadState(v5Path);
-                if (migV5 == null || migV5.ConfigSchemaVersion != 8 || migV5.ThemePreset != "wechat" ||
+                if (migV5 == null || migV5.ConfigSchemaVersion != 9 || migV5.ThemePreset != "wechat" ||
                     migV5.LabelFormatStyle != "dot" || migV5.HoverType != "semi_hilite")
-                    throw new InvalidOperationException("v5 -> v8 state.json migration failed");
+                    throw new InvalidOperationException("v5 -> v9 state.json migration failed");
 
                 string v7SmoothPath = Path.Combine(tmpDir, "Manager", "v7_smooth.json");
                 File.WriteAllText(v7SmoothPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":7,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true,\"ThemePreset\":\"apple_sequoia\",\"ShadowRadius\":6}", new UTF8Encoding(false));
                 InstalledState migV7Smo = JsonHelper.LoadState(v7SmoothPath);
-                if (migV7Smo == null || migV7Smo.ConfigSchemaVersion != 8 || migV7Smo.ContextualSuggestions ||
+                if (migV7Smo == null || migV7Smo.ConfigSchemaVersion != 9 || migV7Smo.ContextualSuggestions ||
                     migV7Smo.PerfProfile != "smooth" || migV7Smo.ThemePreset != "apple_sequoia" || migV7Smo.ShadowRadius != 6)
-                    throw new InvalidOperationException("v7 legacy smooth -> v8 migration failed");
+                    throw new InvalidOperationException("v7 legacy smooth -> v9 migration failed");
 
                 string v7CustomPath = Path.Combine(tmpDir, "Manager", "v7_custom.json");
                 File.WriteAllText(v7CustomPath, "{\"PackageVersion\":\"1.0.0\",\"ConfigSchemaVersion\":7,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":6,\"MaxHomographs\":5,\"ContextualSuggestions\":true,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
                 InstalledState migV7Cust = JsonHelper.LoadState(v7CustomPath);
-                if (migV7Cust == null || migV7Cust.ConfigSchemaVersion != 8 || !migV7Cust.ContextualSuggestions ||
+                if (migV7Cust == null || migV7Cust.ConfigSchemaVersion != 9 || !migV7Cust.ContextualSuggestions ||
                     migV7Cust.PerfProfile != "custom")
-                    throw new InvalidOperationException("v7 custom -> v8 migration failed (must preserve explicit custom ContextualSuggestions)");
+                    throw new InvalidOperationException("v7 custom -> v9 migration failed (must preserve explicit custom ContextualSuggestions)");
+
+                string v8SmoothPath = Path.Combine(tmpDir, "Manager", "v8_smooth.json");
+                File.WriteAllText(v8SmoothPath, "{\"PackageVersion\":\"1.1.0\",\"ConfigSchemaVersion\":8,\"EnginePipelineMode\":\"fast\",\"DictScale\":\"full\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":false,\"RadicalLookupEnabled\":true,\"TraditionalizeEnabled\":true,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
+                InstalledState migV8Smo = JsonHelper.LoadState(v8SmoothPath);
+                if (migV8Smo == null || migV8Smo.ConfigSchemaVersion != 9 || migV8Smo.WordCompletionEnabled ||
+                    !migV8Smo.SpellingTypoTolerance || migV8Smo.DisableSuperAbbrev || migV8Smo.PerfProfile != "smooth")
+                    throw new InvalidOperationException("v8 smooth -> v9 migration failed");
+
+                string v8ExtPath = Path.Combine(tmpDir, "Manager", "v8_extreme.json");
+                File.WriteAllText(v8ExtPath, "{\"PackageVersion\":\"1.1.0\",\"ConfigSchemaVersion\":8,\"EnginePipelineMode\":\"cpp\",\"DictScale\":\"slim\",\"GrammarEnabled\":true,\"CollocationMaxLength\":4,\"MaxHomophones\":5,\"MaxHomographs\":5,\"ContextualSuggestions\":false,\"RadicalLookupEnabled\":false,\"TraditionalizeEnabled\":false,\"DisableSuperAbbrev\":false,\"WarmupCache\":true,\"HighPriorityServer\":true}", new UTF8Encoding(false));
+                InstalledState migV8Ext = JsonHelper.LoadState(v8ExtPath);
+                if (migV8Ext == null || migV8Ext.ConfigSchemaVersion != 9 || migV8Ext.WordCompletionEnabled ||
+                    !migV8Ext.DisableSuperAbbrev || migV8Ext.SpellingTypoTolerance || migV8Ext.PerfProfile != "extreme")
+                    throw new InvalidOperationException("v8 legacy extreme -> v9 migration failed");
                 if (InstalledState.SanitizeThemePreset("win11") != "wechat" ||
                     InstalledState.SanitizeThemePreset("soft") != "wechat" ||
                     InstalledState.SanitizeThemePreset("peach_blossom") != "peach_blossom" ||
@@ -634,8 +677,22 @@ namespace RimeWeaselSuite
                     InstalledState.SanitizePetIdleFreq("OFF") != "off" ||
                     InstalledState.SanitizePetIdleFreq("unknown") != "normal")
                     throw new InvalidOperationException("Companion sanitizer failed");
-                if (PetSpriteBank.FrameCount != 20 || !PetSpriteBank.AreBothSkinsLoaded())
-                    throw new InvalidOperationException("Embedded 20-frame PetStrip3A.png / PetStrip3B.png failed to load");
+                if (PetManifest.Expressions.Length != 20 || PetManifest.CostumeKeys.Length != 5 ||
+                    PetManifest.Festivals.Length != 12 || PetManifest.LunarTable.Length != 16 ||
+                    PetSpriteBank.FrameCount != 20 || !PetSpriteBank.AreBothSkinsLoaded())
+                    throw new InvalidOperationException("PetManifest / 20-frame PetStrip3A.png / PetStrip3B.png invariant check failed");
+                for (int mi = 0; mi < PetManifest.Expressions.Length; mi++)
+                {
+                    PetExpressionMeta em = PetManifest.Expressions[mi];
+                    if (em.IsCostume && (em.ColorSync3a == PetColorSyncPolicy.Full || em.ColorSync3b != PetColorSyncPolicy.None))
+                        throw new InvalidOperationException("PetManifest costume color-sync red-line check failed");
+                }
+                for (int fi = 0; fi < PetManifest.Festivals.Length; fi++)
+                {
+                    PetFestivalMeta fm = PetManifest.Festivals[fi];
+                    if (fm.ColorSync3a == PetColorSyncPolicy.Full || fm.ColorSync3b != PetColorSyncPolicy.None)
+                        throw new InvalidOperationException("PetManifest festival color-sync red-line check failed");
+                }
                 Bitmap[] orig3a = PetSpriteBank.GetFrames("3a", "warm_stone", false);
                 Bitmap[] peach3a = PetSpriteBank.GetFrames("3a", "peach_blossom", true);
                 if (orig3a == null || peach3a == null || orig3a.Length != 20 || peach3a.Length != 20 ||
@@ -1054,10 +1111,221 @@ namespace RimeWeaselSuite
                 if (SystemIntegration.MigrateUserDataDirectory(noGramState, "", nonEmptyTarget, true, null, null, out migErr))
                     throw new InvalidOperationException("MigrateUserDataDirectory should reject non-empty target directory");
 
+                // 15. Path expansion, hidden folder validation, native IFileDialog check & SongYun existing-install detection
+                string hiddenRoot = Path.Combine(tmpDir, ".hidden_rime_test");
+                Directory.CreateDirectory(hiddenRoot);
+                File.SetAttributes(hiddenRoot, File.GetAttributes(hiddenRoot) | FileAttributes.Hidden);
+                string hiddenSync = Path.Combine(hiddenRoot, ".sync");
+                Directory.CreateDirectory(hiddenSync);
+                File.SetAttributes(hiddenSync, File.GetAttributes(hiddenSync) | FileAttributes.Hidden);
+                string hiddenUser = Path.Combine(hiddenRoot, "UserData");
+                Directory.CreateDirectory(hiddenUser);
+
+                string envSubName = Path.GetFileName(tmpDir);
+                string quotedEnvRoot = "  \"%TEMP%/" + envSubName + "/.hidden_rime_test/\"  ";
+                string normHiddenRoot, errHidden;
+                if (!SystemIntegration.ValidateInstallRoot(quotedEnvRoot, out normHiddenRoot, out errHidden) ||
+                    !string.Equals(normHiddenRoot, Path.GetFullPath(hiddenRoot), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("ValidateInstallRoot failed env/hidden path: " + errHidden);
+
+                string normHiddenSync, errHiddenSync;
+                if (!SystemIntegration.ValidateSyncDir("\"" + hiddenSync + "/\"", hiddenUser, out normHiddenSync, out errHiddenSync) ||
+                    !string.Equals(normHiddenSync, Path.GetFullPath(hiddenSync), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("ValidateSyncDir failed hidden path: " + errHiddenSync);
+
+                string normHiddenUser, errHiddenUser;
+                if (!SystemIntegration.ValidateUserDataDir(hiddenUser, normHiddenRoot, normHiddenSync, out normHiddenUser, out errHiddenUser))
+                    throw new InvalidOperationException("ValidateUserDataDir failed hidden path: " + errHiddenUser);
+
+                string resolvedBrowse = ModernFolderPicker.ResolveExistingBrowseDirectory(Path.Combine(hiddenSync, "missing_sub", "leaf"));
+                if (!string.Equals(resolvedBrowse, Path.GetFullPath(hiddenSync), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("ResolveExistingBrowseDirectory failed to resolve hidden parent: " + resolvedBrowse);
+
+                if (!ModernFolderPicker.CanCreateNativeDialog())
+                    throw new InvalidOperationException("ModernFolderPicker.CanCreateNativeDialog returned false");
+
+                if (!string.Equals(SystemIntegration.ExtractRootDirFromManagerCommand("\"E:\\My Apps\\Rime\\Manager\\RimeManager.exe\" --uninstall"), @"E:\My Apps\Rime", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(SystemIntegration.ExtractRootDirFromManagerCommand(@"E:\Custom\Rime\Manager\RimeCompanion.exe"), @"E:\Custom\Rime", StringComparison.OrdinalIgnoreCase) ||
+                    !string.IsNullOrEmpty(SystemIntegration.ExtractRootDirFromManagerCommand(@"C:\Foo\Bar\RimeManager.exe")))
+                    throw new InvalidOperationException("ExtractRootDirFromManagerCommand failed");
+
+                if (!string.Equals(SystemIntegration.DeriveSongYunRootFromWeaselPath(@"E:\Apps\Rime\Weasel\weasel-0.17.4"), @"E:\Apps\Rime", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(SystemIntegration.DeriveSongYunRootFromWeaselPath(@"E:\Apps\Rime\Weasel"), @"E:\Apps\Rime", StringComparison.OrdinalIgnoreCase) ||
+                    !string.IsNullOrEmpty(SystemIntegration.DeriveSongYunRootFromWeaselPath(@"C:\Program Files (x86)\Rime\weasel-0.16.3")))
+                    throw new InvalidOperationException("DeriveSongYunRootFromWeaselPath failed");
+
+                string standaloneWeaselRoot = Path.Combine(tmpDir, "StandaloneWeasel");
+                Directory.CreateDirectory(Path.Combine(standaloneWeaselRoot, "weasel-0.17.4"));
+                File.WriteAllText(Path.Combine(standaloneWeaselRoot, "weasel-0.17.4", "WeaselDeployer.exe"), "stub", Encoding.UTF8);
+                ExistingInstallationInfo standaloneInfo;
+                if (SystemIntegration.TryBuildSongYunInstallFromRoot(standaloneWeaselRoot, "test", out standaloneInfo))
+                    throw new InvalidOperationException("TryBuildSongYunInstallFromRoot must ignore standalone Weasel installation");
+
+                string nonDefaultRoot = Path.Combine(tmpDir, "CustomApps", "MySongYun");
+                string nonDefaultMgr = Path.Combine(nonDefaultRoot, "Manager");
+                Directory.CreateDirectory(nonDefaultMgr);
+                InstalledState unifiedFake = InstalledState.CreateDefault(nonDefaultRoot);
+                unifiedFake.ThemePreset = "warm_stone";
+                JsonHelper.SaveState(Path.Combine(nonDefaultMgr, "state.json"), unifiedFake);
+                ExistingInstallationInfo unifiedInfo;
+                if (!SystemIntegration.TryBuildSongYunInstallFromRoot(nonDefaultRoot, "unit_unified", out unifiedInfo) ||
+                    unifiedInfo == null || unifiedInfo.HasSplitUserData || unifiedInfo.LoadedState == null ||
+                    unifiedInfo.LoadedState.ThemePreset != "warm_stone")
+                    throw new InvalidOperationException("TryBuildSongYunInstallFromRoot failed for non-default unified install");
+
+                string splitExtRoot = Path.Combine(tmpDir, "CustomApps", "SplitSongYun");
+                string splitExtMgr = Path.Combine(splitExtRoot, "Manager");
+                string splitExtUser = Path.Combine(tmpDir, "ExternalData", "UserData");
+                Directory.CreateDirectory(splitExtMgr);
+                Directory.CreateDirectory(splitExtUser);
+                InstalledState splitFake = InstalledState.CreateDefault(splitExtRoot);
+                splitFake.UserDataDir = splitExtUser;
+                splitFake.AutoUpdateWeekly = false;
+                JsonHelper.SaveState(Path.Combine(splitExtMgr, "state.json"), splitFake);
+                ExistingInstallationInfo splitInfo;
+                if (!SystemIntegration.TryBuildSongYunInstallFromRoot(splitExtRoot, "unit_split", out splitInfo) ||
+                    splitInfo == null || !splitInfo.HasSplitUserData ||
+                    !string.Equals(splitInfo.UserDataDir, Path.GetFullPath(splitExtUser), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("TryBuildSongYunInstallFromRoot failed for split UserData install");
+
+                // 16. ModernDropdownPopup layout/scroll metrics & ModernSelect control state
+                var longItems = new List<ModernPopupItem>(28);
+                for (int di = 1; di <= 28; di++)
+                {
+                    longItems.Add(new ModernPopupItem { Text = "每月 " + di + " 日", IsSelected = (di == 15) });
+                }
+                using (var testFont = new Font("Microsoft YaHei UI", 9.5f))
+                {
+                    ModernDropdownListMetrics m0 = ModernDropdownPopup.ComputeListMetrics(longItems, testFont, 1.0f, 96, 800, 600, 0);
+                    ModernDropdownListMetrics m14 = ModernDropdownPopup.ComputeListMetrics(longItems, testFont, 1.0f, 96, 800, 600, 14);
+                    ModernDropdownListMetrics m27 = ModernDropdownPopup.ComputeListMetrics(longItems, testFont, 1.0f, 96, 800, 600, 27);
+                    if (!m14.NeedsScroll || m14.MaxScrollY <= 0 || m14.ViewportHeight >= m14.ContentHeight ||
+                        m0.InitialScrollY != 0 || m14.InitialScrollY <= 0 || m27.InitialScrollY != m27.MaxScrollY ||
+                        m14.PopupWidth < 96)
+                        throw new InvalidOperationException("ModernDropdownPopup 28-item metrics or scroll clamping failed");
+
+                    var shortMenu = new List<ModernPopupItem>
+                    {
+                        new ModernPopupItem { Text = "紫毫输入法 (Hare)", BadgeText = "已检测到 · 默认", IsSelected = true },
+                        new ModernPopupItem { IsSeparator = true },
+                        new ModernPopupItem { Text = "浏览 iCloud Drive 其他目录...", IsAccent = true }
+                    };
+                    ModernDropdownListMetrics ms = ModernDropdownPopup.ComputeListMetrics(shortMenu, testFont, 1.0f, 238, 800, 600, 0);
+                    if (ms.NeedsScroll || ms.MaxScrollY != 0 || ms.PopupWidth <= 238 || ms.ItemHeights[1] >= ms.ItemHeights[0])
+                        throw new InvalidOperationException("ModernDropdownPopup rich menu metrics failed");
+                }
+                using (var selCtrl = new ModernSelect())
+                {
+                    selCtrl.AddRange(new object[] { "A", "B", "C" });
+                    selCtrl.SelectedIndex = 2;
+                    if (selCtrl.SelectedItem != "C")
+                        throw new InvalidOperationException("ModernSelect selection failed");
+                    selCtrl.ApplyTheme(ThemePalette.Dark);
+                    selCtrl.ClearItems();
+                    if (selCtrl.SelectedIndex != -1 || selCtrl.SelectedItem != "")
+                        throw new InvalidOperationException("ModernSelect ClearItems failed");
+                }
+
+                // 17. Shared UI component library: ModernToolTip, ModernListBox, ModernMessageBox & dark scrollbar helper
+                using (var tipCtrl = new ModernToolTip())
+                using (var tipFont = new Font("Microsoft YaHei UI", 8.8f))
+                {
+                    tipCtrl.ApplyTheme(ThemePalette.Dark);
+                    Size emptyTip = ModernToolTip.MeasureTooltipSize("", tipFont, 1.0f);
+                    Size shortTip = ModernToolTip.MeasureTooltipSize("默认：柔光悬停", tipFont, 1.0f);
+                    Size longTip = ModernToolTip.MeasureTooltipSize(
+                        "当前同步目录：C:\\Users\\Demo\\iCloudDrive\\RimeSync（每次部署或按定时计划自动双向合并更新，多设备配置保持一致）",
+                        tipFont,
+                        1.0f);
+                    Size scaledTip = ModernToolTip.MeasureTooltipSize("默认：柔光悬停", tipFont, 1.5f);
+                    if (emptyTip.Width != 1 || longTip.Width > 345 || longTip.Height <= shortTip.Height ||
+                        scaledTip.Height <= shortTip.Height || tipCtrl.Palette != ThemePalette.Dark)
+                        throw new InvalidOperationException("ModernToolTip sizing or theme check failed");
+                }
+
+                using (var listBox = new ModernListBox())
+                {
+                    listBox.Size = new Size(460, 240);
+                    var items = new List<ModernListItem>(30);
+                    for (int li = 0; li < 30; li++)
+                    {
+                        items.Add(new ModernListItem
+                        {
+                            PrimaryText = "app" + li + ".exe",
+                            SecondaryText = "示例窗口标题 " + li,
+                            PrimaryMonospace = true
+                        });
+                    }
+                    listBox.SetItems(items);
+                    listBox.SelectedIndex = 20;
+                    if (listBox.Count != 30 || listBox.SelectedItem == null || listBox.SelectedItem.PrimaryText != "app20.exe" ||
+                        listBox.MaxScrollY <= 0)
+                        throw new InvalidOperationException("ModernListBox item/scroll state failed");
+                    listBox.ApplyTheme(ThemePalette.Dark);
+                    listBox.ClearItems();
+                    if (listBox.Count != 0 || listBox.SelectedIndex != -1 || listBox.SelectedItem != null)
+                        throw new InvalidOperationException("ModernListBox ClearItems failed");
+                }
+
+                using (Form dlgOk = ModernMessageBox.CreateDialog(ThemePalette.Light, "已完成本地词库部署。", "松韵配置中心", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, false))
+                {
+                    if (dlgOk.FormBorderStyle != FormBorderStyle.None || dlgOk.AcceptButton == null ||
+                        ((ModernButton)dlgOk.AcceptButton).Text != "确定")
+                        throw new InvalidOperationException("ModernMessageBox OK layout check failed");
+                }
+
+                using (Form dlgDanger = ModernMessageBox.CreateDialog(ThemePalette.Dark, "确认变更安装目标？", "确认更改安装目录", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, true))
+                {
+                    ModernButton yesBtn = null;
+                    ModernButton noBtn = null;
+                    foreach (Control mc in dlgDanger.Controls)
+                    {
+                        var mb = mc as ModernButton;
+                        if (mb == null) continue;
+                        if (mb.DialogResult == DialogResult.Yes) yesBtn = mb;
+                        else if (mb.DialogResult == DialogResult.No) noBtn = mb;
+                    }
+                    if (yesBtn == null || noBtn == null || yesBtn.Variant != ModernButtonVariant.Danger ||
+                        dlgDanger.AcceptButton != noBtn || dlgDanger.BackColor != ThemePalette.Dark.Surface)
+                        throw new InvalidOperationException("ModernMessageBox destructive confirmation check failed");
+                }
+
+                var longMsgBuilder = new StringBuilder();
+                for (int mi = 1; mi <= 40; mi++)
+                {
+                    longMsgBuilder.AppendLine("错误详情第 " + mi + " 行：目标文件正被另一个进程占用，无法覆盖写入。");
+                }
+                using (Form dlgLong = ModernMessageBox.CreateDialog(ThemePalette.Dark, longMsgBuilder.ToString(), "保存配置失败", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, false))
+                {
+                    TextBox foundScrollBox = null;
+                    int btnCount = 0;
+                    foreach (Control mc in dlgLong.Controls)
+                    {
+                        if (mc is TextBox) foundScrollBox = (TextBox)mc;
+                        if (mc is ModernButton) btnCount++;
+                    }
+                    if (foundScrollBox == null || !foundScrollBox.Multiline || !foundScrollBox.ReadOnly ||
+                        foundScrollBox.ScrollBars != ScrollBars.Vertical || btnCount != 3 || dlgLong.ClientSize.Height > 460)
+                        throw new InvalidOperationException("ModernMessageBox long scrollable layout check failed");
+                }
+
+                using (var scrollTb = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical })
+                using (var scrollPanel = new Panel { AutoScroll = true })
+                {
+                    DwmHelper.ApplyControlScrollTheme(scrollTb, true);
+                    DwmHelper.ApplyControlScrollTheme(scrollPanel, true);
+                    IntPtr h1 = scrollTb.Handle;
+                    IntPtr h2 = scrollPanel.Handle;
+                    if (h1 == IntPtr.Zero || h2 == IntPtr.Zero)
+                        throw new InvalidOperationException("Failed creating handles for dark scroll theme test");
+                    DwmHelper.ApplyControlScrollTheme(scrollTb, false);
+                    DwmHelper.ApplyControlScrollTheme(scrollPanel, false);
+                }
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

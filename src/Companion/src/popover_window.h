@@ -106,7 +106,7 @@ private:
     static void DrawPopover(
         ID2D1DCRenderTarget* rt,
         ID2D1SolidColorBrush* br,
-        ID2D1Bitmap* brandBmp,
+        ID2D1StrokeStyle* roundStroke,
         IDWriteTextFormat* fmtTitle,
         IDWriteTextFormat* fmtHint,
         IDWriteTextFormat* fmtBtn,
@@ -129,7 +129,6 @@ private:
 
     ID2D1Factory* _d2d = nullptr;
     IDWriteFactory* _dwrite = nullptr;
-    SpriteBank& _sprites;
     PopoverHostCallbacks _cb;
 
     HWND _hwnd = nullptr;
@@ -166,7 +165,7 @@ private:
 
     ID2D1DCRenderTarget* _rt = nullptr;
     ID2D1SolidColorBrush* _brush = nullptr;
-    ID2D1Bitmap* _brandBmp = nullptr;
+    ID2D1StrokeStyle* _roundCapStroke = nullptr;
     IDWriteTextFormat* _fmtTitle = nullptr;
     IDWriteTextFormat* _fmtHint = nullptr;
     IDWriteTextFormat* _fmtBtn = nullptr;

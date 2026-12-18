@@ -361,6 +361,8 @@ namespace RimeWeaselSuite
             LayoutDualLineRow(_lblRadicalTitle, _lblRadicalSub, _chkRadicalLookup, innerW, s, ref y);
             LayoutDualLineRow(_lblTradTitle, _lblTradSub, _chkTraditionalize, innerW, s, ref y);
             LayoutDualLineRow(_lblSuperAbbrevTitle, _lblSuperAbbrevSub, _chkSuperAbbrev, innerW, s, ref y);
+            LayoutDualLineRow(_lblWordCompTitle, _lblWordCompSub, _chkWordCompletion, innerW, s, ref y);
+            LayoutDualLineRow(_lblTypoTolTitle, _lblTypoTolSub, _chkTypoTolerance, innerW, s, ref y);
 
             _perfDiv2.Location = new Point(0, y + (int)Math.Round(4f * s));
             _perfDiv2.Size = new Size(innerW, 1);

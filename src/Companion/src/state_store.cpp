@@ -1,4 +1,5 @@
 #include "state_store.h"
+#include "pet_manifest_gen.h"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -381,16 +382,16 @@ std::wstring SanitizePetSkin(const std::wstring& raw) {
 
 std::wstring SanitizePetCostume(const std::wstring& raw) {
     std::wstring c = TrimLower(raw);
-    if (c == L"redhood" || c == L"wizard" || c == L"detective" || c == L"astronaut") {
-        return c;
+    for (int i = 0; i < kPetCostumeCount; ++i) {
+        if (c == kPetCostumeTable[i].key) return c;
     }
     return L"auto";
 }
 
 std::wstring SanitizePetIdleFreq(const std::wstring& raw) {
     std::wstring f = TrimLower(raw);
-    if (f == L"hyper" || f == L"lively" || f == L"normal" || f == L"relaxed" || f == L"minimal" || f == L"off") {
-        return f;
+    for (int i = 0; i < kPetIdleFreqCount; ++i) {
+        if (f == kPetIdleFreqTable[i].key) return f;
     }
     return L"normal";
 }

@@ -32,6 +32,8 @@ namespace RimeWeaselSuite
 
             bool isSilent = false;
             bool installGrammar = true;
+            bool grammarExplicitlyDisabled = false;
+            bool rootExplicit = false;
             string customUserData = "";
             string customRoot = SystemIntegration.GetDefaultInstallRoot();
             if (args != null)
@@ -47,6 +49,7 @@ namespace RimeWeaselSuite
                     else if (al == "/nogram" || al == "--no-grammar")
                     {
                         installGrammar = false;
+                        grammarExplicitlyDisabled = true;
                     }
                     else if (a.StartsWith("/USERDATA=", StringComparison.OrdinalIgnoreCase))
                     {
@@ -71,11 +74,13 @@ namespace RimeWeaselSuite
                             if (nl == "/nogram" || nl == "--no-grammar")
                             {
                                 installGrammar = false;
+                                grammarExplicitlyDisabled = true;
                                 continue;
                             }
                             sbPath.Append(' ').Append(args[j]);
                         }
                         customRoot = sbPath.ToString().Trim().Trim('"');
+                        rootExplicit = true;
                         break;
                     }
                 }
@@ -83,7 +88,7 @@ namespace RimeWeaselSuite
 
             if (isSilent)
             {
-                return RunSilentInstall(customRoot, customUserData, installGrammar);
+                return RunSilentInstall(customRoot, rootExplicit, customUserData, installGrammar, grammarExplicitlyDisabled);
             }
 
             Application.Run(new InstallerForm());
@@ -343,7 +348,7 @@ namespace RimeWeaselSuite
             }
         }
 
-        private static int RunSilentInstall(string rootDir, string customUserDataDir, bool installGrammarModel)
+        private static int RunSilentInstall(string rootDir, bool rootExplicit, string customUserDataDir, bool installGrammarModel, bool grammarExplicitlyDisabled)
         {
             var sb = new StringBuilder();
             string logPath = Path.Combine(Path.GetTempPath(), "rime-weasel-silent-install.log");
@@ -353,8 +358,30 @@ namespace RimeWeaselSuite
             };
             try
             {
-                log("Silent install started: rootDir=" + rootDir + ", userData=" + customUserDataDir + ", installGrammar=" + installGrammarModel);
-                ExecuteInstallPipeline(rootDir, true, true, "", null, log, "", "tray", "3a", true, false, customUserDataDir, installGrammarModel);
+                bool autoUpdateWeekly = true;
+                if (!rootExplicit)
+                {
+                    ExistingInstallationInfo existing = SystemIntegration.DetectExistingSongYunInstallation();
+                    if (existing != null)
+                    {
+                        rootDir = existing.RootDir;
+                        if (string.IsNullOrWhiteSpace(customUserDataDir) && existing.HasSplitUserData)
+                        {
+                            customUserDataDir = existing.UserDataDir;
+                        }
+                        if (existing.LoadedState != null)
+                        {
+                            autoUpdateWeekly = existing.LoadedState.AutoUpdateWeekly;
+                            if (!grammarExplicitlyDisabled)
+                            {
+                                installGrammarModel = SystemIntegration.IsGrammarModelInstalled(existing.UserDataDir);
+                            }
+                        }
+                        log("检测到已安装松韵套件 (" + existing.Source + "): RootDir=" + rootDir + ", UserData=" + existing.UserDataDir);
+                    }
+                }
+                log("Silent install started: rootDir=" + rootDir + ", userData=" + customUserDataDir + ", installGrammar=" + installGrammarModel + ", autoUpdateWeekly=" + autoUpdateWeekly);
+                ExecuteInstallPipeline(rootDir, true, autoUpdateWeekly, "", null, log, "", "tray", "3a", true, false, customUserDataDir, installGrammarModel, false, false);
                 log("Silent install completed successfully.");
                 try { File.WriteAllText(logPath, sb.ToString(), new UTF8Encoding(false)); } catch { }
                 return 0;
@@ -422,6 +449,29 @@ namespace RimeWeaselSuite
             string customUserDataDir,
             bool installGrammarModel)
         {
+            return ExecuteInstallPipeline(
+                rootDir, checkOnlineLatest, enableWeeklyAutoUpdate, syncDir, progress, log,
+                initialThemePreset, companionMode, petSkin, companionAutoStart, companionUserChanged,
+                customUserDataDir, installGrammarModel, false, false);
+        }
+
+        public static InstalledState ExecuteInstallPipeline(
+            string rootDir,
+            bool checkOnlineLatest,
+            bool enableWeeklyAutoUpdate,
+            string syncDir,
+            Action<int, string> progress,
+            Action<string> log,
+            string initialThemePreset,
+            string companionMode,
+            string petSkin,
+            bool companionAutoStart,
+            bool companionUserChanged,
+            string customUserDataDir,
+            bool installGrammarModel,
+            bool skinUserChanged,
+            bool syncUserChanged)
+        {
             if (progress == null) progress = delegate { };
             if (log == null) log = delegate { };
 
@@ -460,7 +510,7 @@ namespace RimeWeaselSuite
             bool prevHadGramFile = SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
             if (prev != null)
             {
-                state.ConfigSchemaVersion = 8;
+                state.ConfigSchemaVersion = 9;
                 state.PerfProfile = prev.PerfProfile;
                 state.PaddingPreset = prev.PaddingPreset;
                 state.ThemePreset = InstalledState.SanitizeThemePreset(prev.ThemePreset);
@@ -487,6 +537,8 @@ namespace RimeWeaselSuite
                 state.RadicalLookupEnabled = prev.RadicalLookupEnabled;
                 state.TraditionalizeEnabled = prev.TraditionalizeEnabled;
                 state.DisableSuperAbbrev = prev.DisableSuperAbbrev;
+                state.WordCompletionEnabled = prev.WordCompletionEnabled;
+                state.SpellingTypoTolerance = prev.SpellingTypoTolerance;
                 state.SlimFontChain = prev.SlimFontChain;
                 state.TerminalAsciiMode = prev.TerminalAsciiMode;
                 state.EditorAsciiMode = prev.EditorAsciiMode;
@@ -541,6 +593,11 @@ namespace RimeWeaselSuite
                 state.PetPosY = prev.PetPosY;
                 state.PetSyncSkinColor = prev.PetSyncSkinColor;
                 state.RecentSymbols = InstalledState.NormalizeRecentSymbols(prev.RecentSymbols);
+                if (skinUserChanged && !string.IsNullOrWhiteSpace(initialThemePreset))
+                {
+                    state.ApplySkinPresetDefaults(initialThemePreset);
+                    log("已应用新选择的候选栏皮肤方案：" + state.ThemePreset);
+                }
                 if (companionUserChanged)
                 {
                     state.CompanionMode = InstalledState.SanitizeCompanionMode(companionMode);
@@ -557,6 +614,11 @@ namespace RimeWeaselSuite
                 {
                     state.SyncMode = "folder";
                     state.SyncDir = normalizedSync;
+                }
+                else if (syncUserChanged)
+                {
+                    state.SyncMode = "local";
+                    state.SyncDir = "";
                 }
                 else
                 {

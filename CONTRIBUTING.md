@@ -30,19 +30,38 @@ Thank you for helping improve **松韵输入套件 (SongYun)**!
    ```
 3. Clean temporary report files before staging commits (`git status` should be clean).
 
+## Versioning Policy (Strict SemVer)
+
+All formal releases strictly follow **Semantic Versioning (`MAJOR.MINOR.PATCH`)** with **single-step monotonic increments** relative to the latest release tag (no skipped numbers, no downgrades, and no suffix tags):
+
+| Bump Level | Format (`A.B.C` ->) | When to Use |
+| --- | --- | --- |
+| `PATCH` | `A.B.(C+1)` | Bug fixes, UI/interaction polish, performance tuning, documentation, or upstream asset/compatibility updates |
+| `MINOR` | `A.(B+1).0` | Backward-compatible new features, new configuration options, or installer/sync capabilities |
+| `MAJOR` | `(A+1).0.0` | Breaking architecture/data-format changes or generational redesigns (requires explicit `-AllowMajor` confirmation) |
+
 ## Release Process (Maintainers Only)
 
 Release installers (`dist\`) must **only** be built and published when cutting a formal versioned release:
 
-1. Bump the version in [`VERSION`](VERSION) (`X.Y.Z`).
-2. Add a dated release section `## [X.Y.Z] - YYYY-MM-DD` to [`CHANGELOG.md`](CHANGELOG.md) summarizing all user-facing features, fixes, and upgrade notes (no `TODO`/`TBD` placeholders).
-3. Build release artifacts explicitly (`build.ps1` automatically validates `CHANGELOG.md` before packaging):
+1. Prepare the version bump using [`scripts\prepare-release.ps1`](scripts/prepare-release.ps1) (automatically updates [`VERSION`](VERSION), the fallback version in [`ProductIdentity.cs`](src/Shared/Core/ProductIdentity.cs), and prepends a dated [`CHANGELOG.md`](CHANGELOG.md) template):
    ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\prepare-release.ps1 -Bump patch
+   # Or for backward-compatible new features:
+   powershell -ExecutionPolicy Bypass -File .\scripts\prepare-release.ps1 -Bump minor
+   # MAJOR bumps require explicit approval:
+   powershell -ExecutionPolicy Bypass -File .\scripts\prepare-release.ps1 -Bump major -AllowMajor
+   ```
+2. Edit the generated `## [X.Y.Z] - YYYY-MM-DD` section in [`CHANGELOG.md`](CHANGELOG.md) summarizing all user-facing features, fixes, and upgrade notes (remove all `TODO` placeholders).
+3. Validate version policy & build release artifacts (`build.ps1` automatically runs `scripts\check-release-version.ps1` and `scripts\extract-release-notes.ps1` before packaging):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\check-release-version.ps1
    powershell -ExecutionPolicy Bypass -File .\build.ps1 -Mode All
    .\dist\SongYun-Setup-Online-vX.Y.Z.exe --verify-payload
+   .\dist\SongYun-Setup-Offline-vX.Y.Z.exe --verify-payload
    powershell -ExecutionPolicy Bypass -File .\scripts\extract-release-notes.ps1 -Version X.Y.Z -ShaSumsPath .\dist\SHA256SUMS.txt
    ```
-4. Tag and push `vX.Y.Z` to trigger `.github/workflows/release.yml`, which attaches the installers, `SHA256SUMS.txt`, provenance attestations, and the extracted changelog notes to the GitHub Release.
+4. Tag and push `vX.Y.Z` to trigger `.github/workflows/release.yml`, which enforces the version policy, runs `--self-test` / `--verify-payload`, and attaches the installers, `SHA256SUMS.txt`, provenance attestations, and extracted changelog notes to the GitHub Release.
 
 ## License
 

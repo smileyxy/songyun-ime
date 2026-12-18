@@ -29,6 +29,7 @@ namespace RimeWeaselSuite
     {
         public InstalledState()
         {
+            SpellingTypoTolerance = true;
             PetSyncSkinColor = true;
             PetCostume = "auto";
             PetIdleFreq = "normal";
@@ -107,6 +108,8 @@ namespace RimeWeaselSuite
         public bool RadicalLookupEnabled { get; set; }
         public bool TraditionalizeEnabled { get; set; }
         public bool DisableSuperAbbrev { get; set; }
+        public bool WordCompletionEnabled { get; set; }
+        public bool SpellingTypoTolerance { get; set; }
         public bool SlimFontChain { get; set; }
         public bool TerminalAsciiMode { get; set; }
         public bool EditorAsciiMode { get; set; }
@@ -166,7 +169,7 @@ namespace RimeWeaselSuite
             var state = new InstalledState
             {
                 PackageVersion = ProductIdentity.SuiteVersion,
-                ConfigSchemaVersion = 8,
+                ConfigSchemaVersion = 9,
                 RootDir = cleanRoot,
                 WeaselDir = Path.Combine(cleanRoot, "Weasel"),
                 UserDataDir = Path.Combine(cleanRoot, "UserData"),
@@ -259,6 +262,8 @@ namespace RimeWeaselSuite
                 RadicalLookupEnabled = true;
                 TraditionalizeEnabled = true;
                 DisableSuperAbbrev = false;
+                WordCompletionEnabled = false;
+                SpellingTypoTolerance = true;
                 WarmupCache = true;
                 HighPriorityServer = true;
                 PerfProfile = "smooth";
@@ -274,7 +279,9 @@ namespace RimeWeaselSuite
                 ContextualSuggestions = false;
                 RadicalLookupEnabled = false;
                 TraditionalizeEnabled = false;
-                DisableSuperAbbrev = false;
+                DisableSuperAbbrev = true;
+                WordCompletionEnabled = false;
+                SpellingTypoTolerance = false;
                 WarmupCache = true;
                 HighPriorityServer = true;
                 PerfProfile = "extreme";
@@ -291,6 +298,8 @@ namespace RimeWeaselSuite
                 RadicalLookupEnabled = true;
                 TraditionalizeEnabled = true;
                 DisableSuperAbbrev = false;
+                WordCompletionEnabled = false;
+                SpellingTypoTolerance = true;
                 WarmupCache = true;
                 HighPriorityServer = true;
                 PerfProfile = "accuracy";
@@ -307,6 +316,8 @@ namespace RimeWeaselSuite
                 RadicalLookupEnabled = false;
                 TraditionalizeEnabled = false;
                 DisableSuperAbbrev = false;
+                WordCompletionEnabled = false;
+                SpellingTypoTolerance = true;
                 WarmupCache = false;
                 HighPriorityServer = false;
                 PerfProfile = "lite";
@@ -325,7 +336,8 @@ namespace RimeWeaselSuite
             if (pipe == "fast" && scale == "full" &&
                 (!GrammarEnabled || (CollocationMaxLength == 4 && MaxHomophones == 5 && MaxHomographs == 5)) &&
                 !ContextualSuggestions &&
-                RadicalLookupEnabled && TraditionalizeEnabled && !DisableSuperAbbrev &&
+                RadicalLookupEnabled && TraditionalizeEnabled &&
+                !DisableSuperAbbrev && !WordCompletionEnabled && SpellingTypoTolerance &&
                 WarmupCache && HighPriorityServer)
             {
                 return "smooth";
@@ -333,7 +345,8 @@ namespace RimeWeaselSuite
             if (pipe == "cpp" && scale == "slim" &&
                 (!GrammarEnabled || (CollocationMaxLength == 4 && MaxHomophones == 5 && MaxHomographs == 5)) &&
                 !ContextualSuggestions &&
-                !RadicalLookupEnabled && !TraditionalizeEnabled && !DisableSuperAbbrev &&
+                !RadicalLookupEnabled && !TraditionalizeEnabled &&
+                DisableSuperAbbrev && !WordCompletionEnabled && !SpellingTypoTolerance &&
                 WarmupCache && HighPriorityServer)
             {
                 return "extreme";
@@ -341,14 +354,16 @@ namespace RimeWeaselSuite
             if (pipe == "fast" && scale == "full" &&
                 GrammarEnabled && CollocationMaxLength == 5 &&
                 MaxHomophones == 7 && MaxHomographs == 7 && !ContextualSuggestions &&
-                RadicalLookupEnabled && TraditionalizeEnabled && !DisableSuperAbbrev &&
+                RadicalLookupEnabled && TraditionalizeEnabled &&
+                !DisableSuperAbbrev && !WordCompletionEnabled && SpellingTypoTolerance &&
                 WarmupCache && HighPriorityServer)
             {
                 return "accuracy";
             }
             if (pipe == "cpp" && scale == "slim" && !GrammarEnabled &&
                 !ContextualSuggestions && !RadicalLookupEnabled && !TraditionalizeEnabled &&
-                !DisableSuperAbbrev && !WarmupCache && !HighPriorityServer)
+                !DisableSuperAbbrev && !WordCompletionEnabled && SpellingTypoTolerance &&
+                !WarmupCache && !HighPriorityServer)
             {
                 return "lite";
             }
@@ -789,15 +804,13 @@ namespace RimeWeaselSuite
         public static string SanitizePetCostume(string raw)
         {
             string c = (raw ?? "").Trim().ToLowerInvariant();
-            if (c == "redhood" || c == "wizard" || c == "detective" || c == "astronaut") return c;
-            return "auto";
+            return PetManifest.IsValidCostumeKey(c) ? c : "auto";
         }
 
         public static string SanitizePetIdleFreq(string raw)
         {
             string f = (raw ?? "").Trim().ToLowerInvariant();
-            if (f == "hyper" || f == "lively" || f == "normal" || f == "relaxed" || f == "minimal" || f == "off") return f;
-            return "normal";
+            return PetManifest.IsValidIdleFreqKey(f) ? f : "normal";
         }
 
         public static int SanitizePetSizePx(int raw)
@@ -862,5 +875,14 @@ namespace RimeWeaselSuite
         public string AppName { get; set; }
         public string SyncDir { get; set; }
         public bool Exists { get; set; }
+    }
+
+    public sealed class ExistingInstallationInfo
+    {
+        public string RootDir { get; set; }
+        public string UserDataDir { get; set; }
+        public bool HasSplitUserData { get; set; }
+        public string Source { get; set; }
+        public InstalledState LoadedState { get; set; }
     }
 }

@@ -66,6 +66,54 @@ namespace RimeWeaselSuite
         }
     }
 
+    internal static class DialogCardScroll
+    {
+        public static Panel AttachScrollableLabel(Form owner, ModernCard card, Label lbl, Rectangle bounds, Color bgColor, bool isDark)
+        {
+            var pnlScroll = new Panel
+            {
+                Location = bounds.Location,
+                Size = bounds.Size,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AutoScroll = true,
+                AutoScrollMargin = new Size(0, 4),
+                BackColor = bgColor
+            };
+            DwmHelper.ApplyControlScrollTheme(pnlScroll, isDark);
+
+            lbl.Location = Point.Empty;
+            lbl.AutoSize = true;
+            lbl.UseMnemonic = false;
+            lbl.BackColor = bgColor;
+            lbl.MaximumSize = new Size(Math.Max(120, bounds.Width - 2), 0);
+
+            pnlScroll.Controls.Add(lbl);
+            card.Controls.Add(pnlScroll);
+
+            EventHandler syncWrap = delegate
+            {
+                if (pnlScroll.IsDisposed || lbl.IsDisposed) return;
+                int targetW = Math.Max(120, pnlScroll.ClientSize.Width - 2);
+                if (lbl.MaximumSize.Width != targetW)
+                {
+                    lbl.MaximumSize = new Size(targetW, 0);
+                    int afterW = Math.Max(120, pnlScroll.ClientSize.Width - 2);
+                    if (afterW < targetW)
+                    {
+                        lbl.MaximumSize = new Size(afterW, 0);
+                    }
+                }
+            };
+
+            pnlScroll.SizeChanged += syncWrap;
+            if (owner != null)
+            {
+                owner.Load += syncWrap;
+            }
+            return pnlScroll;
+        }
+    }
+
     internal sealed class CleanUninstallDialog : Form
     {
         private readonly ModernPresetCard _cardClean;
@@ -84,8 +132,11 @@ namespace RimeWeaselSuite
             string userDataDir = (state != null && !string.IsNullOrEmpty(state.UserDataDir)) ? state.UserDataDir : Path.Combine(rootDir, "UserData");
             bool isSplitUser = SystemIntegration.IsCustomSplitUserData(rootDir, userDataDir);
 
+            int summaryH = isSplitUser ? 178 : 154;
+            int yOff = summaryH - 142;
+
             Text = "彻底卸载" + ProductIdentity.SuiteNameZh + "（零残留清理）";
-            ClientSize = new Size(540, isSplitUser ? 482 : 460);
+            ClientSize = new Size(540, 460 + yOff);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -117,7 +168,6 @@ namespace RimeWeaselSuite
                 AutoSize = true
             };
 
-            int summaryH = isSplitUser ? 164 : 142;
             var cardSummary = new ModernCard
             {
                 HeaderTitle = "清理范围声明",
@@ -136,15 +186,11 @@ namespace RimeWeaselSuite
                        "• 清除定时计划任务、开始菜单快捷方式及系统配置项\r\n" +
                        pathBullets +
                        "• 绝不会删除 iCloud / 网盘同步文件夹或 WebDAV 远端备份",
-                Location = new Point(16, 44),
-                Size = new Size(468, summaryH - 54),
-                ForeColor = pal.Ink,
-                BackColor = Color.Transparent
+                ForeColor = pal.Ink
             };
-            cardSummary.Controls.Add(lblDetails);
+            DialogCardScroll.AttachScrollableLabel(this, cardSummary, lblDetails, new Rectangle(16, 44, 468, summaryH - 54), pal.DangerSoft, pal.IsDark);
             cardSummary.ApplyTheme(pal);
 
-            int yOff = isSplitUser ? 22 : 0;
             var lblStrategy = new Label
             {
                 Text = "选择本地词库与配置处理方式",
@@ -342,7 +388,7 @@ namespace RimeWeaselSuite
                 Location = new Point(16, 48),
                 Size = new Size(388, 30),
                 Text = "",
-                PlaceholderText = "请选择或输入空的迁移目标路径，如 E:\\RimeData\\UserData"
+                PlaceholderText = "可直接输入/粘贴空的迁移目标路径（支持隐藏目录与 %AppData%）"
             };
             _txtTargetDir.ApplyTheme(_palette);
 
@@ -356,34 +402,29 @@ namespace RimeWeaselSuite
             btnBrowse.ApplyTheme(_palette);
             btnBrowse.Click += delegate
             {
-                using (var fbd = new FolderBrowserDialog())
+                string picked;
+                if (ModernFolderPicker.TryPickFolder(this, "选择词库与模型迁移目标文件夹（可直接输入或粘贴隐藏目录路径）", _txtTargetDir.Text, out picked))
                 {
-                    fbd.Description = "选择用于存放词库与模型（UserData）的目标文件夹（建议空文件夹）";
-                    string cur = (_txtTargetDir.Text ?? "").Trim();
-                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur)) fbd.SelectedPath = cur;
-                    if (fbd.ShowDialog() == DialogResult.OK)
+                    string sel = picked.Trim();
+                    string trimmed = sel.TrimEnd('\\');
+                    string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
+                    if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
+                        !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
                     {
-                        string sel = fbd.SelectedPath.Trim();
-                        string trimmed = sel.TrimEnd('\\');
-                        string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                        if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
-                            !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (Directory.Exists(trimmed) && Directory.GetFileSystemEntries(trimmed).Length == 0)
-                            {
-                                sel = trimmed;
-                            }
-                            else
-                            {
-                                sel = Path.Combine(baseForCombine, "UserData");
-                            }
-                        }
-                        else
+                        if (Directory.Exists(trimmed) && Directory.GetFileSystemEntries(trimmed).Length == 0)
                         {
                             sel = trimmed;
                         }
-                        _txtTargetDir.Text = sel;
+                        else
+                        {
+                            sel = Path.Combine(baseForCombine, "UserData");
+                        }
                     }
+                    else
+                    {
+                        sel = trimmed;
+                    }
+                    _txtTargetDir.Text = sel;
                 }
             };
 
@@ -484,7 +525,7 @@ namespace RimeWeaselSuite
             string syncDir = _state != null ? _state.SyncDir : "";
             if (!SystemIntegration.ValidateUserDataDir(rawTarget, rootDir, syncDir, out normTarget, out err))
             {
-                MessageBox.Show(err, "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ModernMessageBox.Show(this, _palette, err, "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             string oldDir = (_state != null && !string.IsNullOrEmpty(_state.UserDataDir)) ? Path.GetFullPath(_state.UserDataDir).TrimEnd('\\') : "";
@@ -495,13 +536,13 @@ namespace RimeWeaselSuite
                     nt.StartsWith(oldDir + "\\", StringComparison.OrdinalIgnoreCase) ||
                     oldDir.StartsWith(nt + "\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    MessageBox.Show("目标目录不能与当前词库目录相同或互相嵌套。", "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ModernMessageBox.Show(this, _palette, "目标目录不能与当前词库目录相同或互相嵌套。", "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
             if (Directory.Exists(normTarget) && Directory.GetFileSystemEntries(normTarget).Length > 0)
             {
-                MessageBox.Show("目标目录非空，请选择空文件夹或新建子目录以避免覆盖无关文件。", "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ModernMessageBox.Show(this, _palette, "目标目录非空，请选择空文件夹或新建子目录以避免覆盖无关文件。", "目标目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -515,11 +556,13 @@ namespace RimeWeaselSuite
     internal sealed class RunningAppPickerDialog : Form
     {
         private readonly ThemePalette _palette;
-        private readonly ListBox _listBox;
+        private readonly ModernInputBox _txtFilter;
+        private readonly ModernListBox _listBox;
         private readonly ModernButton _btnConfirm;
         private readonly ModernButton _btnRefresh;
         private readonly Label _lblCount;
-        private List<RunningAppInfo> _apps = new List<RunningAppInfo>();
+        private List<RunningAppInfo> _allApps = new List<RunningAppInfo>();
+        private readonly List<RunningAppInfo> _filteredApps = new List<RunningAppInfo>();
 
         public string SelectedExeName { get; private set; }
 
@@ -528,7 +571,7 @@ namespace RimeWeaselSuite
             _palette = palette ?? ThemePalette.Light;
             SuspendLayout();
             Text = "选择当前正在运行的程序窗口";
-            ClientSize = new Size(520, 412);
+            ClientSize = new Size(528, 456);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -545,46 +588,79 @@ namespace RimeWeaselSuite
                 Tag = "muted",
                 ForeColor = _palette.Muted,
                 Location = new Point(18, 14),
-                Size = new Size(390, 22),
+                Size = new Size(492, 22),
                 AutoEllipsis = true,
                 BackColor = Color.Transparent
+            };
+
+            _txtFilter = new ModernInputBox
+            {
+                Location = new Point(18, 44),
+                Size = new Size(418, 30),
+                PlaceholderText = "输入进程名或窗口标题快速筛选..."
+            };
+            _txtFilter.TextChanged += delegate { ApplyFilter(); };
+            _txtFilter.InnerTextBox.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (_filteredApps.Count == 0) return;
+                if (e.KeyCode == Keys.Down)
+                {
+                    e.SuppressKeyPress = true;
+                    int next = (_listBox.SelectedIndex < 0) ? 0 : Math.Min(_filteredApps.Count - 1, _listBox.SelectedIndex + 1);
+                    _listBox.SelectedIndex = next;
+                }
+                else if (e.KeyCode == Keys.Up)
+                {
+                    e.SuppressKeyPress = true;
+                    int prev = (_listBox.SelectedIndex <= 0) ? 0 : (_listBox.SelectedIndex - 1);
+                    _listBox.SelectedIndex = prev;
+                }
+                else if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    ConfirmSelection();
+                }
             };
 
             _btnRefresh = new ModernButton
             {
                 Text = "刷新",
-                Variant = ModernButtonVariant.Ghost,
-                Location = new Point(442, 11),
-                Size = new Size(60, 26)
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(444, 44),
+                Size = new Size(66, 30)
             };
-            _btnRefresh.ApplyTheme(_palette);
             _btnRefresh.Click += delegate { LoadApps(); };
 
-            _listBox = new ListBox
+            _listBox = new ModernListBox
             {
-                Location = new Point(18, 44),
-                Size = new Size(484, 304),
-                DrawMode = DrawMode.OwnerDrawFixed,
-                ItemHeight = 32,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = _palette.Surface,
-                ForeColor = _palette.Ink,
-                IntegralHeight = false
+                Location = new Point(18, 84),
+                Size = new Size(492, 306),
+                ItemHeight = 34,
+                PrimaryColumnWidth = 156,
+                EmptyText = "未检测到可用的图形窗口程序"
             };
-            _listBox.DrawItem += OnDrawAppItem;
             _listBox.SelectedIndexChanged += delegate
             {
-                _btnConfirm.Enabled = (_listBox.SelectedIndex >= 0 && _listBox.SelectedIndex < _apps.Count);
+                _btnConfirm.Enabled = (_listBox.SelectedIndex >= 0 && _listBox.SelectedIndex < _filteredApps.Count);
             };
-            _listBox.DoubleClick += delegate { ConfirmSelection(); };
+            _listBox.ItemActivated += delegate { ConfirmSelection(); };
+
+            var divFooter = new Panel
+            {
+                Tag = "hairline",
+                Location = new Point(0, 400),
+                Size = new Size(528, 1),
+                BackColor = _palette.Hairline
+            };
 
             _lblCount = new Label
             {
                 Text = "",
                 Tag = "muted",
                 ForeColor = _palette.Muted,
-                Location = new Point(18, 366),
-                Size = new Size(240, 22),
+                Location = new Point(18, 417),
+                Size = new Size(254, 22),
+                AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
                 BackColor = Color.Transparent
             };
@@ -593,26 +669,24 @@ namespace RimeWeaselSuite
             {
                 Text = "添加到默认英文",
                 Variant = ModernButtonVariant.Primary,
-                Location = new Point(268, 362),
-                Size = new Size(134, 32),
+                Location = new Point(282, 411),
+                Size = new Size(134, 34),
                 Enabled = false
             };
-            _btnConfirm.ApplyTheme(_palette);
             _btnConfirm.Click += delegate { ConfirmSelection(); };
 
             var btnCancel = new ModernButton
             {
                 Text = "取消",
                 Variant = ModernButtonVariant.Secondary,
-                Location = new Point(412, 362),
-                Size = new Size(90, 32),
+                Location = new Point(426, 411),
+                Size = new Size(84, 34),
                 DialogResult = DialogResult.Cancel
             };
-            btnCancel.ApplyTheme(_palette);
 
             Controls.AddRange(new Control[]
             {
-                lblHead, _btnRefresh, _listBox, _lblCount, _btnConfirm, btnCancel
+                lblHead, _txtFilter, _btnRefresh, _listBox, divFooter, _lblCount, _btnConfirm, btnCancel
             });
             AcceptButton = _btnConfirm;
             CancelButton = btnCancel;
@@ -621,62 +695,90 @@ namespace RimeWeaselSuite
             ResumeLayout(false);
             PerformLayout();
 
+            UiDraw.ApplyThemeTree(this, _palette);
+
             Load += delegate
             {
-                float s = UiDraw.GetControlScale(this);
-                _listBox.ItemHeight = (int)Math.Round(32f * s);
                 LoadApps();
             };
         }
 
         private void LoadApps()
         {
-            _apps = SystemIntegration.ListRunningWindowApps();
-            _listBox.BeginUpdate();
-            _listBox.Items.Clear();
-            for (int i = 0; i < _apps.Count; i++)
+            _allApps = SystemIntegration.ListRunningWindowApps() ?? new List<RunningAppInfo>();
+            ApplyFilter();
+        }
+
+        private void ApplyFilter()
+        {
+            string prevExe = (_listBox.SelectedIndex >= 0 && _listBox.SelectedIndex < _filteredApps.Count)
+                ? (_filteredApps[_listBox.SelectedIndex].ExeName ?? "")
+                : "";
+            string q = (_txtFilter.Text ?? "").Trim();
+
+            _filteredApps.Clear();
+            var listItems = new List<ModernListItem>();
+            int restoreIdx = 0;
+
+            for (int i = 0; i < _allApps.Count; i++)
             {
-                _listBox.Items.Add(_apps[i]);
+                RunningAppInfo app = _allApps[i];
+                if (app == null) continue;
+                if (!string.IsNullOrEmpty(q))
+                {
+                    bool hitExe = !string.IsNullOrEmpty(app.ExeName) && app.ExeName.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool hitTitle = !string.IsNullOrEmpty(app.WindowTitle) && app.WindowTitle.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!hitExe && !hitTitle) continue;
+                }
+                if (!string.IsNullOrEmpty(prevExe) && string.Equals(app.ExeName, prevExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    restoreIdx = _filteredApps.Count;
+                }
+                _filteredApps.Add(app);
+                listItems.Add(new ModernListItem
+                {
+                    PrimaryText = app.ExeName ?? "",
+                    SecondaryText = app.WindowTitle ?? "",
+                    PrimaryMonospace = true,
+                    Tag = app
+                });
             }
-            _listBox.EndUpdate();
-            _lblCount.Text = _apps.Count > 0 ? string.Format("共检测到 {0} 个运行中的窗口程序", _apps.Count) : "未检测到可用的图形窗口程序";
-            if (_apps.Count > 0) _listBox.SelectedIndex = 0;
-            _btnConfirm.Enabled = (_apps.Count > 0);
+
+            if (_allApps.Count == 0)
+            {
+                _listBox.EmptyText = "未检测到可用的图形窗口程序";
+                _lblCount.Text = "未检测到可用的图形窗口程序";
+            }
+            else if (string.IsNullOrEmpty(q))
+            {
+                _listBox.EmptyText = "未检测到可用的图形窗口程序";
+                _lblCount.Text = string.Format("共检测到 {0} 个运行中的窗口程序", _allApps.Count);
+            }
+            else
+            {
+                _listBox.EmptyText = "未找到匹配的程序窗口";
+                _lblCount.Text = string.Format("匹配 {0} / {1} 个运行中的窗口程序", _filteredApps.Count, _allApps.Count);
+            }
+
+            _listBox.SetItems(listItems);
+            if (_filteredApps.Count > 0)
+            {
+                _listBox.SelectedIndex = restoreIdx;
+                _btnConfirm.Enabled = true;
+            }
+            else
+            {
+                _btnConfirm.Enabled = false;
+            }
         }
 
         private void ConfirmSelection()
         {
             int idx = _listBox.SelectedIndex;
-            if (idx < 0 || idx >= _apps.Count) return;
-            SelectedExeName = _apps[idx].ExeName;
+            if (idx < 0 || idx >= _filteredApps.Count) return;
+            SelectedExeName = _filteredApps[idx].ExeName;
             DialogResult = DialogResult.OK;
             Close();
-        }
-
-        private void OnDrawAppItem(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index < 0 || e.Index >= _apps.Count) return;
-            RunningAppInfo item = _apps[e.Index];
-            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-            Color bg = selected ? _palette.AccentSoft : _palette.Surface;
-            using (var br = new SolidBrush(bg))
-            {
-                e.Graphics.FillRectangle(br, e.Bounds);
-            }
-            using (var pen = new Pen(_palette.Hairline, 1f))
-            {
-                e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-            }
-            float s = UiDraw.GetScale(e.Graphics, Font);
-            int pad = (int)Math.Round(10f * s);
-            int exeW = (int)Math.Round(156f * s);
-            Rectangle exeRect = new Rectangle(e.Bounds.Left + pad, e.Bounds.Top, exeW, e.Bounds.Height);
-            Rectangle titleRect = new Rectangle(exeRect.Right + pad, e.Bounds.Top, Math.Max(40, e.Bounds.Width - exeRect.Right - pad * 2), e.Bounds.Height);
-            using (var mf = UiDraw.CreateMonoFont(Math.Max(8.8f, Font.Size * 0.94f), FontStyle.Bold))
-            {
-                TextRenderer.DrawText(e.Graphics, item.ExeName, mf, exeRect, selected ? _palette.AccentInk : _palette.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-            }
-            TextRenderer.DrawText(e.Graphics, item.WindowTitle, Font, titleRect, _palette.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         }
     }
 
@@ -695,7 +797,7 @@ namespace RimeWeaselSuite
 
             SuspendLayout();
             Text = "关于与开源许可 · " + ProductIdentity.SuiteNameZh;
-            ClientSize = new Size(560, 444);
+            ClientSize = new Size(560, 496);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -759,7 +861,7 @@ namespace RimeWeaselSuite
                 HeaderTitle = "上游开源组件与致谢声明",
                 HeaderRightText = "第三方源码与协议汇总",
                 Location = new Point(20, 102),
-                Size = new Size(520, 214)
+                Size = new Size(520, 266)
             };
 
             var lblNotice = new Label
@@ -771,14 +873,11 @@ namespace RimeWeaselSuite
                     "  已按全拼场景裁剪非必要方案，并新增 suite_*.lua 与配置中心参数覆盖。\r\n\r\n" +
                     "• 万象中文语法模型 (amzxyz) — CC BY 4.0\r\n" +
                     "  基于 RIME-LMDG / rime-wanxiang-data 分发（model 未经修改，无背书关联）。\r\n\r\n" +
-                    "• 本项目为独立开源发行套件，与上游作者、Apple 或腾讯/微信无从属关联。",
+                    "• 本项目为独立社区维护的开源发行套件，与上述上游项目作者无从属或背书关联。",
                 Font = new Font("Microsoft YaHei UI", 8.6f),
-                ForeColor = _palette.Ink,
-                Location = new Point(16, 44),
-                Size = new Size(488, 158),
-                BackColor = Color.Transparent
+                ForeColor = _palette.Ink
             };
-            cardUpstream.Controls.Add(lblNotice);
+            DialogCardScroll.AttachScrollableLabel(this, cardUpstream, lblNotice, new Rectangle(16, 44, 488, 210), _palette.Surface, _palette.IsDark);
             cardUpstream.ApplyTheme(_palette);
 
             _lblUpdateStatus = new Label
@@ -786,7 +885,7 @@ namespace RimeWeaselSuite
                 Text = "套件状态：本地版本 v" + ProductIdentity.SuiteVersion + "（可点击右侧检查 GitHub Releases）",
                 Font = new Font("Microsoft YaHei UI", 8.6f),
                 ForeColor = _palette.Muted,
-                Location = new Point(20, 328),
+                Location = new Point(20, 380),
                 Size = new Size(520, 42),
                 AutoEllipsis = true,
                 BackColor = Color.Transparent
@@ -794,7 +893,7 @@ namespace RimeWeaselSuite
 
             var footerDivider = new Panel
             {
-                Location = new Point(0, 384),
+                Location = new Point(0, 436),
                 Size = new Size(560, 1),
                 BackColor = _palette.Hairline
             };
@@ -803,7 +902,7 @@ namespace RimeWeaselSuite
             {
                 Text = "打开开源许可",
                 Variant = ModernButtonVariant.Secondary,
-                Location = new Point(20, 396),
+                Location = new Point(20, 448),
                 Size = new Size(122, 34)
             };
             btnOpenLicense.ApplyTheme(_palette);
@@ -816,7 +915,7 @@ namespace RimeWeaselSuite
             {
                 Text = "打开第三方声明",
                 Variant = ModernButtonVariant.Secondary,
-                Location = new Point(150, 396),
+                Location = new Point(150, 448),
                 Size = new Size(126, 34)
             };
             btnOpenNotices.ApplyTheme(_palette);
@@ -829,7 +928,7 @@ namespace RimeWeaselSuite
             {
                 Text = "检查套件新版",
                 Variant = ModernButtonVariant.Secondary,
-                Location = new Point(284, 396),
+                Location = new Point(284, 448),
                 Size = new Size(122, 34)
             };
             _btnCheckSuite.ApplyTheme(_palette);
@@ -839,7 +938,7 @@ namespace RimeWeaselSuite
             {
                 Text = "关闭",
                 Variant = ModernButtonVariant.Primary,
-                Location = new Point(450, 396),
+                Location = new Point(450, 448),
                 Size = new Size(90, 34),
                 DialogResult = DialogResult.OK
             };

@@ -273,7 +273,7 @@ namespace RimeWeaselSuite
                         {
                             SyncOverviewUpdateControlsFromState();
                             if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
-                            MessageBox.Show(
+                            ShowMsg(
                                 "修改「定时自动更新」计划任务未完成（可能需要管理员权限）。",
                                 ProductIdentity.ManagerTitleZh,
                                 MessageBoxButtons.OK,
@@ -343,7 +343,7 @@ namespace RimeWeaselSuite
                     {
                         SafeUi(delegate
                         {
-                            MessageBox.Show(
+                            ShowMsg(
                                 "更新「定时自动更新」计划任务未完成（可能需要管理员权限）。",
                                 ProductIdentity.ManagerTitleZh,
                                 MessageBoxButtons.OK,
@@ -426,7 +426,7 @@ namespace RimeWeaselSuite
         {
             if (!TryBeginBusy()) return;
 
-            _state.ConfigSchemaVersion = 8;
+            _state.ConfigSchemaVersion = 9;
             if (_pageBuilt[2])
             {
                 _state.ThemePreset = InstalledState.SanitizeThemePreset(_selectedSkinId);
@@ -471,6 +471,8 @@ namespace RimeWeaselSuite
                 _state.RadicalLookupEnabled = _chkRadicalLookup != null ? _chkRadicalLookup.Checked : _state.RadicalLookupEnabled;
                 _state.TraditionalizeEnabled = _chkTraditionalize != null ? _chkTraditionalize.Checked : _state.TraditionalizeEnabled;
                 _state.DisableSuperAbbrev = _chkSuperAbbrev != null ? !_chkSuperAbbrev.Checked : _state.DisableSuperAbbrev;
+                _state.WordCompletionEnabled = _chkWordCompletion != null ? _chkWordCompletion.Checked : _state.WordCompletionEnabled;
+                _state.SpellingTypoTolerance = _chkTypoTolerance != null ? _chkTypoTolerance.Checked : _state.SpellingTypoTolerance;
 
                 _state.GrammarEnabled = _chkGrammarEnabled.Checked && SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
                 _state.CollocationMaxLength = _sldCollocMax.Value;
@@ -526,7 +528,7 @@ namespace RimeWeaselSuite
                 AppendLog("写入配置文件失败: " + ex.Message);
                 SetFooterStatus("保存失败：" + ex.Message);
                 EndBusy();
-                MessageBox.Show("保存配置失败：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowMsg("保存配置失败：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -622,7 +624,7 @@ namespace RimeWeaselSuite
                         else
                         {
                             SetFooterStatus("已保存，但部署返回异常");
-                            MessageBox.Show("设置已保存，但重新部署返回异常，请打开日志或诊断页检查。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            ShowMsg("设置已保存，但重新部署返回异常，请打开日志或诊断页检查。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     });
                 }
@@ -632,7 +634,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetFooterStatus("部署异常：" + ex.Message);
-                        MessageBox.Show("配置已保存，但部署时发生异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        ShowMsg("配置已保存，但部署时发生异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 finally
@@ -656,7 +658,7 @@ namespace RimeWeaselSuite
             string preErr;
             if (!WebDavSyncClient.BuildEffectiveRootUri(url, remoteDir, out bUri, out rUri, out preErr))
             {
-                MessageBox.Show(preErr, "WebDAV 连接参数无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMsg(preErr, "WebDAV 连接参数无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -676,7 +678,7 @@ namespace RimeWeaselSuite
                         _lblSyncStatus.Text = ok ? "WebDAV 连接测试通过" : "WebDAV 测试失败";
                         _toolTip.SetToolTip(_lblSyncStatus, msg);
                         SetFooterStatus(_lblSyncStatus.Text);
-                        MessageBox.Show(msg, "WebDAV 连接测试", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                        ShowMsg(msg, "WebDAV 连接测试", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                     });
                 }
                 catch (Exception ex)
@@ -685,7 +687,7 @@ namespace RimeWeaselSuite
                     {
                         _lblSyncStatus.Text = "WebDAV 测试异常";
                         SetFooterStatus(_lblSyncStatus.Text);
-                        MessageBox.Show("测试连接时发生异常：" + ex.Message, "WebDAV 连接测试", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        ShowMsg("测试连接时发生异常：" + ex.Message, "WebDAV 连接测试", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 finally
@@ -718,13 +720,13 @@ namespace RimeWeaselSuite
                 string rawDir = (_txtSyncDir.Text ?? "").Trim();
                 if (string.IsNullOrWhiteSpace(rawDir))
                 {
-                    MessageBox.Show("请选择本地云盘同步文件夹；如果不再同步，请将同步方式切换为「纯本地（不同步）」。", "缺少同步目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg("请选择本地云盘同步文件夹；如果不再同步，请将同步方式切换为「纯本地（不同步）」。", "缺少同步目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 string syncErr;
                 if (!SystemIntegration.ValidateSyncDir(rawDir, _state.UserDataDir, out normSyncDir, out syncErr))
                 {
-                    MessageBox.Show(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
@@ -734,7 +736,7 @@ namespace RimeWeaselSuite
                 string davErr;
                 if (!WebDavSyncClient.BuildEffectiveRootUri(_txtWebDavUrl.Text, _txtWebDavRemoteDir.Text, out bUri, out rUri, out davErr))
                 {
-                    MessageBox.Show(davErr, "WebDAV 配置无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg(davErr, "WebDAV 配置无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 string unusedErr;
@@ -759,7 +761,7 @@ namespace RimeWeaselSuite
                 _txtInstallId.Text = _state.InstallationId;
             }
 
-            _state.ConfigSchemaVersion = Math.Max(8, _state.ConfigSchemaVersion);
+            _state.ConfigSchemaVersion = Math.Max(9, _state.ConfigSchemaVersion);
             _state.SyncMode = mode;
 
             if (mode == "folder")
@@ -817,7 +819,7 @@ namespace RimeWeaselSuite
             catch (Exception ex)
             {
                 EndBusy();
-                MessageBox.Show("保存同步配置失败：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowMsg("保存同步配置失败：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -902,7 +904,7 @@ namespace RimeWeaselSuite
                         }
                         else
                         {
-                            MessageBox.Show(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            ShowMsg(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     });
                 }
@@ -914,7 +916,7 @@ namespace RimeWeaselSuite
                         _lblSyncStatus.Text = "同步异常：" + ex.Message;
                         _toolTip.SetToolTip(_lblSyncStatus, ex.Message);
                         SetFooterStatus(_lblSyncStatus.Text);
-                        MessageBox.Show("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        ShowMsg("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 finally
@@ -1026,7 +1028,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetFooterStatus("修复失败：" + ex.Message);
-                        MessageBox.Show("修复失败：" + ex.Message, "环境修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        ShowMsg("修复失败：" + ex.Message, "环境修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 finally
@@ -1086,7 +1088,7 @@ namespace RimeWeaselSuite
                         }
                         SetFooterStatus(ok ? "词库同步完成：" + FormatLocalTime(_state.LastSyncUtc) : "同步未完成");
                         if (ok) ShowToast(resultSummary, false);
-                        else MessageBox.Show(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        else ShowMsg(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 catch (Exception ex)
@@ -1095,7 +1097,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetFooterStatus("同步异常：" + ex.Message);
-                        MessageBox.Show("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        ShowMsg("同步时发生异常：" + ex.Message, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });
                 }
                 finally
@@ -1136,7 +1138,7 @@ namespace RimeWeaselSuite
                             string msg = string.Format("已保存配置备份（{0} 条短语 · {1} 组自造词）", summary.PhraseCount, summary.UserDbCount);
                             SetFooterStatus(msg);
                             ShowToast("配置备份导出完成", false);
-                            DialogResult openAsk = MessageBox.Show(
+                            DialogResult openAsk = ShowMsg(
                                 "配置备份已保存至：\r\n" + targetZip + "\r\n\r\n" +
                                 string.Format("包含外观/按键/性能设置、自定义短语（{0} 条）及个人自造词（{1} 组），已自动脱敏本机路径与 WebDAV 密码。\r\n\r\n是否打开文件所在位置？",
                                     summary.PhraseCount, summary.UserDbCount),
@@ -1155,7 +1157,7 @@ namespace RimeWeaselSuite
                         SafeUi(delegate
                         {
                             SetFooterStatus("备份失败：" + ex.Message);
-                            MessageBox.Show("导出配置备份失败：" + ex.Message, "一键备份配置", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            ShowMsg("导出配置备份失败：" + ex.Message, "一键备份配置", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         });
                     }
                     finally
@@ -1187,7 +1189,7 @@ namespace RimeWeaselSuite
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("无法识别或校验该备份文件：\r\n" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg("无法识别或校验该备份文件：\r\n" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -1205,7 +1207,7 @@ namespace RimeWeaselSuite
                     preview.UserDbCount,
                     preview.PhraseCount > 0 ? (" · 约 " + preview.PhraseCount + " 条短语") : "");
 
-                if (MessageBox.Show(askText, "导入配置备份", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (ShowMsg(askText, "导入配置备份", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 {
                     return;
                 }
@@ -1276,7 +1278,7 @@ namespace RimeWeaselSuite
                             UpdateSidebarEngineStatusAsync();
                             SetFooterStatus(ok ? "已从配置备份恢复并部署生效" : "已恢复备份，但重新部署返回异常");
                             if (ok) ShowToast("已从备份恢复配置并重新部署生效", false);
-                            else MessageBox.Show("配置与词库已导入，但自动重新部署返回异常，请检查运行日志。", "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            else ShowMsg("配置与词库已导入，但自动重新部署返回异常，请检查运行日志。", "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         });
                     }
                     catch (Exception ex)
@@ -1289,7 +1291,7 @@ namespace RimeWeaselSuite
                         SafeUi(delegate
                         {
                             SetFooterStatus("导入备份失败：" + ex.Message);
-                            MessageBox.Show("导入配置备份失败：" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            ShowMsg("导入配置备份失败：" + ex.Message, "导入配置备份", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         });
                     }
                     finally
@@ -1356,7 +1358,7 @@ namespace RimeWeaselSuite
                         {
                             SetProgress(0, "补装万象模型未完成：" + err);
                             ShowToast("补装万象模型失败", true);
-                            MessageBox.Show(err, "安装万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            ShowMsg(err, "安装万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     });
                 }
@@ -1366,7 +1368,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetProgress(0, "安装模型异常：" + ex.Message);
-                        MessageBox.Show("安装万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        ShowMsg("安装万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
                 }
                 finally
@@ -1380,11 +1382,13 @@ namespace RimeWeaselSuite
 
         private void OnRemoveGrammarModelClick(object sender, EventArgs e)
         {
-            if (MessageBox.Show(
+            if (ShowMsg(
                 "确认删除本地万象 LTS 语法模型文件（约 366 MB）并切换为纯雾凇词库运行？\r\n\r\n删除后将立即释放磁盘空间，后续随时可再次点击一键在线补装。",
                 "移除万象语法模型",
                 MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question) != DialogResult.Yes)
+                MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2,
+                true) != DialogResult.Yes)
             {
                 return;
             }
@@ -1413,7 +1417,7 @@ namespace RimeWeaselSuite
                         {
                             SetProgress(0, "移除模型提示异常：" + err);
                             ShowToast("移除模型时出现异常", true);
-                            MessageBox.Show(err, "移除万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            ShowMsg(err, "移除万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     });
                 }
@@ -1423,7 +1427,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetProgress(0, "移除模型异常：" + ex.Message);
-                        MessageBox.Show("移除万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        ShowMsg("移除万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
                 }
                 finally
@@ -1439,7 +1443,7 @@ namespace RimeWeaselSuite
         {
             if (Thread.VolatileRead(ref _busyFlag) != 0)
             {
-                MessageBox.Show("请等待当前后台任务完成后再执行目录迁移。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowMsg("请等待当前后台任务完成后再执行目录迁移。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             using (var dlg = new MigrateUserDataDialog(_state, _palette))
@@ -1526,7 +1530,7 @@ namespace RimeWeaselSuite
                         {
                             SetProgress(100, "词库与模型数据目录已迁移生效：" + _state.UserDataDir);
                             ShowToast("词库数据目录迁移成功", false);
-                            MessageBox.Show(
+                            ShowMsg(
                                 "词库与模型数据目录 (UserData) 已安全迁移并重新部署生效：\r\n" + _state.UserDataDir,
                                 "迁移成功",
                                 MessageBoxButtons.OK,
@@ -1536,7 +1540,7 @@ namespace RimeWeaselSuite
                         {
                             SetProgress(0, "目录迁移未完成，已自动保留或回滚原目录");
                             ShowToast("词库目录迁移未完成", true);
-                            MessageBox.Show("词库目录迁移未完成：\r\n" + err, "迁移词库数据目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            ShowMsg("词库目录迁移未完成：\r\n" + err, "迁移词库数据目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     });
                 }
@@ -1546,7 +1550,7 @@ namespace RimeWeaselSuite
                     SafeUi(delegate
                     {
                         SetProgress(0, "目录迁移异常：" + ex.Message);
-                        MessageBox.Show("目录迁移异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        ShowMsg("目录迁移异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
                 }
                 finally
@@ -1558,16 +1562,16 @@ namespace RimeWeaselSuite
             t.Start();
         }
 
-        private static void OpenFolderSafe(string dir)
+        private void OpenFolderSafe(string dir)
         {
             try
             {
                 if (Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
-                else MessageBox.Show("目录不存在：" + dir, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else ShowMsg("目录不存在：" + dir, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("无法打开目录：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMsg("无法打开目录：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }

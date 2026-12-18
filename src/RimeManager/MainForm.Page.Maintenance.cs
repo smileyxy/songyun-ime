@@ -71,7 +71,7 @@ namespace RimeWeaselSuite
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("无法打开日志目录：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg("无法打开日志目录：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
 
@@ -165,7 +165,7 @@ namespace RimeWeaselSuite
             {
                 if (Thread.VolatileRead(ref _busyFlag) != 0)
                 {
-                    MessageBox.Show("请等待当前后台任务完成后再执行卸载。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ShowMsg("请等待当前后台任务完成后再执行卸载。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 using (var dlg = new CleanUninstallDialog(_state, _palette))

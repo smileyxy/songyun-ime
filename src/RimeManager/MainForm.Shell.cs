@@ -17,7 +17,7 @@ namespace RimeWeaselSuite
         private readonly InstalledState _state;
         private readonly string _statePath;
         private readonly object _stateLock = new object();
-        private readonly ToolTip _toolTip = new ToolTip();
+        private readonly ModernToolTip _toolTip = new ModernToolTip();
 
         private ThemePalette _palette = ThemePalette.Light;
         private UserPreferenceChangedEventHandler _userPrefHandler;
@@ -183,6 +183,12 @@ namespace RimeWeaselSuite
         private ModernToggle _chkSuperAbbrev;
         private Label _lblSuperAbbrevTitle;
         private Label _lblSuperAbbrevSub;
+        private ModernToggle _chkWordCompletion;
+        private Label _lblWordCompTitle;
+        private Label _lblWordCompSub;
+        private ModernToggle _chkTypoTolerance;
+        private Label _lblTypoTolTitle;
+        private Label _lblTypoTolSub;
         private Label _lblContextualTitle;
         private Label _lblContextualSub;
         private ModernToggle _chkContextual;
@@ -364,8 +370,8 @@ namespace RimeWeaselSuite
         private static readonly string[] AsciiTipStyles = new string[] { "bilingual", "dot", "hidden" };
         private static readonly string[] WebDavPresetKeys = new string[] { "nutstore", "alist", "nextcloud", "custom" };
         private static readonly string[] SyncModeKeys = new string[] { "local", "folder", "webdav" };
-        private static readonly string[] PetCostumeKeys = new string[] { "auto", "redhood", "wizard", "detective", "astronaut" };
-        private static readonly string[] PetIdleFreqKeys = new string[] { "hyper", "lively", "normal", "relaxed", "minimal", "off" };
+        private static readonly string[] PetCostumeKeys = PetManifest.CostumeKeys;
+        private static readonly string[] PetIdleFreqKeys = PetManifest.IdleFreqKeys;
 
         private static int IndexOfAction(string[] actions, string value, int fallbackIndex)
         {
@@ -487,11 +493,13 @@ namespace RimeWeaselSuite
             {
                 if (Thread.VolatileRead(ref _busyFlag) != 0)
                 {
-                    DialogResult dr = MessageBox.Show(
+                    DialogResult dr = ShowMsg(
                         "当前有更新、部署或同步任务正在后台执行，强行关闭可能导致本次操作未完成。\r\n确定仍要关闭" + ProductIdentity.ManagerTitleZh + "吗？",
                         ProductIdentity.ManagerTitleZh,
                         MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Warning);
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2,
+                        true);
                     if (dr != DialogResult.Yes)
                     {
                         e.Cancel = true;
@@ -918,6 +926,7 @@ namespace RimeWeaselSuite
         private void ApplyThemePalette(ThemePalette pal)
         {
             _palette = pal ?? ThemePalette.Light;
+            _toolTip.ApplyTheme(_palette);
             UiDraw.ApplyThemeTree(this, _palette);
             if (_sidebar != null) _sidebar.Invalidate();
             if (_brandMarkPanel != null) _brandMarkPanel.Invalidate();
@@ -1859,11 +1868,27 @@ namespace RimeWeaselSuite
             catch { }
         }
 
+        private DialogResult ShowMsg(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+        {
+            return ModernMessageBox.Show(this, _palette, text, caption, buttons, icon, MessageBoxDefaultButton.Button1, false);
+        }
+
+        private DialogResult ShowMsg(
+            string text,
+            string caption,
+            MessageBoxButtons buttons,
+            MessageBoxIcon icon,
+            MessageBoxDefaultButton defaultButton,
+            bool destructivePrimary)
+        {
+            return ModernMessageBox.Show(this, _palette, text, caption, buttons, icon, defaultButton, destructivePrimary);
+        }
+
         private bool TryBeginBusy()
         {
             if (Interlocked.CompareExchange(ref _busyFlag, 1, 0) != 0)
             {
-                MessageBox.Show(
+                ShowMsg(
                     "已有另一项操作正在执行中，请稍候完成后再试。",
                     ProductIdentity.ManagerTitleZh,
                     MessageBoxButtons.OK,
@@ -1911,6 +1936,8 @@ namespace RimeWeaselSuite
             if (_chkRadicalLookup != null) _chkRadicalLookup.Enabled = enabled;
             if (_chkTraditionalize != null) _chkTraditionalize.Enabled = enabled;
             if (_chkSuperAbbrev != null) _chkSuperAbbrev.Enabled = enabled;
+            if (_chkWordCompletion != null) _chkWordCompletion.Enabled = enabled;
+            if (_chkTypoTolerance != null) _chkTypoTolerance.Enabled = enabled;
             if (_chkGrammarEnabled != null) _chkGrammarEnabled.Enabled = enabled;
             if (_btnGrammarInstall != null) _btnGrammarInstall.Enabled = enabled;
             if (_btnGrammarRemove != null) _btnGrammarRemove.Enabled = enabled;

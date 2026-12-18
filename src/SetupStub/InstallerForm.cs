@@ -97,14 +97,23 @@ namespace RimeWeaselSuite
         private readonly Label _lblLaunch;
 
         private readonly List<CloudTarget> _clouds;
+        private readonly ExistingInstallationInfo _detectedExisting;
         private string _installedManagerExe = "";
         private volatile bool _isInstalling = false;
         private bool _isOnlineInstaller = false;
         private bool _suppressEvents = false;
         private bool _isLayingOut = false;
+        private bool _skinUserChanged = false;
+        private bool _syncUserChanged = false;
+        private string _existingSyncMode = "";
 
-        public InstallerForm()
+        public InstallerForm() : this(null, false)
         {
+        }
+
+        internal InstallerForm(ExistingInstallationInfo overrideExisting, bool skipHostProbe)
+        {
+            _detectedExisting = skipHostProbe ? overrideExisting : SystemIntegration.DetectExistingSongYunInstallation();
             SuspendLayout();
             Text = ProductIdentity.SetupTitleZh;
             ClientSize = new Size(740, 600);
@@ -218,12 +227,14 @@ namespace RimeWeaselSuite
             {
                 Location = new Point(14, 44),
                 Size = new Size(580, 28),
-                Text = SystemIntegration.GetDefaultInstallRoot()
+                Text = SystemIntegration.GetDefaultInstallRoot(),
+                PlaceholderText = "可直接输入/粘贴安装目录（支持隐藏目录与 %LocalAppData%），或点「更改目录...」"
             };
             _txtInstallRoot.TextChanged += delegate
             {
                 UpdateSubdirPreview();
                 UpdatePathSummaryText();
+                UpdateExistingInstallIndicators();
             };
 
             _btnBrowseRoot = new ModernButton
@@ -235,24 +246,25 @@ namespace RimeWeaselSuite
             };
             _btnBrowseRoot.Click += delegate
             {
-                using (var fbd = new FolderBrowserDialog())
+                string picked;
+                if (ModernFolderPicker.TryPickFolder(this, "选择安装根目录（可直接输入或粘贴隐藏目录路径）", _txtInstallRoot.Text, out picked))
                 {
-                    fbd.SelectedPath = _txtInstallRoot.Text;
-                    if (fbd.ShowDialog() == DialogResult.OK)
+                    string sel = picked.Trim();
+                    string trimmed = sel.TrimEnd('\\');
+                    string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
+                    bool isExistingSongYun = File.Exists(Path.Combine(baseForCombine, "Manager", "state.json")) ||
+                                             File.Exists(Path.Combine(baseForCombine, "Manager", "RimeManager.exe"));
+                    bool isEmptyDir = false;
+                    try { isEmptyDir = Directory.Exists(baseForCombine) && Directory.GetFileSystemEntries(baseForCombine).Length == 0; } catch { }
+                    if (!trimmed.EndsWith("\\Rime", StringComparison.OrdinalIgnoreCase) && !isExistingSongYun && !isEmptyDir)
                     {
-                        string sel = fbd.SelectedPath.Trim();
-                        string trimmed = sel.TrimEnd('\\');
-                        string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                        if (!trimmed.EndsWith("\\Rime", StringComparison.OrdinalIgnoreCase))
-                        {
-                            sel = Path.Combine(baseForCombine, "Rime");
-                        }
-                        else
-                        {
-                            sel = trimmed;
-                        }
-                        _txtInstallRoot.Text = sel;
+                        sel = Path.Combine(baseForCombine, "Rime");
                     }
+                    else
+                    {
+                        sel = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
+                    }
+                    _txtInstallRoot.Text = sel;
                 }
             };
 
@@ -292,7 +304,7 @@ namespace RimeWeaselSuite
                 Location = new Point(14, 122),
                 Size = new Size(580, 28),
                 Text = "",
-                PlaceholderText = "请指定独立词库目录，如 E:\\RimeData\\UserData（或点击右侧「更改目录...」）",
+                PlaceholderText = "可直接输入/粘贴独立词库路径（支持隐藏目录与 %AppData%），或点「更改目录...」",
                 Visible = false
             };
             _txtCustomUserData.TextChanged += delegate
@@ -311,30 +323,25 @@ namespace RimeWeaselSuite
             };
             _btnBrowseUserData.Click += delegate
             {
-                using (var fbd = new FolderBrowserDialog())
+                string picked;
+                if (ModernFolderPicker.TryPickFolder(this, "选择独立词库与模型数据目录（可直接输入或粘贴隐藏目录路径）", _txtCustomUserData.Text, out picked))
                 {
-                    fbd.Description = "选择或新建独立的词库与模型数据目录（UserData）";
-                    string cur = (_txtCustomUserData.Text ?? "").Trim();
-                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur))
+                    string sel = picked.Trim();
+                    string trimmed = sel.TrimEnd('\\');
+                    string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
+                    bool isEmptyDir = false;
+                    try { isEmptyDir = Directory.Exists(baseForCombine) && Directory.GetFileSystemEntries(baseForCombine).Length == 0; } catch { }
+                    if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
+                        !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase) &&
+                        !isEmptyDir)
                     {
-                        fbd.SelectedPath = cur;
+                        sel = Path.Combine(baseForCombine, "UserData");
                     }
-                    if (fbd.ShowDialog() == DialogResult.OK)
+                    else
                     {
-                        string sel = fbd.SelectedPath.Trim();
-                        string trimmed = sel.TrimEnd('\\');
-                        string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                        if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
-                            !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
-                        {
-                            sel = Path.Combine(baseForCombine, "UserData");
-                        }
-                        else
-                        {
-                            sel = trimmed;
-                        }
-                        _txtCustomUserData.Text = sel;
+                        sel = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
                     }
+                    _txtCustomUserData.Text = sel;
                 }
             };
 
@@ -441,6 +448,7 @@ namespace RimeWeaselSuite
                 ModernSkinChip chip = _skinChips[i];
                 chip.Click += delegate
                 {
+                    _skinUserChanged = true;
                     SelectSkin(chip.SkinId);
                 };
                 _cardSkin.Controls.Add(chip);
@@ -805,8 +813,14 @@ namespace RimeWeaselSuite
             {
                 Location = new Point(14, 70),
                 Size = new Size(588, 28),
-                PlaceholderText = "可直接使用默认路径，或点右侧「浏览...」选择其他 iOS Rime 或自定义目录",
+                PlaceholderText = "可直接输入/粘贴云盘同步目录（支持隐藏目录与 %UserProfile%），或点「浏览...」",
                 Visible = false
+            };
+            _txtCustomSyncDir.TextChanged += delegate
+            {
+                if (_suppressEvents) return;
+                _syncUserChanged = true;
+                UpdatePathSummaryText();
             };
             _btnBrowseSync = new ModernButton
             {
@@ -818,33 +832,19 @@ namespace RimeWeaselSuite
             };
             _btnBrowseSync.Click += delegate
             {
-                using (var fbd = new FolderBrowserDialog())
+                string initDir = _txtCustomSyncDir.Text;
+                if (string.IsNullOrWhiteSpace(initDir))
                 {
-                    fbd.Description = "选择用于多端同步的云盘文件夹（iCloud 可选紫毫、仓输入法、元书、iRime 或任意子目录）";
-                    string cur = (_txtCustomSyncDir.Text ?? "").Trim();
-                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur))
-                    {
-                        fbd.SelectedPath = cur;
-                    }
-                    else if (!string.IsNullOrEmpty(cur))
-                    {
-                        try
-                        {
-                            string p = Path.GetDirectoryName(cur);
-                            if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) fbd.SelectedPath = p;
-                        }
-                        catch { }
-                    }
                     int selIdx = _cmbSyncPreset.SelectedIndex;
-                    if (string.IsNullOrEmpty(fbd.SelectedPath) && selIdx >= 1 && selIdx <= _clouds.Count)
+                    if (selIdx >= 1 && selIdx <= _clouds.Count)
                     {
-                        string root = _clouds[selIdx - 1].DetectedRoot;
-                        if (!string.IsNullOrEmpty(root) && Directory.Exists(root)) fbd.SelectedPath = root;
+                        initDir = _clouds[selIdx - 1].DetectedRoot;
                     }
-                    if (fbd.ShowDialog() == DialogResult.OK)
-                    {
-                        _txtCustomSyncDir.Text = fbd.SelectedPath;
-                    }
+                }
+                string picked;
+                if (ModernFolderPicker.TryPickFolder(this, "选择多端同步云盘文件夹（可直接输入或粘贴隐藏目录路径）", initDir, out picked))
+                {
+                    _txtCustomSyncDir.Text = picked;
                 }
             };
             _cmbSyncPreset.SelectedIndexChanged += OnSyncSelectionChanged;
@@ -956,7 +956,7 @@ namespace RimeWeaselSuite
             {
                 if (_isInstalling) return;
                 _btnBackToConfig.Visible = false;
-                _btnInstall.Text = "一键安装" + ProductIdentity.SuiteShortZh;
+                UpdateExistingInstallIndicators();
                 SetViewMode("path");
             };
 
@@ -1024,17 +1024,203 @@ namespace RimeWeaselSuite
             {
                 if (_isInstalling)
                 {
-                    MessageBox.Show("安装正在进行中，请等待安装完成后再关闭窗口。", "正在安装", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ShowMsg("安装正在进行中，请等待安装完成后再关闭窗口。", "正在安装", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     ev.Cancel = true;
                 }
             };
 
+            ApplyDetectedExistingInstallation();
             UpdateSubdirPreview();
             UpdatePathSummaryText();
             UpdateSkinSummaryText();
             SyncCompanionUi();
             LoadManifestLabel();
             SetViewMode("skin");
+        }
+
+        private DialogResult ShowMsg(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+        {
+            return ModernMessageBox.Show(this, _palette, text, caption, buttons, icon, MessageBoxDefaultButton.Button1, false);
+        }
+
+        private DialogResult ShowMsg(
+            string text,
+            string caption,
+            MessageBoxButtons buttons,
+            MessageBoxIcon icon,
+            MessageBoxDefaultButton defaultButton,
+            bool destructivePrimary)
+        {
+            return ModernMessageBox.Show(this, _palette, text, caption, buttons, icon, defaultButton, destructivePrimary);
+        }
+
+        private bool IsTargetingExistingInstall()
+        {
+            if (_detectedExisting == null || string.IsNullOrEmpty(_detectedExisting.RootDir)) return false;
+            string cur = SystemIntegration.ExpandUserPath(_txtInstallRoot != null ? _txtInstallRoot.Text : "");
+            if (string.IsNullOrEmpty(cur)) return false;
+            try
+            {
+                cur = Path.GetFullPath(cur).TrimEnd('\\', '/');
+            }
+            catch
+            {
+                cur = cur.TrimEnd('\\', '/');
+            }
+            return string.Equals(cur, _detectedExisting.RootDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void UpdateExistingInstallIndicators()
+        {
+            bool isUpgrade = IsTargetingExistingInstall();
+            if (_cardSetup != null)
+            {
+                _cardSetup.HeaderTitle = isUpgrade ? "安装位置与更新策略（覆盖升级）" : "安装位置与更新策略";
+            }
+            if (_lblSkinUpgradeHint != null)
+            {
+                if (isUpgrade)
+                {
+                    _lblSkinUpgradeHint.Text = "已检测到现有安装（" + _detectedExisting.RootDir + "），本次将原地覆盖升级并保留个人词库与配置。";
+                }
+                else if (_detectedExisting != null)
+                {
+                    _lblSkinUpgradeHint.Text = "当前目录与已安装目录（" + _detectedExisting.RootDir + "）不同，将在新路径执行全新安装。";
+                }
+                else
+                {
+                    _lblSkinUpgradeHint.Text = "提示：若本机已安装过小狼毫，本次覆盖将自动保留您原有的外观配置。";
+                }
+            }
+            if (_btnInstall != null && !_isInstalling && string.IsNullOrEmpty(_installedManagerExe))
+            {
+                _btnInstall.Text = (isUpgrade ? "覆盖升级" : "一键安装") + ProductIdentity.SuiteShortZh;
+            }
+        }
+
+        private int MatchCloudPresetIndex(string syncDir)
+        {
+            string normTarget = SystemIntegration.ExpandUserPath(syncDir).TrimEnd('\\', '/');
+            if (string.IsNullOrEmpty(normTarget)) return 0;
+            if (_clouds != null)
+            {
+                for (int i = 0; i < _clouds.Count; i++)
+                {
+                    CloudTarget ct = _clouds[i];
+                    if (ct == null) continue;
+                    if (!string.IsNullOrEmpty(ct.SuggestedSyncDir) &&
+                        string.Equals(normTarget, ct.SuggestedSyncDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i + 1;
+                    }
+                    if (ct.SubOptions != null)
+                    {
+                        for (int si = 0; si < ct.SubOptions.Count; si++)
+                        {
+                            ICloudSyncOption opt = ct.SubOptions[si];
+                            if (opt != null && !string.IsNullOrEmpty(opt.SyncDir) &&
+                                string.Equals(normTarget, opt.SyncDir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                            {
+                                return i + 1;
+                            }
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(ct.DetectedRoot))
+                    {
+                        string root = ct.DetectedRoot.TrimEnd('\\', '/');
+                        if (normTarget.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+                            normTarget.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return i + 1;
+                        }
+                    }
+                }
+            }
+            return (_cmbSyncPreset != null && _cmbSyncPreset.Items.Count > 1) ? (_cmbSyncPreset.Items.Count - 1) : 0;
+        }
+
+        private void ApplyDetectedExistingInstallation()
+        {
+            if (_detectedExisting == null)
+            {
+                UpdateExistingInstallIndicators();
+                return;
+            }
+
+            _suppressEvents = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(_detectedExisting.RootDir))
+                {
+                    _txtInstallRoot.Text = _detectedExisting.RootDir;
+                }
+                if (_detectedExisting.HasSplitUserData && !string.IsNullOrEmpty(_detectedExisting.UserDataDir))
+                {
+                    if (_chkCustomUserData != null) _chkCustomUserData.Checked = true;
+                    if (_txtCustomUserData != null)
+                    {
+                        _txtCustomUserData.Visible = true;
+                        _txtCustomUserData.Text = _detectedExisting.UserDataDir;
+                    }
+                    if (_btnBrowseUserData != null) _btnBrowseUserData.Visible = true;
+                }
+
+                InstalledState ps = _detectedExisting.LoadedState;
+                if (ps != null)
+                {
+                    string prevSkin = InstalledState.SanitizeThemePreset(ps.ThemePreset);
+                    SelectSkin(prevSkin);
+                    _skinUserChanged = false;
+
+                    _selectedCompanionMode = InstalledState.SanitizeCompanionMode(ps.CompanionMode);
+                    _selectedPetSkin = InstalledState.SanitizePetSkin(ps.PetSkin);
+                    _companionAutoStart = ps.CompanionAutoStart;
+                    _companionUserChanged = false;
+
+                    if (_chkInstallGrammar != null)
+                    {
+                        _chkInstallGrammar.Checked = SystemIntegration.IsGrammarModelInstalled(_detectedExisting.UserDataDir);
+                    }
+                    if (_chkWeeklyAutoUpdate != null)
+                    {
+                        _chkWeeklyAutoUpdate.Checked = ps.AutoUpdateWeekly;
+                    }
+
+                    string prevSyncMode = InstalledState.SanitizeSyncMode(ps.SyncMode, ps.SyncDir);
+                    _existingSyncMode = prevSyncMode;
+                    if (prevSyncMode == "folder" && !string.IsNullOrWhiteSpace(ps.SyncDir))
+                    {
+                        int matchedIdx = MatchCloudPresetIndex(ps.SyncDir);
+                        if (_cmbSyncPreset != null && matchedIdx >= 0 && matchedIdx < _cmbSyncPreset.Items.Count)
+                        {
+                            _cmbSyncPreset.SelectedIndex = matchedIdx;
+                        }
+                        if (_txtCustomSyncDir != null)
+                        {
+                            _txtCustomSyncDir.Text = ps.SyncDir;
+                            _txtCustomSyncDir.Visible = true;
+                        }
+                        if (_btnBrowseSync != null) _btnBrowseSync.Visible = true;
+                    }
+                    else if (_cmbSyncPreset != null)
+                    {
+                        _cmbSyncPreset.SelectedIndex = 0;
+                        if (_txtCustomSyncDir != null)
+                        {
+                            _txtCustomSyncDir.Text = "";
+                            _txtCustomSyncDir.Visible = false;
+                        }
+                        if (_btnBrowseSync != null) _btnBrowseSync.Visible = false;
+                    }
+                    _syncUserChanged = false;
+                }
+            }
+            finally
+            {
+                _suppressEvents = false;
+            }
+
+            UpdateExistingInstallIndicators();
         }
 
         private static void GetSkinVisualMeta(
@@ -1191,9 +1377,11 @@ namespace RimeWeaselSuite
         private void UpdatePathSummaryText()
         {
             if (_lblPathSumDetail == null) return;
-            string root = (_txtInstallRoot != null) ? _txtInstallRoot.Text.Trim().TrimEnd('\\') : "";
+            string root = (_txtInstallRoot != null) ? SystemIntegration.ExpandUserPath(_txtInstallRoot.Text).TrimEnd('\\') : "";
+            if (string.IsNullOrEmpty(root) && _txtInstallRoot != null) root = _txtInstallRoot.Text.Trim().TrimEnd('\\');
+            bool isUpgrade = IsTargetingExistingInstall();
+            string prefix = isUpgrade ? "覆盖升级 · " : "";
             string online = (_chkOnlineLatest != null && _chkOnlineLatest.Checked) ? "联网拉新" : "离线安装";
-            string weekly = (_chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked) ? "每周更新" : "手动更新";
             string syncTxt = "仅本地词库";
             if (_cmbSyncPreset != null && _cmbSyncPreset.SelectedIndex > 0)
             {
@@ -1206,7 +1394,12 @@ namespace RimeWeaselSuite
                     syncTxt = "自定义云盘目录";
                 }
             }
-            _lblPathSumDetail.Text = string.Format("{0} · {1} · {2} · {3} · {4}",
+            else if (isUpgrade && string.Equals(_existingSyncMode, "webdav", StringComparison.OrdinalIgnoreCase))
+            {
+                syncTxt = "WebDAV 同步（沿用）";
+            }
+            _lblPathSumDetail.Text = string.Format("{0}{1} · {2} · {3} · {4} · {5}",
+                prefix,
                 root,
                 (_chkCustomUserData != null && _chkCustomUserData.Checked) ? "独立数据目录" : "统一目录",
                 (_chkInstallGrammar == null || _chkInstallGrammar.Checked) ? "含万象模型" : "纯雾凇词库",
@@ -1922,21 +2115,30 @@ namespace RimeWeaselSuite
 
         private void UpdateSubdirPreview()
         {
-            string r = _txtInstallRoot.Text.Trim().TrimEnd('\\');
+            string r = SystemIntegration.ExpandUserPath(_txtInstallRoot.Text).TrimEnd('\\');
+            if (string.IsNullOrEmpty(r)) r = _txtInstallRoot.Text.Trim().TrimEnd('\\');
+            bool isUpgrade = IsTargetingExistingInstall();
+            string modeHint = isUpgrade
+                ? "覆盖升级 · 保留现有配置与个人词库"
+                : (_detectedExisting != null
+                    ? ("新目录安装 · 不清理原目录 " + _detectedExisting.RootDir)
+                    : "支持零残留卸载");
             if (_chkCustomUserData != null && _chkCustomUserData.Checked)
             {
-                string u = (_txtCustomUserData != null ? _txtCustomUserData.Text.Trim().TrimEnd('\\') : "");
+                string u = (_txtCustomUserData != null ? SystemIntegration.ExpandUserPath(_txtCustomUserData.Text).TrimEnd('\\') : "");
                 string dispU = string.IsNullOrEmpty(u) ? "请在下方指定独立 UserData 目录" : u;
-                _lblSubDirs.Text = string.Format("程序：{0}（Weasel / Manager） | 词库：{1}", r, dispU);
+                _lblSubDirs.Text = string.Format("程序：{0}（Weasel / Manager） | 词库：{1}（{2}）", r, dispU, isUpgrade ? "覆盖升级" : "独立目录");
             }
             else
             {
-                _lblSubDirs.Text = string.Format("将部署至：{0}（包含 Weasel、UserData、Manager 统一目录，支持零残留卸载）", r);
+                _lblSubDirs.Text = string.Format("将部署至：{0}（包含 Weasel、UserData、Manager，{1}）", r, modeHint);
             }
         }
 
         private void OnSyncSelectionChanged(object sender, EventArgs e)
         {
+            if (_suppressEvents) return;
+            _syncUserChanged = true;
             int idx = _cmbSyncPreset.SelectedIndex;
             if (idx <= 0)
             {
@@ -2050,8 +2252,29 @@ namespace RimeWeaselSuite
             if (!SystemIntegration.ValidateInstallRoot(_txtInstallRoot.Text, out rootDir, out rootErr))
             {
                 SetViewMode("path");
-                MessageBox.Show(rootErr, "安装目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMsg(rootErr, "安装目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+
+            if (_detectedExisting != null && !IsTargetingExistingInstall())
+            {
+                DialogResult changeAsk = ShowMsg(
+                    "检测到本机已安装" + ProductIdentity.SuiteNameZh + "：\r\n" +
+                    _detectedExisting.RootDir + "\r\n\r\n" +
+                    "当前选择的目标安装目录为：\r\n" +
+                    rootDir + "\r\n\r\n" +
+                    "安装到新目录不会自动清理旧目录。建议保持原目录原地覆盖升级，或先彻底卸载后再更换目录。\r\n\r\n" +
+                    "仍要继续安装到新目录吗？",
+                    "确认更改安装目录",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2,
+                    true);
+                if (changeAsk != DialogResult.Yes)
+                {
+                    SetViewMode("path");
+                    return;
+                }
             }
 
             string customUserData = "";
@@ -2062,10 +2285,14 @@ namespace RimeWeaselSuite
                 if (!SystemIntegration.ValidateUserDataDir(_txtCustomUserData.Text, rootDir, "", out customUserData, out userDirErr))
                 {
                     SetViewMode("path");
-                    MessageBox.Show(userDirErr, "词库数据目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg(userDirErr, "词库数据目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 effectiveUserData = customUserData;
+            }
+            else if (_detectedExisting != null && _detectedExisting.HasSplitUserData && IsTargetingExistingInstall())
+            {
+                customUserData = effectiveUserData;
             }
 
             string rawSync = (_cmbSyncPreset.SelectedIndex > 0) ? _txtCustomSyncDir.Text.Trim() : "";
@@ -2073,7 +2300,7 @@ namespace RimeWeaselSuite
             if (!SystemIntegration.ValidateSyncDir(rawSync, effectiveUserData, out normSync, out syncErr))
             {
                 SetViewMode("path");
-                MessageBox.Show(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMsg(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -2085,6 +2312,8 @@ namespace RimeWeaselSuite
             string compSkin = _selectedPetSkin;
             bool compAuto = _companionAutoStart;
             bool compChanged = _companionUserChanged;
+            bool skinChanged = _skinUserChanged;
+            bool syncChanged = _syncUserChanged;
 
             _isInstalling = true;
             _installPercent = 0;
@@ -2120,7 +2349,9 @@ namespace RimeWeaselSuite
                         compAuto,
                         compChanged,
                         customUserData,
-                        installGrammar);
+                        installGrammar,
+                        skinChanged,
+                        syncChanged);
 
                     _installedManagerExe = Path.Combine(installed.ManagerDir, "RimeManager.exe");
                     _isInstalling = false;
@@ -2138,7 +2369,7 @@ namespace RimeWeaselSuite
                         _btnInstall.Text = "完成";
                         _btnInstall.Enabled = true;
                         LayoutContent();
-                        MessageBox.Show(
+                        ShowMsg(
                             ProductIdentity.SuiteNameZh + "已安装并完成首次部署！\r\n" +
                             "如在输入法列表中暂未看到小狼毫引擎，按 Win+Space 切换一次即可生效。",
                             "安装成功",
@@ -2159,7 +2390,7 @@ namespace RimeWeaselSuite
                         _btnInstall.Enabled = true;
                         SetInputsEnabled(true);
                         LayoutContent();
-                        MessageBox.Show("安装未完成：" + ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        ShowMsg("安装未完成：" + ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     });
                 }
             });

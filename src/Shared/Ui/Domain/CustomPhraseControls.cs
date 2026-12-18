@@ -262,7 +262,7 @@ namespace RimeWeaselSuite
         private readonly ModernSelect _editRank;
         private readonly ModernButton _btnEditSave;
         private readonly ModernButton _btnEditCancel;
-        private readonly ToolTip _toolTip = new ToolTip();
+        private readonly ModernToolTip _toolTip = new ModernToolTip();
         private string _lastTip = "";
         private Font _cachedEditFont;
         private Font _cachedEditMonoFont;
@@ -374,6 +374,7 @@ namespace RimeWeaselSuite
         public void ApplyTheme(ThemePalette palette)
         {
             _palette = palette ?? ThemePalette.Light;
+            _toolTip.ApplyTheme(_palette);
             BackColor = _palette.Surface;
             ForeColor = _palette.Ink;
             _editRowHost.BackColor = _palette.AccentSoft;

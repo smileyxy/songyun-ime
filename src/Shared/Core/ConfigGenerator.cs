@@ -157,6 +157,32 @@ namespace RimeWeaselSuite
 
         public static List<string> ExtractSpellerAlgebraWithoutAbbrev(string userDataDir)
         {
+            return BuildSpellerAlgebraRules(userDataDir, true, true);
+        }
+
+        public static List<string> BuildSpellerAlgebraRules(string userDataDir, bool disableSuperAbbrev, bool spellingTypoTolerance)
+        {
+            if (!spellingTypoTolerance)
+            {
+                var minimal = new List<string>
+                {
+                    "- erase/^hm$/",
+                    "- erase/^m$/",
+                    "- erase/^n$/",
+                    "- erase/^ng$/"
+                };
+                if (!disableSuperAbbrev)
+                {
+                    minimal.Add("- abbrev/^([a-z]).+$/$1/");
+                    minimal.Add("- abbrev/^([zcs]h).+$/$1/");
+                }
+                minimal.Add("- derive/^([nl])ve$/$1ue/");
+                minimal.Add("- derive/^([jqxy])u/$1v/");
+                minimal.Add("- derive/^([nl])ue$/$1ve/");
+                minimal.Add("- derive/^([jqxy])v/$1u/");
+                return minimal;
+            }
+
             var rules = new List<string>();
             string schemaPath = string.IsNullOrWhiteSpace(userDataDir) ? "" : Path.Combine(userDataDir, "rime_ice.schema.yaml");
             if (!string.IsNullOrEmpty(schemaPath) && File.Exists(schemaPath))
@@ -298,7 +324,9 @@ namespace RimeWeaselSuite
                 DictScale = "full",
                 RadicalLookupEnabled = true,
                 TraditionalizeEnabled = true,
-                DisableSuperAbbrev = false
+                DisableSuperAbbrev = false,
+                WordCompletionEnabled = false,
+                SpellingTypoTolerance = true
             };
             tmp.ResetQuickToolsToDefault();
             WriteRimeIceCustomYaml(tmp);
@@ -319,6 +347,8 @@ namespace RimeWeaselSuite
             bool radicalEnabled = state.RadicalLookupEnabled;
             bool tradEnabled = state.TraditionalizeEnabled;
             bool disableSuperAbbrev = state.DisableSuperAbbrev;
+            bool wordCompletionEnabled = state.WordCompletionEnabled;
+            bool spellingTypoTolerance = state.SpellingTypoTolerance;
 
             var sb = new StringBuilder();
             sb.AppendLine("# Managed by " + ProductIdentity.ManagerTitleZh + " (RimeManager)");
@@ -352,6 +382,7 @@ namespace RimeWeaselSuite
             }
             sb.AppendLine("  translator/spelling_hints: 0");
             sb.AppendLine("  translator/always_show_comments: false");
+            sb.AppendLine("  translator/enable_word_completion: " + (wordCompletionEnabled ? "true" : "false"));
             state.NormalizeQuickTools();
             string safeDate = InstalledState.SanitizeWordTrigger(state.ToolDateTrigger, "rq");
             string safeTime = InstalledState.SanitizeWordTrigger(state.ToolTimeTrigger, "sj");
@@ -406,9 +437,9 @@ namespace RimeWeaselSuite
                 sb.AppendLine("  translator/contextual_suggestions: false");
             }
 
-            if (disableSuperAbbrev)
+            if (disableSuperAbbrev || !spellingTypoTolerance)
             {
-                List<string> rules = ExtractSpellerAlgebraWithoutAbbrev(userDataDir);
+                List<string> rules = BuildSpellerAlgebraRules(userDataDir, disableSuperAbbrev, spellingTypoTolerance);
                 sb.AppendLine("  speller/algebra:");
                 for (int i = 0; i < rules.Count; i++)
                 {

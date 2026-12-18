@@ -1,6 +1,7 @@
 #pragma once
 
 #include "festival_calendar.h"
+#include "pet_manifest_gen.h"
 #include "theme.h"
 #include <windows.h>
 #include <wincodec.h>
@@ -10,7 +11,7 @@
 
 namespace rime {
 
-constexpr int kPetFrameCount = 20;
+constexpr int kPetFrameCount = kPetStripFrameCount;
 
 struct SpriteBuffer {
     int width = 0;

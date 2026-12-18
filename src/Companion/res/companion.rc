@@ -6,22 +6,22 @@
 #define SONGYUN_VER_MAJOR 1
 #endif
 #ifndef SONGYUN_VER_MINOR
-#define SONGYUN_VER_MINOR 1
+#define SONGYUN_VER_MINOR 2
 #endif
 #ifndef SONGYUN_VER_PATCH
 #define SONGYUN_VER_PATCH 0
 #endif
 #ifndef SONGYUN_VER_STR
-#define SONGYUN_VER_STR "1.1.0"
+#define SONGYUN_VER_STR "1.2.0"
 #endif
 
 1 24 "companion.manifest"
 IDI_APP_ICON        ICON   "..\\..\\Assets\\RimeManager.ico"
 IDR_BRAND_PNG       RCDATA "..\\..\\Assets\\RimeBrandMark.png"
-IDR_PET_3A_PNG      RCDATA "..\\..\\Assets\\PetStrip3A.png"
-IDR_PET_3B_PNG      RCDATA "..\\..\\Assets\\PetStrip3B.png"
-IDR_PET_FEST_3A_PNG RCDATA "..\\..\\Assets\\PetFest3A.png"
-IDR_PET_FEST_3B_PNG RCDATA "..\\..\\Assets\\PetFest3B.png"
+IDR_PET_3A_PNG      RCDATA "PetStrip3A.png"
+IDR_PET_3B_PNG      RCDATA "PetStrip3B.png"
+IDR_PET_FEST_3A_PNG RCDATA "PetFest3A.png"
+IDR_PET_FEST_3B_PNG RCDATA "PetFest3B.png"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION SONGYUN_VER_MAJOR,SONGYUN_VER_MINOR,SONGYUN_VER_PATCH,0

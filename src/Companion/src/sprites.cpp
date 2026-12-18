@@ -274,6 +274,7 @@ bool SpriteBank::EnsurePetSkin(const std::wstring& petSkin, const std::wstring& 
     int stripStride = strip.width * 4;
     int frameStride = frameW * 4;
 
+    bool is3a = (clean == L"3a");
     for (int f = 0; f < kPetFrameCount; ++f) {
         _petFrames[f].width = frameW;
         _petFrames[f].height = frameH;
@@ -284,11 +285,12 @@ bool SpriteBank::EnsurePetSkin(const std::wstring& petSkin, const std::wstring& 
             uint8_t* dstRow = _petFrames[f].pbgra.data() + static_cast<size_t>(y) * frameStride;
             std::memcpy(dstRow, srcRow, static_cast<size_t>(frameStride));
         }
-        // Recolor accessories on daily frames (0..11, 16..19); on costume frames (12..15), recolor ONLY 3a's upper-head ear tips & eyes
+        // Apply per-frame chromatic sync policy from pet_manifest.json (costumes on 3a protect lower props)
         if (spec.enabled) {
-            if (f < 12 || f >= 16) {
+            PetColorSyncPolicy pol = GetStripFrameColorSyncPolicy(f, is3a);
+            if (pol == PetColorSyncPolicy::Full) {
                 RecolorPbgraAccessories(_petFrames[f].pbgra, spec);
-            } else if (clean == L"3a") {
+            } else if (pol == PetColorSyncPolicy::HeadOnly) {
                 RecolorPbgraBaseHeadFeatures(_petFrames[f].pbgra, frameW, frameH, spec);
             }
         }
@@ -329,19 +331,26 @@ bool SpriteBank::EnsureFestivalFrame(const std::wstring& petSkin, int festIndex,
         return false;
     }
     std::wstring clean = (petSkin == L"3b") ? L"3b" : L"3a";
+    bool is3a = (clean == L"3a");
+    const FestivalSpec& fSpec = kFestivalTable[festIndex];
+    PetColorSyncPolicy pol = is3a ? fSpec.colorSync3a : fSpec.colorSync3b;
     PetSkinSyncSpec spec = GetPetSkinSyncSpec(themePreset, syncSkinColor);
-    bool applyHeadSync = (clean == L"3a" && spec.enabled);
-    std::wstring targetKey = clean + L"|" + std::to_wstring(festIndex) + L"|" + (applyHeadSync ? themePreset : L"orig");
+    bool applySync = (spec.enabled && pol != PetColorSyncPolicy::None);
+    std::wstring targetKey = clean + L"|" + std::to_wstring(festIndex) + L"|" + (applySync ? themePreset : L"orig");
     if (_loadedFestKey == targetKey && _festFrame.width > 0) {
         return true;
     }
     ReleaseFestivalFrame();
-    UINT resId = (clean == L"3b") ? IDR_PET_FEST_3B_PNG : IDR_PET_FEST_3A_PNG;
+    UINT resId = is3a ? IDR_PET_FEST_3A_PNG : IDR_PET_FEST_3B_PNG;
     if (!DecodeResourcePngSlice(resId, festIndex, kPetFestivalCount, _festFrame)) {
         return false;
     }
-    if (applyHeadSync) {
-        RecolorPbgraBaseHeadFeatures(_festFrame.pbgra, _festFrame.width, _festFrame.height, spec);
+    if (applySync) {
+        if (pol == PetColorSyncPolicy::Full) {
+            RecolorPbgraAccessories(_festFrame.pbgra, spec);
+        } else if (pol == PetColorSyncPolicy::HeadOnly) {
+            RecolorPbgraBaseHeadFeatures(_festFrame.pbgra, _festFrame.width, _festFrame.height, spec);
+        }
     }
     _loadedFestKey = targetKey;
     return true;

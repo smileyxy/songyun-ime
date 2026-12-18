@@ -32,26 +32,17 @@ enum PetMenuId : UINT {
     IDM_PET_SYNC_COLOR         = 1008,
     IDM_PET_HIDE               = 1006,
     IDM_PET_EXIT               = 1007,
+    IDM_PET_FESTIVAL_EGG       = 1020,
     IDM_PET_COSTUME_AUTO       = 1021,
-    IDM_PET_COSTUME_REDHOOD    = 1022,
-    IDM_PET_COSTUME_WIZARD     = 1023,
-    IDM_PET_COSTUME_DETECTIVE  = 1024,
-    IDM_PET_COSTUME_ASTRONAUT  = 1025,
-    IDM_PET_FESTIVAL_EGG       = 1026,
-    IDM_PET_FREQ_HYPER         = 1031,
-    IDM_PET_FREQ_LIVELY        = 1032,
-    IDM_PET_FREQ_NORMAL        = 1033,
-    IDM_PET_FREQ_RELAXED       = 1034,
-    IDM_PET_FREQ_MINIMAL       = 1035,
-    IDM_PET_FREQ_OFF           = 1036
+    IDM_PET_COSTUME_BASE       = 1100,
+    IDM_PET_FREQ_BASE          = 1200
 };
 
 PetExpr CostumeKeyToRestExpr(const std::wstring& costume) {
     std::wstring c = SanitizePetCostume(costume);
-    if (c == L"redhood") return PetExpr::RedHood;
-    if (c == L"wizard") return PetExpr::Wizard;
-    if (c == L"detective") return PetExpr::Detective;
-    if (c == L"astronaut") return PetExpr::Astronaut;
+    for (int i = 0; i < kPetCostumeCount; ++i) {
+        if (c == kPetCostumeTable[i].key) return kPetCostumeTable[i].restExpr;
+    }
     return PetExpr::Idle;
 }
 
@@ -188,7 +179,7 @@ void PetWindow::ReleaseD2DFestivalBitmap() {
 }
 
 void PetWindow::ReleaseD2DFrameBitmaps() {
-    for (int i = 0; i < kPetExprCount; ++i) {
+    for (int i = 0; i < kPetStripFrameCount; ++i) {
         if (_frameBmps[i]) {
             _frameBmps[i]->Release();
             _frameBmps[i] = nullptr;
@@ -277,7 +268,7 @@ bool PetWindow::EnsureD2DFrameBitmaps(const std::wstring& skin, const std::wstri
     ReleaseD2DFrameBitmaps();
     if (!_sprites.EnsurePetSkin(clean, themePreset, syncSkinColor)) return false;
 
-    for (int i = 0; i < kPetExprCount; ++i) {
+    for (int i = 0; i < kPetStripFrameCount; ++i) {
         const SpriteBuffer* sb = _sprites.GetPetFrame(i);
         if (!sb || sb->pbgra.empty()) continue;
         D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
@@ -299,10 +290,13 @@ bool PetWindow::EnsureD2DFestivalBitmap(const std::wstring& skin, PetFestival ac
     }
     if (!_rt) return false;
     std::wstring clean = (skin == L"3b") ? L"3b" : L"3a";
-    PetSkinSyncSpec spec = GetPetSkinSyncSpec(themePreset, syncSkinColor);
-    bool applyHeadSync = (clean == L"3a" && spec.enabled);
+    bool is3a = (clean == L"3a");
     int festIdx = static_cast<int>(activeFest);
-    std::wstring targetKey = clean + L"|" + std::to_wstring(festIdx) + L"|" + (applyHeadSync ? themePreset : L"orig");
+    if (festIdx < 0 || festIdx >= kPetFestivalCount) return false;
+    PetColorSyncPolicy pol = is3a ? kFestivalTable[festIdx].colorSync3a : kFestivalTable[festIdx].colorSync3b;
+    PetSkinSyncSpec spec = GetPetSkinSyncSpec(themePreset, syncSkinColor);
+    bool applySync = (spec.enabled && pol != PetColorSyncPolicy::None);
+    std::wstring targetKey = clean + L"|" + std::to_wstring(festIdx) + L"|" + (applySync ? themePreset : L"orig");
     if (_gpuFestKey == targetKey && _festBmp) return true;
 
     ReleaseD2DFestivalBitmap();
@@ -833,23 +827,17 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     std::wstring syncLabel = L"配色跟随皮肤 (" + GetThemePresetDisplayName(_state.themePreset) + L")";
 
     ThemedMenuItemData wardrobeParent{ L"变身衣橱", false, (curCostume != L"auto"), false, true };
-    wardrobeParent.subItems = {
-        { IDM_PET_COSTUME_AUTO,      { L"随机惊喜（日常自动切换）", false, (curCostume == L"auto"),      false, true } },
-        { IDM_PET_COSTUME_REDHOOD,   { L"常驻 · 变身小红帽",       false, (curCostume == L"redhood"),   false, true } },
-        { IDM_PET_COSTUME_WIZARD,    { L"常驻 · 小魔法师",         false, (curCostume == L"wizard"),    false, true } },
-        { IDM_PET_COSTUME_DETECTIVE, { L"常驻 · 大侦探小狼",       false, (curCostume == L"detective"), false, true } },
-        { IDM_PET_COSTUME_ASTRONAUT, { L"常驻 · 太空宇航员",       false, (curCostume == L"astronaut"), false, true } }
-    };
+    wardrobeParent.subItems.push_back({ IDM_PET_COSTUME_AUTO, { L"随机惊喜（日常自动切换）", false, (curCostume == L"auto"), false, true } });
+    for (int i = 0; i < kPetCostumeCount; ++i) {
+        const PetCostumeSpec& cs = kPetCostumeTable[i];
+        wardrobeParent.subItems.push_back({ static_cast<UINT>(IDM_PET_COSTUME_BASE + i), { cs.menuLabel, false, (curCostume == cs.key), false, true } });
+    }
 
     ThemedMenuItemData freqParent{ L"自动互动频率", false, (curFreq != L"normal"), false, true };
-    freqParent.subItems = {
-        { IDM_PET_FREQ_HYPER,   { L"超活泼（约 8–12 秒）",       false, (curFreq == L"hyper"),   false, true } },
-        { IDM_PET_FREQ_LIVELY,  { L"活泼（约 12–18 秒）",        false, (curFreq == L"lively"),  false, true } },
-        { IDM_PET_FREQ_NORMAL,  { L"标准 · 默认（约 20–29 秒）", false, (curFreq == L"normal"),  false, true } },
-        { IDM_PET_FREQ_RELAXED, { L"悠闲（约 45–60 秒）",        false, (curFreq == L"relaxed"), false, true } },
-        { IDM_PET_FREQ_MINIMAL, { L"极简（约 2–3 分钟）",        false, (curFreq == L"minimal"), false, true } },
-        { IDM_PET_FREQ_OFF,     { L"仅手动触发（关闭自动互动）", false, (curFreq == L"off"),     false, true } }
-    };
+    for (int i = 0; i < kPetIdleFreqCount; ++i) {
+        const PetIdleFreqSpec& fs = kPetIdleFreqTable[i];
+        freqParent.subItems.push_back({ static_cast<UINT>(IDM_PET_FREQ_BASE + i), { fs.menuLabel, false, (curFreq == fs.key), false, true } });
+    }
 
     std::wstring festLabel = (_todayFestival != PetFestival::None)
         ? (std::wstring(L"节日彩蛋（当前：") + GetFestivalInfo(_todayFestival).name + L"）")
@@ -888,16 +876,12 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     else if (cmd == IDM_PET_SHUANG && _cb.onSwitchSkin) _cb.onSwitchSkin(L"3a");
     else if (cmd == IDM_PET_SONGQING && _cb.onSwitchSkin) _cb.onSwitchSkin(L"3b");
     else if (cmd == IDM_PET_COSTUME_AUTO && _cb.onSelectCostume) _cb.onSelectCostume(L"auto");
-    else if (cmd == IDM_PET_COSTUME_REDHOOD && _cb.onSelectCostume) _cb.onSelectCostume(L"redhood");
-    else if (cmd == IDM_PET_COSTUME_WIZARD && _cb.onSelectCostume) _cb.onSelectCostume(L"wizard");
-    else if (cmd == IDM_PET_COSTUME_DETECTIVE && _cb.onSelectCostume) _cb.onSelectCostume(L"detective");
-    else if (cmd == IDM_PET_COSTUME_ASTRONAUT && _cb.onSelectCostume) _cb.onSelectCostume(L"astronaut");
-    else if (cmd == IDM_PET_FREQ_HYPER && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"hyper");
-    else if (cmd == IDM_PET_FREQ_LIVELY && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"lively");
-    else if (cmd == IDM_PET_FREQ_NORMAL && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"normal");
-    else if (cmd == IDM_PET_FREQ_RELAXED && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"relaxed");
-    else if (cmd == IDM_PET_FREQ_MINIMAL && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"minimal");
-    else if (cmd == IDM_PET_FREQ_OFF && _cb.onSelectIdleFreq) _cb.onSelectIdleFreq(L"off");
+    else if (cmd >= IDM_PET_COSTUME_BASE && cmd < static_cast<UINT>(IDM_PET_COSTUME_BASE + kPetCostumeCount)) {
+        if (_cb.onSelectCostume) _cb.onSelectCostume(kPetCostumeTable[cmd - IDM_PET_COSTUME_BASE].key);
+    }
+    else if (cmd >= IDM_PET_FREQ_BASE && cmd < static_cast<UINT>(IDM_PET_FREQ_BASE + kPetIdleFreqCount)) {
+        if (_cb.onSelectIdleFreq) _cb.onSelectIdleFreq(kPetIdleFreqTable[cmd - IDM_PET_FREQ_BASE].key);
+    }
     else if (cmd == IDM_PET_FESTIVAL_EGG && _cb.onToggleFestivalEgg) _cb.onToggleFestivalEgg(!_state.petFestivalEggEnabled);
     else if (cmd == IDM_PET_SYNC_COLOR && _cb.onToggleSyncSkinColor) _cb.onToggleSyncSkinColor(!_state.petSyncSkinColor);
     else if (cmd == IDM_PET_SIZE_S || cmd == IDM_PET_SIZE_M || cmd == IDM_PET_SIZE_L) {
@@ -1233,7 +1217,7 @@ bool PetWindow::RenderAuditPng(
     ID2D1DCRenderTarget* rt = nullptr;
     ID2D1SolidColorBrush* br = nullptr;
     IDWriteTextFormat* pFmt = nullptr;
-    ID2D1Bitmap* bmps[kPetExprCount]{};
+    ID2D1Bitmap* bmps[kPetStripFrameCount]{};
     ID2D1Bitmap* festBmp = nullptr;
     bool ok = false;
 
@@ -1242,7 +1226,7 @@ bool PetWindow::RenderAuditPng(
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         dwrite->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"zh-CN", &pFmt);
 
-        for (int i = 0; i < kPetExprCount; ++i) {
+        for (int i = 0; i < kPetStripFrameCount; ++i) {
             const SpriteBuffer* sb = sprites.GetPetFrame(i);
             if (sb && !sb->pbgra.empty()) {
                 D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
@@ -1291,7 +1275,7 @@ bool PetWindow::RenderAuditPng(
     }
 
     if (festBmp) festBmp->Release();
-    for (int i = 0; i < kPetExprCount; ++i) {
+    for (int i = 0; i < kPetStripFrameCount; ++i) {
         if (bmps[i]) bmps[i]->Release();
     }
     if (pFmt) pFmt->Release();

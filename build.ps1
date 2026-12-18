@@ -164,11 +164,18 @@ $needOnline  = ($Mode -eq "All" -or $Mode -eq "Online")
 $utf8NoBom   = New-Object System.Text.UTF8Encoding($false)
 
 if ($isRelease -and -not $SkipReleaseNotesCheck) {
+    $checkVersionScript = Join-Path $RootDir "scripts\check-release-version.ps1"
+    if (-not (Test-Path $checkVersionScript)) {
+        throw "Missing release version policy validator at $checkVersionScript"
+    }
+    Write-Step "0a/6 Validating SemVer release policy for v$SuiteVersion..."
+    & $checkVersionScript -Version $SuiteVersion -Quiet
+
     $extractNotesScript = Join-Path $RootDir "scripts\extract-release-notes.ps1"
     if (-not (Test-Path $extractNotesScript)) {
         throw "Missing release-notes validator at $extractNotesScript"
     }
-    Write-Step "0/6 Validating formal release notes in CHANGELOG.md for v$SuiteVersion..."
+    Write-Step "0b/6 Validating formal release notes in CHANGELOG.md for v$SuiteVersion..."
     & $extractNotesScript -Version $SuiteVersion -Quiet
 }
 
@@ -271,6 +278,10 @@ if ($needOffline) {
     Write-Step "1-2/6 Mode=$Mode -> Skipping 400 MB upstream download; building lean online installer."
 }
 
+Write-Step "2b/6 Validating pet manifest, syncing generated tables, and packing sprite atlases..."
+& (Join-Path $RootDir "scripts\sync-pet-manifest.ps1")
+if ($LASTEXITCODE -ne 0) { throw "sync-pet-manifest.ps1 failed" }
+
 Write-Step "3/6 Compiling RimeManager.exe and SetupStub.exe (SongYun v$SuiteVersion, C# 5.0 / .NET 4.x)..."
 $sharedCsList = @(Get-ChildItem (Join-Path $RootDir "src\Shared") -Recurse -Filter "*.cs" | Sort-Object FullName | ForEach-Object { $_.FullName })
 $stubSharedCsList = @($sharedCsList | Where-Object { -not $_.EndsWith("\CompanionFallback.cs") -and -not $_.EndsWith("\CustomPhraseControls.cs") })
@@ -311,10 +322,11 @@ using System.Reflection;
 $mgrManifest  = Join-Path $RootDir "src\RimeManager\app.manifest"
 $mgrIcon      = Join-Path $RootDir "src\Assets\RimeManager.ico"
 $brandPng     = Join-Path $RootDir "src\Assets\RimeBrandMark.png"
-$petStrip3A   = Join-Path $RootDir "src\Assets\PetStrip3A.png"
-$petStrip3B   = Join-Path $RootDir "src\Assets\PetStrip3B.png"
-$petFest3A    = Join-Path $RootDir "src\Assets\PetFest3A.png"
-$petFest3B    = Join-Path $RootDir "src\Assets\PetFest3B.png"
+$petAtlasDir  = Join-Path $BuildDir "pet_atlas"
+$petStrip3A   = Join-Path $petAtlasDir "PetStrip3A.png"
+$petStrip3B   = Join-Path $petAtlasDir "PetStrip3B.png"
+$petFest3A    = Join-Path $petAtlasDir "PetFest3A.png"
+$petFest3B    = Join-Path $petAtlasDir "PetFest3B.png"
 $mgrOut       = Join-Path $BuildDir "RimeManager.exe"
 
 $stubManifest = Join-Path $RootDir "src\SetupStub\app.manifest"
@@ -389,7 +401,7 @@ $compLibs = "user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib windowscode
 $compCmd = @"
 @echo off
 call "$vcvarsBat" >nul
-rc /nologo /c 65001 /D SONGYUN_VER_MAJOR=$VerMajor /D SONGYUN_VER_MINOR=$VerMinor /D SONGYUN_VER_PATCH=$VerPatch /D SONGYUN_VER_STR="\"$SuiteVersion\"" /fo "$compRes" "$compRc"
+rc /nologo /c 65001 /i "$petAtlasDir" /D SONGYUN_VER_MAJOR=$VerMajor /D SONGYUN_VER_MINOR=$VerMinor /D SONGYUN_VER_PATCH=$VerPatch /D SONGYUN_VER_STR="\"$SuiteVersion\"" /fo "$compRes" "$compRc"
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /O2 /MT /W3 /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fo:"$compObjDir\\" /Fe:"$compOut" $($compCppFiles -join ' ') "$compRes" /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /DELAYLOAD:d2d1.dll /DELAYLOAD:DWrite.dll /DELAYLOAD:WTSAPI32.dll $compLibs
 "@
@@ -623,6 +635,13 @@ if ($needOffline) {
             foreach ($sf in (Get-ChildItem $srcRoot -Recurse -File | Sort-Object FullName)) {
                 $relSrc = $sf.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
                 $extraPkgFiles += @{ src = $sf.FullName; entry = "$pkgRootName/$relSrc" }
+            }
+            $scriptsRoot = Join-Path $RootDir "scripts"
+            if (Test-Path $scriptsRoot) {
+                foreach ($scf in (Get-ChildItem $scriptsRoot -Filter "*.ps1" -File | Sort-Object FullName)) {
+                    $relScf = $scf.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
+                    $extraPkgFiles += @{ src = $scf.FullName; entry = "$pkgRootName/$relScf" }
+                }
             }
             foreach ($f in $extraPkgFiles) {
                 if (-not (Test-Path $f.src)) { throw "Missing package source file: $($f.src)" }

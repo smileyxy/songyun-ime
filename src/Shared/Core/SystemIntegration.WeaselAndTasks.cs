@@ -135,16 +135,31 @@ namespace RimeWeaselSuite
             return true;
         }
 
-        private static string NormalizePathClean(string path)
+        public static string ExpandUserPath(string rawPath)
         {
-            if (string.IsNullOrWhiteSpace(path)) return "";
+            if (string.IsNullOrWhiteSpace(rawPath)) return "";
+            string s = rawPath.Trim().Trim('"').Trim();
+            if (s.Length == 0) return "";
             try
             {
-                return Path.GetFullPath(path.Trim().Trim('"')).TrimEnd('\\', '/');
+                s = Environment.ExpandEnvironmentVariables(s);
+            }
+            catch { }
+            s = (s ?? "").Trim().Trim('"').Trim().Replace('/', '\\');
+            return s;
+        }
+
+        private static string NormalizePathClean(string path)
+        {
+            string expanded = ExpandUserPath(path);
+            if (string.IsNullOrEmpty(expanded)) return "";
+            try
+            {
+                return Path.GetFullPath(expanded).TrimEnd('\\', '/');
             }
             catch
             {
-                return (path ?? "").Trim().Trim('"').TrimEnd('\\', '/');
+                return expanded.TrimEnd('\\', '/');
             }
         }
 
@@ -174,7 +189,7 @@ namespace RimeWeaselSuite
         {
             normalized = "";
             error = "";
-            string raw = (userDataDir ?? "").Trim().Trim('"');
+            string raw = ExpandUserPath(userDataDir);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 error = "请指定词库与模型数据目录（UserData）。";
@@ -268,7 +283,7 @@ namespace RimeWeaselSuite
         {
             normalized = "";
             error = "";
-            string raw = (rootDir ?? "").Trim().Trim('"');
+            string raw = ExpandUserPath(rootDir);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 error = "请指定安装根目录。";
@@ -316,7 +331,7 @@ namespace RimeWeaselSuite
         {
             normalized = "";
             error = "";
-            string raw = (syncDir ?? "").Trim().Trim('"');
+            string raw = ExpandUserPath(syncDir);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 return true; // empty = local-only mode
@@ -347,9 +362,9 @@ namespace RimeWeaselSuite
                 error = "同步目录所在的驱动器不存在：" + driveRoot;
                 return false;
             }
-            if (!string.IsNullOrWhiteSpace(userDataDir))
+            string fullUser = NormalizePathClean(userDataDir);
+            if (!string.IsNullOrEmpty(fullUser))
             {
-                string fullUser = Path.GetFullPath(userDataDir).TrimEnd('\\', '/');
                 if (full.Equals(fullUser, StringComparison.OrdinalIgnoreCase) ||
                     full.StartsWith(fullUser + "\\", StringComparison.OrdinalIgnoreCase) ||
                     fullUser.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase))
@@ -1858,6 +1873,264 @@ namespace RimeWeaselSuite
                 }
             }
             catch { }
+        }
+
+        public static string ReadRegistryRimeUserDir()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Rime\Weasel", false))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("RimeUserDir");
+                        if (val != null)
+                        {
+                            return ExpandUserPath(val.ToString());
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        public static string ExtractRootDirFromManagerCommand(string cmdLine)
+        {
+            if (string.IsNullOrWhiteSpace(cmdLine)) return "";
+            string s = cmdLine.Trim();
+            string exePath = "";
+            if (s[0] == '"')
+            {
+                int closeIdx = s.IndexOf('"', 1);
+                if (closeIdx > 1)
+                {
+                    exePath = s.Substring(1, closeIdx - 1);
+                }
+            }
+            else
+            {
+                int searchStart = 0;
+                while (searchStart < s.Length)
+                {
+                    int exeIdx = s.IndexOf(".exe", searchStart, StringComparison.OrdinalIgnoreCase);
+                    if (exeIdx < 0) break;
+                    int endPos = exeIdx + 4;
+                    if (endPos == s.Length || char.IsWhiteSpace(s[endPos]))
+                    {
+                        exePath = s.Substring(0, endPos);
+                        break;
+                    }
+                    searchStart = endPos;
+                }
+                if (string.IsNullOrEmpty(exePath))
+                {
+                    exePath = s;
+                }
+            }
+
+            string cleanExe = NormalizePathClean(exePath);
+            if (string.IsNullOrEmpty(cleanExe) || !Path.IsPathRooted(cleanExe)) return "";
+            string mgrDir = Path.GetDirectoryName(cleanExe);
+            if (string.IsNullOrEmpty(mgrDir)) return "";
+            string mgrLeaf = Path.GetFileName(mgrDir.TrimEnd('\\', '/'));
+            if (!string.Equals(mgrLeaf, "Manager", StringComparison.OrdinalIgnoreCase)) return "";
+            string root = Path.GetDirectoryName(mgrDir.TrimEnd('\\', '/'));
+            return NormalizePathClean(root);
+        }
+
+        public static string DeriveSongYunRootFromWeaselPath(string weaselPath)
+        {
+            string clean = NormalizePathClean(weaselPath);
+            if (string.IsNullOrEmpty(clean) || !Path.IsPathRooted(clean)) return "";
+            string leaf = Path.GetFileName(clean);
+            if (string.IsNullOrEmpty(leaf)) return "";
+            if (leaf.StartsWith("weasel-", StringComparison.OrdinalIgnoreCase))
+            {
+                string parent = Path.GetDirectoryName(clean);
+                if (string.IsNullOrEmpty(parent)) return "";
+                string parentLeaf = Path.GetFileName(parent.TrimEnd('\\', '/'));
+                if (!string.Equals(parentLeaf, "Weasel", StringComparison.OrdinalIgnoreCase)) return "";
+                return NormalizePathClean(Path.GetDirectoryName(parent.TrimEnd('\\', '/')));
+            }
+            if (string.Equals(leaf, "Weasel", StringComparison.OrdinalIgnoreCase))
+            {
+                return NormalizePathClean(Path.GetDirectoryName(clean));
+            }
+            return "";
+        }
+
+        public static bool TryBuildSongYunInstallFromRoot(string candidateRoot, string source, out ExistingInstallationInfo info)
+        {
+            info = null;
+            string root = NormalizePathClean(candidateRoot);
+            if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root) || root.Length <= 2) return false;
+            try
+            {
+                if (!Directory.Exists(root)) return false;
+                string mgrDir = Path.Combine(root, "Manager");
+                if (!Directory.Exists(mgrDir)) return false;
+                string statePath = Path.Combine(mgrDir, "state.json");
+                string mgrExe = Path.Combine(mgrDir, "RimeManager.exe");
+                bool hasState = File.Exists(statePath);
+                bool hasMgrExe = File.Exists(mgrExe);
+                if (!hasState && !hasMgrExe) return false;
+
+                InstalledState loaded = hasState ? JsonHelper.LoadState(statePath) : null;
+                string userDataDir = (loaded != null && !string.IsNullOrWhiteSpace(loaded.UserDataDir))
+                    ? NormalizePathClean(loaded.UserDataDir)
+                    : "";
+                if (string.IsNullOrEmpty(userDataDir))
+                {
+                    string regUser = NormalizePathClean(ReadRegistryRimeUserDir());
+                    if (!string.IsNullOrEmpty(regUser) && Path.IsPathRooted(regUser) && Directory.Exists(regUser))
+                    {
+                        userDataDir = regUser;
+                    }
+                    else
+                    {
+                        userDataDir = Path.Combine(root, "UserData");
+                    }
+                }
+
+                info = new ExistingInstallationInfo
+                {
+                    RootDir = root,
+                    UserDataDir = userDataDir,
+                    HasSplitUserData = IsCustomSplitUserData(root, userDataDir),
+                    Source = source ?? "",
+                    LoadedState = loaded
+                };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static ExistingInstallationInfo DetectExistingSongYunInstallation()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Func<string, string, ExistingInstallationInfo> tryProbe = delegate(string candidateRoot, string source)
+            {
+                string norm = NormalizePathClean(candidateRoot);
+                if (string.IsNullOrEmpty(norm) || !seen.Add(norm)) return null;
+                ExistingInstallationInfo found;
+                return TryBuildSongYunInstallFromRoot(norm, source, out found) ? found : null;
+            };
+
+            RegistryView[] views = new RegistryView[] { RegistryView.Registry64, RegistryView.Registry32 };
+            string[] uninstKeys = new string[] { UninstallRegPath, ProductIdentity.LegacyUninstallRegPath };
+            string[] uninstSources = new string[] { "uninstall_reg", "legacy_uninstall_reg" };
+
+            for (int ki = 0; ki < uninstKeys.Length; ki++)
+            {
+                for (int vi = 0; vi < views.Length; vi++)
+                {
+                    try
+                    {
+                        using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, views[vi]))
+                        using (RegistryKey sub = baseKey.OpenSubKey(uninstKeys[ki], false))
+                        {
+                            if (sub == null) continue;
+                            object locObj = sub.GetValue("InstallLocation");
+                            if (locObj != null)
+                            {
+                                ExistingInstallationInfo hit = tryProbe(locObj.ToString(), uninstSources[ki]);
+                                if (hit != null) return hit;
+                            }
+                            object uninstObj = sub.GetValue("UninstallString");
+                            if (uninstObj != null)
+                            {
+                                string cmdRoot = ExtractRootDirFromManagerCommand(uninstObj.ToString());
+                                ExistingInstallationInfo hit = tryProbe(cmdRoot, uninstSources[ki]);
+                                if (hit != null) return hit;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            try
+            {
+                using (RegistryKey runCu = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", false))
+                {
+                    if (runCu != null)
+                    {
+                        object runObj = runCu.GetValue(CompanionRunValueName);
+                        if (runObj != null)
+                        {
+                            string runRoot = ExtractRootDirFromManagerCommand(runObj.ToString());
+                            ExistingInstallationInfo hit = tryProbe(runRoot, "companion_run_reg");
+                            if (hit != null) return hit;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            for (int vi = 0; vi < views.Length; vi++)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, views[vi]))
+                    using (RegistryKey sub = baseKey.OpenSubKey(@"SOFTWARE\Rime\Weasel", false))
+                    {
+                        if (sub == null) continue;
+                        string[] weaselVals = new string[] { "InstallDir", "WeaselRoot" };
+                        for (int wi = 0; wi < weaselVals.Length; wi++)
+                        {
+                            object wObj = sub.GetValue(weaselVals[wi]);
+                            if (wObj != null)
+                            {
+                                string wRoot = DeriveSongYunRootFromWeaselPath(wObj.ToString());
+                                ExistingInstallationInfo hit = tryProbe(wRoot, "weasel_reg");
+                                if (hit != null) return hit;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            string[] procNames = new string[] { "RimeManager", "RimeCompanion" };
+            for (int pi = 0; pi < procNames.Length; pi++)
+            {
+                Process[] procs = null;
+                try { procs = Process.GetProcessesByName(procNames[pi]); } catch { }
+                if (procs == null) continue;
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    try
+                    {
+                        string exe = procs[i].MainModule != null ? procs[i].MainModule.FileName : "";
+                        string pRoot = ExtractRootDirFromManagerCommand(exe);
+                        ExistingInstallationInfo hit = tryProbe(pRoot, "running_process");
+                        if (hit != null) return hit;
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { procs[i].Dispose(); } catch { }
+                    }
+                }
+            }
+
+            string[] defaultRoots = new string[]
+            {
+                GetDefaultInstallRoot(),
+                @"D:\Program Files\Rime",
+                @"C:\Program Files\Rime"
+            };
+            for (int di = 0; di < defaultRoots.Length; di++)
+            {
+                ExistingInstallationInfo hit = tryProbe(defaultRoots[di], "default_root");
+                if (hit != null) return hit;
+            }
+
+            return null;
         }
     }
 }

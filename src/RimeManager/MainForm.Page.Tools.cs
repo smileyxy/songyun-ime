@@ -152,7 +152,7 @@ namespace RimeWeaselSuite
                 {
                     if (_phrasesDirty && _customPhraseDoc != null)
                     {
-                        DialogResult res = MessageBox.Show(
+                        DialogResult res = ShowMsg(
                             "当前自定义短语列表有尚未部署的改动，是否先写入 custom_phrase.txt 后再用记事本打开？\r\n\r\n" +
                             "• 是：写入文件并打开（仍需点击右下角部署才会在输入法生效）\r\n" +
                             "• 否：直接打开磁盘中当前的源文件",
@@ -172,7 +172,7 @@ namespace RimeWeaselSuite
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("无法打开自定义短语文件：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg("无法打开自定义短语文件：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
 

@@ -347,14 +347,7 @@ namespace RimeWeaselSuite
             {
                 Size = new Size(148, 28)
             };
-            _cmbPetCostume.AddRange(new object[]
-            {
-                "随机惊喜（默认）",
-                "变身小红帽",
-                "小魔法师",
-                "大侦探小狼",
-                "太空宇航员"
-            });
+            _cmbPetCostume.AddRange(PetManifest.CostumeDropdownLabels);
             _cmbPetCostume.SelectedIndexChanged += delegate
             {
                 if (_suppressCompanionEvents) return;
@@ -396,15 +389,7 @@ namespace RimeWeaselSuite
             {
                 Size = new Size(210, 26)
             };
-            _cmbPetIdleFreq.AddRange(new object[]
-            {
-                "超活泼（约 8–12 秒）",
-                "活泼（约 12–18 秒）",
-                "标准 · 默认（约 20–29 秒）",
-                "悠闲（约 45–60 秒）",
-                "极简（约 2–3 分钟）",
-                "仅手动触发（关闭）"
-            });
+            _cmbPetIdleFreq.AddRange(PetManifest.IdleFreqDropdownLabels);
             _cmbPetIdleFreq.SelectedIndexChanged += delegate
             {
                 if (_suppressCompanionEvents) return;

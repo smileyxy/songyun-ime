@@ -215,4 +215,4 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-repo-hygiene.ps1
    模型文件 `wanxiang-lts-zh-hans.gram` 由 **`amzxyz`** 创作并基于 [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/) 授权分发；本套件分发之 `.gram` 模型文件**未经任何修改**，且此分发不代表原作者对本套件的背书或认可。
 
 > [!NOTE]
-> **非官方发行与商标声明**：松韵输入套件 (`SongYun`) 为独立社区维护的集成开源项目，与 RIME / Weasel 官方团队、`iDvel`、`amzxyz`、Apple Inc. 及腾讯微信均无从属、合作或官方授权关系。
+> **非官方发行声明**：松韵输入套件 (`SongYun`) 为独立社区维护的集成开源项目，与 RIME / Weasel 官方团队、`iDvel` 及 `amzxyz` 等上游项目作者均无从属、合作或官方背书关系。

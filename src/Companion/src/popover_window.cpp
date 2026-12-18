@@ -105,10 +105,64 @@ bool RegisterPopoverClass() {
     return registered;
 }
 
+void DrawVectorBrandMark(
+    ID2D1DCRenderTarget* rt,
+    ID2D1SolidColorBrush* br,
+    ID2D1StrokeStyle* roundStroke,
+    const D2D1_RECT_F& rect,
+    const ThemeColors& theme)
+{
+    float w = rect.right - rect.left;
+    float h = rect.bottom - rect.top;
+    float sz = (std::min)(w, h);
+    if (sz <= 4.0f || !rt || !br) return;
+
+    float x0 = rect.left + (w - sz) * 0.5f;
+    float y0 = rect.top + (h - sz) * 0.5f;
+    float rad = sz * 0.25f;
+
+    D2D1_RECT_F card = D2D1::RectF(x0 + 0.5f, y0 + 0.5f, x0 + sz - 0.5f, y0 + sz - 0.5f);
+    D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(card, rad, rad);
+
+    D2D1_COLOR_F fillCol = theme.isDark
+        ? D2D1::ColorF(0.965f, 0.976f, 0.969f, 1.0f)
+        : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+    D2D1_COLOR_F borderCol = theme.isDark
+        ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f)
+        : D2D1::ColorF(0.824f, 0.843f, 0.831f, 1.0f);
+
+    br->SetColor(fillCol);
+    rt->FillRoundedRectangle(rr, br);
+    br->SetColor(borderCol);
+    rt->DrawRoundedRectangle(rr, br, 1.0f);
+
+    float strokeW = (std::max)(1.9f, sz * 0.125f);
+    D2D1_COLOR_F pineDark = D2D1::ColorF(14.0f / 255.0f, 115.0f / 255.0f, 78.0f / 255.0f, 1.0f);
+    D2D1_COLOR_F pineDot  = D2D1::ColorF(19.0f / 255.0f, 135.0f / 255.0f, 92.0f / 255.0f, 1.0f);
+
+    br->SetColor(pineDark);
+    rt->DrawLine(
+        D2D1::Point2F(x0 + sz * 0.525f, y0 + sz * 0.305f),
+        D2D1::Point2F(x0 + sz * 0.285f, y0 + sz * 0.715f),
+        br, strokeW, roundStroke);
+    rt->DrawLine(
+        D2D1::Point2F(x0 + sz * 0.640f, y0 + sz * 0.480f),
+        D2D1::Point2F(x0 + sz * 0.502f, y0 + sz * 0.715f),
+        br, strokeW, roundStroke);
+
+    float dotR = (std::max)(1.3f, sz * 0.080f);
+    br->SetColor(pineDot);
+    rt->FillEllipse(
+        D2D1::Ellipse(D2D1::Point2F(x0 + sz * 0.718f, y0 + sz * 0.305f), dotR, dotR),
+        br);
+}
+
 } // namespace
 
 PopoverWindow::PopoverWindow(ID2D1Factory* d2d, IDWriteFactory* dwrite, SpriteBank& sprites, PopoverHostCallbacks callbacks)
-    : _d2d(d2d), _dwrite(dwrite), _sprites(sprites), _cb(std::move(callbacks)) {}
+    : _d2d(d2d), _dwrite(dwrite), _cb(std::move(callbacks)) {
+    (void)sprites;
+}
 
 PopoverWindow::~PopoverWindow() {
     Hide();
@@ -192,9 +246,9 @@ void PopoverWindow::EnsureTextFormats() {
 }
 
 void PopoverWindow::ReleaseD2DSurface() {
-    if (_brandBmp) { _brandBmp->Release(); _brandBmp = nullptr; }
-    if (_brush)    { _brush->Release();    _brush = nullptr; }
-    if (_rt)       { _rt->Release();       _rt = nullptr; }
+    if (_roundCapStroke) { _roundCapStroke->Release(); _roundCapStroke = nullptr; }
+    if (_brush)          { _brush->Release();          _brush = nullptr; }
+    if (_rt)             { _rt->Release();             _rt = nullptr; }
     if (_memDc) {
         if (_oldBmp) { SelectObject(_memDc, _oldBmp); _oldBmp = nullptr; }
         if (_dibBmp) { DeleteObject(_dibBmp); _dibBmp = nullptr; }
@@ -249,19 +303,15 @@ bool PopoverWindow::EnsureD2DSurface(int wPx, int hPx) {
     _rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     _rt->CreateSolidColorBrush(ToD2D(_theme.ink), &_brush);
 
-    _sprites.EnsureBrandMark();
-    const SpriteBuffer* brand = _sprites.BrandMark();
-    if (brand && !brand->pbgra.empty()) {
-        D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-            96.0f, 96.0f);
-        _rt->CreateBitmap(
-            D2D1::SizeU(static_cast<UINT32>(brand->width), static_cast<UINT32>(brand->height)),
-            brand->pbgra.data(),
-            static_cast<UINT32>(brand->width * 4),
-            &bp,
-            &_brandBmp);
-    }
+    D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
+        D2D1_CAP_STYLE_ROUND,
+        D2D1_CAP_STYLE_ROUND,
+        D2D1_CAP_STYLE_ROUND,
+        D2D1_LINE_JOIN_ROUND,
+        10.0f,
+        D2D1_DASH_STYLE_SOLID,
+        0.0f);
+    _d2d->CreateStrokeStyle(&sp, nullptr, 0, &_roundCapStroke);
     return (_brush != nullptr);
 }
 
@@ -271,7 +321,7 @@ void PopoverWindow::ComputeLayout(int wPx, int hPx, float s) {
     int pad = RoundI(12.0f * s);
     int innerW = (std::max)(200, wPx - pad * 2);
 
-    int markSz = RoundI(20.0f * s);
+    int markSz = RoundI(22.0f * s);
     int closeW = RoundI(32.0f * s);
     int hintW = RoundI(68.0f * s);
     int hdrY = RoundI(10.0f * s);
@@ -366,7 +416,7 @@ void PopoverWindow::ComputeLayout(int wPx, int hPx, float s) {
 void PopoverWindow::DrawPopover(
     ID2D1DCRenderTarget* rt,
     ID2D1SolidColorBrush* br,
-    ID2D1Bitmap* brandBmp,
+    ID2D1StrokeStyle* roundStroke,
     IDWriteTextFormat* fmtTitle,
     IDWriteTextFormat* fmtHint,
     IDWriteTextFormat* fmtBtn,
@@ -387,13 +437,8 @@ void PopoverWindow::DrawPopover(
 {
     rt->Clear(ToD2D(theme.surface));
 
-    // Brand mark
-    if (brandBmp) {
-        rt->DrawBitmap(brandBmp, ToRectF(lr.brand), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    } else {
-        br->SetColor(ToD2D(theme.accent));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(ToRectF(lr.brand), 5.0f * s, 5.0f * s), br);
-    }
+    // Crisp vector brand mark
+    DrawVectorBrandMark(rt, br, roundStroke, ToRectF(lr.brand), theme);
 
     // Header text
     if (fmtTitle) {
@@ -554,7 +599,7 @@ void PopoverWindow::RenderSurface() {
         _rt->BindDC(_memDc, &rc);
         _rt->BeginDraw();
         DrawPopover(
-            _rt, _brush, _brandBmp,
+            _rt, _brush, _roundCapStroke,
             _fmtTitle, _fmtHint, _fmtBtn, _fmtBtnBold, _fmtSym,
             _state, _theme, _lr,
             _dibW, _dibH, ScaleFromDpi(_dpi),
@@ -1025,6 +1070,7 @@ bool PopoverWindow::RenderAuditPng(
     const std::wstring& outPngPath)
 {
     if (!d2d || !dwrite) return false;
+    (void)sprites;
     ThemeColors theme = ResolveThemeForSkin(darkTheme ? L"dark" : L"light", state.themePreset, state.petSyncSkinColor);
 
     PopoverWindow dummy(d2d, dwrite, sprites, PopoverHostCallbacks{});
@@ -1041,7 +1087,7 @@ bool PopoverWindow::RenderAuditPng(
     dummy._rt->BindDC(dummy._memDc, &rc);
     dummy._rt->BeginDraw();
     DrawPopover(
-        dummy._rt, dummy._brush, dummy._brandBmp,
+        dummy._rt, dummy._brush, dummy._roundCapStroke,
         dummy._fmtTitle, dummy._fmtHint, dummy._fmtBtn, dummy._fmtBtnBold, dummy._fmtSym,
         dummy._state, theme, dummy._lr,
         324, 384, 1.0f,

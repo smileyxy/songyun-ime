@@ -1,6 +1,7 @@
 #pragma once
 
 #include "festival_calendar.h"
+#include "pet_manifest_gen.h"
 #include "theme.h"
 #include <d2d1.h>
 #include <dwrite.h>
@@ -9,40 +10,6 @@
 #include <vector>
 
 namespace rime {
-
-constexpr int kPetExprCount = 20;
-
-enum class PetExpr {
-    Idle = 0,
-    Happy = 1,
-    Curious = 2,
-    Sleepy = 3,
-    Wink = 4,
-    Excited = 5,
-    Wave = 6,
-    Shy = 7,
-    Cool = 8,
-    Surprised = 9,
-    Cheer = 10,
-    Snuggle = 11,
-    RedHood = 12,
-    Wizard = 13,
-    Detective = 14,
-    Astronaut = 15,
-    Music = 16,
-    Pout = 17,
-    MilkTea = 18,
-    Typing = 19
-};
-
-enum class PetIdleFreq {
-    Hyper = 0,
-    Lively = 1,
-    Normal = 2,
-    Relaxed = 3,
-    Minimal = 4,
-    Off = 5
-};
 
 PetIdleFreq ParsePetIdleFreq(const std::wstring& key);
 
@@ -87,7 +54,7 @@ public:
 
     void Render(
         ID2D1RenderTarget* rt,
-        ID2D1Bitmap* const frameBmps[kPetExprCount],
+        ID2D1Bitmap* const frameBmps[kPetStripFrameCount],
         ID2D1Bitmap* festivalBmp,
         float width,
         float height,
@@ -105,7 +72,7 @@ private:
     float RollNextIdleWait();
     float TypingCooldownSec() const;
 
-    static constexpr float kFadeDuration = 0.15f;
+    static constexpr float kFadeDuration = kPetInteractionConfig.fadeDurationSec;
 
     PetIdleFreq _idleFreq = PetIdleFreq::Normal;
     PetExpr _restExpr = PetExpr::Idle;

@@ -83,7 +83,7 @@ namespace RimeWeaselSuite
         {
             try
             {
-                state.ConfigSchemaVersion = 8;
+                state.ConfigSchemaVersion = 9;
                 state.EnginePipelineMode = InstalledState.SanitizeEnginePipelineMode(state.EnginePipelineMode);
                 state.DictScale = InstalledState.SanitizeDictScale(state.DictScale);
                 state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
@@ -702,12 +702,13 @@ namespace RimeWeaselSuite
         private static void RunUninstallProgressDialog(InstalledState state, bool backupToDesktop)
         {
             bool uninstallCompleted = false;
+            int curPct = 12;
             ThemePalette palette = ThemePalette.Resolve(state != null ? state.UiThemeMode : "auto");
             using (var form = new Form())
             {
                 form.SuspendLayout();
                 form.Text = "正在彻底卸载" + ProductIdentity.SuiteNameZh;
-                form.ClientSize = new Size(520, 306);
+                form.ClientSize = new Size(536, 356);
                 form.StartPosition = FormStartPosition.CenterScreen;
                 form.FormBorderStyle = FormBorderStyle.FixedDialog;
                 form.MaximizeBox = false;
@@ -715,22 +716,44 @@ namespace RimeWeaselSuite
                 form.Font = new Font("Microsoft YaHei UI", 9.5f);
                 AppIconHelper.Attach(form);
 
-                var lbl = new Label
+                var lblTitle = new Label
                 {
-                    Text = "正在注销输入法服务并彻底清理程序、配置、注册表与计划任务...",
-                    Location = new Point(18, 16),
-                    Size = new Size(484, 22),
+                    Text = "正在彻底卸载" + ProductIdentity.SuiteNameZh,
+                    Font = new Font("Microsoft YaHei UI", 10.8f, FontStyle.Bold),
+                    Location = new Point(18, 14),
+                    Size = new Size(500, 24),
                     AutoEllipsis = true
+                };
+                var lblSub = new Label
+                {
+                    Text = "正在注销输入法服务并清理本地程序、配置、注册表与计划任务...",
+                    Tag = "muted",
+                    Font = new Font("Microsoft YaHei UI", 8.8f),
+                    Location = new Point(18, 40),
+                    Size = new Size(500, 20),
+                    AutoEllipsis = true
+                };
+                var prog = new ModernProgressBar
+                {
+                    Location = new Point(18, 66),
+                    Size = new Size(500, 10),
+                    Minimum = 0,
+                    Maximum = 100,
+                    Value = curPct
                 };
                 var cardLog = new ModernCard
                 {
-                    Location = new Point(18, 44),
-                    Size = new Size(484, 198),
-                    Padding = new Padding(10)
+                    HeaderTitle = "清理执行日志",
+                    HeaderRightText = curPct + "%",
+                    Location = new Point(18, 86),
+                    Size = new Size(500, 202),
+                    Padding = new Padding(12)
                 };
                 var box = new TextBox
                 {
-                    Dock = DockStyle.Fill,
+                    Location = new Point(12, 44),
+                    Size = new Size(476, 146),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                     Multiline = true,
                     ReadOnly = true,
                     BorderStyle = BorderStyle.None,
@@ -740,12 +763,19 @@ namespace RimeWeaselSuite
                 };
                 cardLog.Controls.Add(box);
 
+                var divFooter = new Panel
+                {
+                    Tag = "hairline",
+                    Location = new Point(0, 300),
+                    Size = new Size(536, 1)
+                };
+
                 var btnDone = new ModernButton
                 {
                     Text = "完成并退出",
                     Variant = ModernButtonVariant.Primary,
-                    Location = new Point(386, 254),
-                    Size = new Size(116, 36),
+                    Location = new Point(402, 311),
+                    Size = new Size(116, 34),
                     Enabled = false
                 };
                 btnDone.Click += delegate { form.Close(); };
@@ -758,9 +788,10 @@ namespace RimeWeaselSuite
                     }
                 };
 
-                form.Controls.Add(lbl);
-                form.Controls.Add(cardLog);
-                form.Controls.Add(btnDone);
+                form.Controls.AddRange(new Control[]
+                {
+                    lblTitle, lblSub, prog, cardLog, divFooter, btnDone
+                });
                 form.AutoScaleDimensions = new SizeF(96F, 96F);
                 form.AutoScaleMode = AutoScaleMode.Dpi;
                 form.ResumeLayout(false);
@@ -781,6 +812,24 @@ namespace RimeWeaselSuite
                                 {
                                     form.BeginInvoke((MethodInvoker)delegate
                                     {
+                                        if (form.IsDisposed) return;
+                                        int nextPct = curPct;
+                                        if (!string.IsNullOrEmpty(msg))
+                                        {
+                                            if (msg.IndexOf("备份", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 25);
+                                            else if (msg.IndexOf("计划任务", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 40);
+                                            else if (msg.IndexOf("小狼毫", StringComparison.Ordinal) >= 0 || msg.IndexOf("WeaselSetup", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 55);
+                                            else if (msg.IndexOf("开始菜单", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 70);
+                                            else if (msg.IndexOf("注册表", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 82);
+                                            else if (msg.IndexOf("目录", StringComparison.Ordinal) >= 0 || msg.IndexOf("清理", StringComparison.Ordinal) >= 0) nextPct = Math.Max(nextPct, 92);
+                                            else nextPct = Math.Min(94, nextPct + 8);
+                                        }
+                                        if (nextPct > curPct)
+                                        {
+                                            curPct = nextPct;
+                                            prog.Value = curPct;
+                                            cardLog.HeaderRightText = curPct + "%";
+                                        }
                                         box.AppendText("• " + msg + "\r\n");
                                     });
                                 }
@@ -808,7 +857,13 @@ namespace RimeWeaselSuite
                             {
                                 form.BeginInvoke((MethodInvoker)delegate
                                 {
-                                    lbl.Text = "卸载完成：所有本地残留已清理完毕（外部云同步目录未触动）。";
+                                    if (form.IsDisposed) return;
+                                    curPct = 100;
+                                    prog.Value = 100;
+                                    cardLog.HeaderTitle = "清理已完成";
+                                    cardLog.HeaderRightText = "100%";
+                                    lblTitle.Text = "彻底卸载已完成";
+                                    lblSub.Text = "所有本地残留已清理完毕（外部云同步目录未触动）。";
                                     box.AppendText("\r\n全部清理已完成！点击「完成并退出」后将自动清除管理中心自身目录。\r\n");
                                     btnDone.Enabled = true;
                                 });

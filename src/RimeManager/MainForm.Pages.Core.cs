@@ -493,12 +493,12 @@ namespace RimeWeaselSuite
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("无法启动小狼毫官方设定：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ShowMsg("无法启动小狼毫官方设定：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
             else
             {
-                MessageBox.Show("未找到 WeaselDeployer.exe：" + deployer, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMsg("未找到 WeaselDeployer.exe：" + deployer, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -515,11 +515,11 @@ namespace RimeWeaselSuite
             };
 
             string[] titles = new string[] { "流畅跟手", "极速响应", "精准整句", "极简省内存" };
-            string[] badges = new string[] { "推荐", "低延迟", "高准度", "低占用" };
+            string[] badges = new string[] { "默认", "低延迟", "高准度", "低占用" };
             string[] metas = new string[]
             {
-                "完整词库 · 整句语义 · 响应与准度均衡",
-                "轻量词库 · 极简管线 · 极快打字上屏",
+                "完整词库 · 整句语义 · 长句防卡顿均衡",
+                "轻量词库 · 极简管线 · 超长句极速不卡",
                 "深度整句重排 · 长句首选命中率更高",
                 "关闭语义大模型 · 仅约 42 MB 常驻内存"
             };
@@ -672,8 +672,22 @@ namespace RimeWeaselSuite
             _chkSuperAbbrev.CheckedChanged += OnPerfKnobChanged;
             _lblSuperAbbrevTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 188,
                 "超级简拼输入",
-                "支持首字母缩写输入长词（如输入 wsm 出「为什么」）；关闭可再降低长句延迟",
+                "支持首字母缩写输入长词（如输入 wsm 出「为什么」）；关闭可大幅压低长句延迟",
                 _chkSuperAbbrev, 634, out _lblSuperAbbrevSub);
+
+            _chkWordCompletion = new ModernToggle();
+            _chkWordCompletion.CheckedChanged += OnPerfKnobChanged;
+            _lblWordCompTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 238,
+                "长词自动补全（4 字以上）",
+                "开启后输入超长词可自动补全后缀，但连续快打长句易明显变卡（默认关闭）",
+                _chkWordCompletion, 634, out _lblWordCompSub);
+
+            _chkTypoTolerance = new ModernToggle();
+            _chkTypoTolerance.CheckedChanged += OnPerfKnobChanged;
+            _lblTypoTolTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 288,
+                "拼音误触容错规则",
+                "自动纠正邻键误按（如 ang/agn）；关闭可进一步压低超长句峰值延迟",
+                _chkTypoTolerance, 634, out _lblTypoTolSub);
 
             _perfDiv2 = new Panel { Location = new Point(0, 240), Size = new Size(634, 1), Tag = "hairline", BackColor = _palette.Hairline };
 
@@ -862,6 +876,8 @@ namespace RimeWeaselSuite
                 _chkRadicalLookup.Checked = _state.RadicalLookupEnabled;
                 _chkTraditionalize.Checked = _state.TraditionalizeEnabled;
                 _chkSuperAbbrev.Checked = !_state.DisableSuperAbbrev;
+                _chkWordCompletion.Checked = _state.WordCompletionEnabled;
+                _chkTypoTolerance.Checked = _state.SpellingTypoTolerance;
 
                 _chkGrammarEnabled.Checked = hasGram && _state.GrammarEnabled;
                 _sldCollocMax.Value = Math.Max(2, Math.Min(8, _state.CollocationMaxLength));
@@ -928,7 +944,7 @@ namespace RimeWeaselSuite
                 try { _chkGrammarEnabled.Checked = false; }
                 finally { _suppressPresetEvents = false; }
 
-                DialogResult ans = MessageBox.Show(
+                DialogResult ans = ShowMsg(
                     "本地尚未安装万象 LTS 语法模型（约 366 MB）。\r\n\r\n是否立即在线下载并启用整句语义模型？",
                     ProductIdentity.ManagerTitleZh,
                     MessageBoxButtons.YesNo,
@@ -965,7 +981,7 @@ namespace RimeWeaselSuite
             bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
             if (profileId == "accuracy" && !hasGram)
             {
-                DialogResult ans = MessageBox.Show(
+                DialogResult ans = ShowMsg(
                     "「精准整句」依赖万象 LTS 语法模型（约 366 MB），当前本机尚未安装该模型。\r\n\r\n是否立即在线下载模型并切换为「精准整句」？",
                     ProductIdentity.ManagerTitleZh,
                     MessageBoxButtons.YesNo,
@@ -988,6 +1004,8 @@ namespace RimeWeaselSuite
                 _chkRadicalLookup.Checked = tmp.RadicalLookupEnabled;
                 _chkTraditionalize.Checked = tmp.TraditionalizeEnabled;
                 _chkSuperAbbrev.Checked = !tmp.DisableSuperAbbrev;
+                _chkWordCompletion.Checked = tmp.WordCompletionEnabled;
+                _chkTypoTolerance.Checked = tmp.SpellingTypoTolerance;
                 _chkGrammarEnabled.Checked = tmp.GrammarEnabled;
                 _sldCollocMax.Value = tmp.CollocationMaxLength;
                 _sldMaxHomophones.Value = tmp.MaxHomophones;
@@ -1021,6 +1039,8 @@ namespace RimeWeaselSuite
                 RadicalLookupEnabled = _chkRadicalLookup != null && _chkRadicalLookup.Checked,
                 TraditionalizeEnabled = _chkTraditionalize != null && _chkTraditionalize.Checked,
                 DisableSuperAbbrev = _chkSuperAbbrev != null && !_chkSuperAbbrev.Checked,
+                WordCompletionEnabled = _chkWordCompletion != null && _chkWordCompletion.Checked,
+                SpellingTypoTolerance = _chkTypoTolerance == null || _chkTypoTolerance.Checked,
                 GrammarEnabled = _chkGrammarEnabled.Checked && SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir),
                 CollocationMaxLength = _sldCollocMax.Value,
                 MaxHomophones = _sldMaxHomophones.Value,
@@ -1061,14 +1081,14 @@ namespace RimeWeaselSuite
             if (profileId == "smooth")
             {
                 text = hasGram
-                    ? "当前模式「流畅跟手」：保留完整词库、快捷工具、部件拆字与万象整句语义，默认关闭跨标点联想防误偏，兼顾后台预热与高优先级。"
-                    : "当前模式「流畅跟手（未装万象模型）」：保留完整雾凇词库、快捷工具与部件拆字，兼顾后台预热与高优先级；需要时可在下方一键补装模型。";
+                    ? "当前模式「流畅跟手」：保留完整词库、快捷工具、部件拆字与 wsm 简拼，默认关闭 4 字以上长词自动补全以大幅降低长句连打卡顿。"
+                    : "当前模式「流畅跟手（未装万象模型）」：保留完整雾凇词库、快捷工具、部件拆字与 wsm 简拼，默认关闭长词自动补全以降低长句卡顿。";
             }
             else if (profileId == "extreme")
             {
                 text = hasGram
-                    ? "当前模式「极速响应」：精简冷门网络词并跳过插件工具，完整保留语义整句理解与个人学习习惯，打字上屏速度最快。"
-                    : "当前模式「极速响应（未装万象模型）」：采用极简精选词库与纯 C++ 管线，保留个人自造词学习，打字上屏速度最快。";
+                    ? "当前模式「极速响应」：精简冷门网络词与拼写纠错冗余分支（关闭超级简拼与长词自动补全），长句连打稳居极低延迟。"
+                    : "当前模式「极速响应（未装万象模型）」：极简精选词库、纯 C++ 管线并关闭超级简拼与长词自动补全，超长句输入极速跟手。";
             }
             else if (profileId == "accuracy")
                 text = "当前模式「精准整句」：加大语义模型联想与重排深度，适合长句写作与高精度要求。";
