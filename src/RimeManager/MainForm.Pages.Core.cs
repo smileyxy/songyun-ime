@@ -149,11 +149,10 @@ namespace RimeWeaselSuite
 
             _lblWeeklyTitle = new Label
             {
-                Text = "每周日自动静默更新",
+                Text = "定时自动静默更新",
                 Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Cursor = Cursors.Hand,
                 BackColor = Color.Transparent
             };
             _lblWeeklySub = new Label
@@ -163,7 +162,6 @@ namespace RimeWeaselSuite
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.TopLeft,
-                Cursor = Cursors.Hand,
                 BackColor = Color.Transparent
             };
             _chkWeeklyAutoUpdate = new ModernToggle
@@ -172,12 +170,71 @@ namespace RimeWeaselSuite
                 Size = new Size(40, 22)
             };
             _chkWeeklyAutoUpdate.CheckedChanged += OnWeeklyTaskChanged;
-            EventHandler toggleWeeklyHandler = delegate
+
+            _lblUpdateSchedCap = new Label
             {
-                if (_chkWeeklyAutoUpdate.Enabled) _chkWeeklyAutoUpdate.Checked = !_chkWeeklyAutoUpdate.Checked;
+                Text = "计划：",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Regular),
+                AutoEllipsis = false,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
             };
-            _lblWeeklyTitle.Click += toggleWeeklyHandler;
-            _lblWeeklySub.Click += toggleWeeklyHandler;
+            _cmbUpdateFreq = new ModernSelect
+            {
+                Size = new Size(84, 28)
+            };
+            _cmbUpdateFreq.AddRange(new object[] { "每天", "每周", "每月" });
+            _cmbUpdateFreq.SelectedIndexChanged += delegate
+            {
+                if (_suppressTaskEvents) return;
+                int fIdx = _cmbUpdateFreq.SelectedIndex;
+                string freq = (fIdx >= 0 && fIdx < UpdateFreqKeys.Length) ? UpdateFreqKeys[fIdx] : "weekly";
+                _suppressTaskEvents = true;
+                try
+                {
+                    if (freq == "weekly") PopulateUpdateDayItems("weekly", _state != null ? _state.AutoUpdateDayOfWeek : 0);
+                    else if (freq == "monthly") PopulateUpdateDayItems("monthly", _state != null ? _state.AutoUpdateDayOfMonth : 1);
+                }
+                finally
+                {
+                    _suppressTaskEvents = false;
+                }
+                UpdateUpdateScheduleDirtyUi();
+                if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
+            };
+
+            _cmbUpdateDay = new ModernSelect
+            {
+                Size = new Size(84, 28)
+            };
+            _cmbUpdateDay.SelectedIndexChanged += delegate
+            {
+                if (_suppressTaskEvents) return;
+                UpdateUpdateScheduleDirtyUi();
+            };
+
+            _dtpUpdateTime = new ModernTimePicker
+            {
+                Size = new Size(92, 28),
+                TimeHHmm = InstalledState.SanitizeTimeHHmm(_state.AutoUpdateTime, "12:30")
+            };
+            _toolTip.SetToolTip(_dtpUpdateTime, "点击时/分直接键盘输入数字（如 1230），也可使用滚轮或上下键微调");
+            _dtpUpdateTime.TimeChanged += delegate
+            {
+                if (_suppressTaskEvents) return;
+                UpdateUpdateScheduleDirtyUi();
+            };
+
+            _btnApplyUpdateSched = new ModernButton
+            {
+                Text = "已生效",
+                Variant = ModernButtonVariant.Secondary,
+                CornerRadius = 6,
+                Size = new Size(86, 28),
+                Enabled = false
+            };
+            _btnApplyUpdateSched.Click += OnApplyUpdateScheduleClick;
 
             _updateDiv1 = new Panel
             {
@@ -236,6 +293,7 @@ namespace RimeWeaselSuite
             {
                 _pnlUpdateStatusPill, _btnUpgradeWeasel, _btnCheckUpdate,
                 _lblWeeklyTitle, _lblWeeklySub, _chkWeeklyAutoUpdate,
+                _lblUpdateSchedCap, _cmbUpdateFreq, _cmbUpdateDay, _dtpUpdateTime, _btnApplyUpdateSched,
                 _updateDiv1,
                 _lblMirrorTitle, _lblMirrorSub, _segMirrorMode,
                 _lblCustomMirror, _txtCustomMirror
@@ -281,11 +339,109 @@ namespace RimeWeaselSuite
             return "官方 GitHub 直连优先，受阻时自动切换国内镜像备用";
         }
 
+        private void PopulateUpdateDayItems(string freq, int selectedValue)
+        {
+            if (_cmbUpdateDay == null) return;
+            string kind = (freq == "monthly") ? "monthly" : "weekly";
+            if (_populatedUpdateDayKind != kind)
+            {
+                _cmbUpdateDay.ClearItems();
+                if (kind == "monthly")
+                {
+                    var items = new object[28];
+                    for (int d = 1; d <= 28; d++) items[d - 1] = "每月 " + d + " 日";
+                    _cmbUpdateDay.AddRange(items);
+                }
+                else
+                {
+                    _cmbUpdateDay.AddRange(WeekdayLabelsZh);
+                }
+                _populatedUpdateDayKind = kind;
+            }
+            if (kind == "monthly")
+            {
+                _cmbUpdateDay.SelectedIndex = InstalledState.SanitizeDayOfMonth(selectedValue) - 1;
+            }
+            else
+            {
+                _cmbUpdateDay.SelectedIndex = InstalledState.SanitizeDayOfWeek(selectedValue);
+            }
+        }
+
+        private void GetSelectedUpdateSchedule(out string freq, out int dayOfWeek, out int dayOfMonth, out string timeHHmm)
+        {
+            int fIdx = _cmbUpdateFreq != null ? _cmbUpdateFreq.SelectedIndex : 1;
+            freq = (fIdx >= 0 && fIdx < UpdateFreqKeys.Length) ? UpdateFreqKeys[fIdx] : "weekly";
+            dayOfWeek = _state != null ? InstalledState.SanitizeDayOfWeek(_state.AutoUpdateDayOfWeek) : 0;
+            dayOfMonth = _state != null ? InstalledState.SanitizeDayOfMonth(_state.AutoUpdateDayOfMonth) : 1;
+            if (_cmbUpdateDay != null && _cmbUpdateDay.SelectedIndex >= 0)
+            {
+                if (freq == "monthly") dayOfMonth = InstalledState.SanitizeDayOfMonth(_cmbUpdateDay.SelectedIndex + 1);
+                else if (freq == "weekly") dayOfWeek = InstalledState.SanitizeDayOfWeek(_cmbUpdateDay.SelectedIndex);
+            }
+            string rawTime = _dtpUpdateTime != null ? _dtpUpdateTime.TimeHHmm : (_state != null ? _state.AutoUpdateTime : "12:30");
+            timeHHmm = InstalledState.SanitizeTimeHHmm(rawTime, "12:30");
+        }
+
+        private void UpdateUpdateScheduleDirtyUi()
+        {
+            bool enabled = _chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked;
+            string freq;
+            int dow, dom;
+            string timeHHmm;
+            GetSelectedUpdateSchedule(out freq, out dow, out dom, out timeHHmm);
+
+            bool showRow = enabled;
+            bool showDay = enabled && (freq == "weekly" || freq == "monthly");
+            if (_lblUpdateSchedCap != null) _lblUpdateSchedCap.Visible = showRow;
+            if (_cmbUpdateFreq != null) _cmbUpdateFreq.Visible = showRow;
+            if (_cmbUpdateDay != null) _cmbUpdateDay.Visible = showDay;
+            if (_dtpUpdateTime != null) _dtpUpdateTime.Visible = showRow;
+            if (_btnApplyUpdateSched != null) _btnApplyUpdateSched.Visible = showRow;
+
+            bool dirty = false;
+            if (enabled && _state != null)
+            {
+                string stFreq = InstalledState.SanitizeUpdateFreq(_state.AutoUpdateFreq);
+                string stTime = InstalledState.SanitizeTimeHHmm(_state.AutoUpdateTime, "12:30");
+                dirty = (freq != stFreq) || (timeHHmm != stTime);
+                if (!dirty && freq == "weekly") dirty = (dow != InstalledState.SanitizeDayOfWeek(_state.AutoUpdateDayOfWeek));
+                if (!dirty && freq == "monthly") dirty = (dom != InstalledState.SanitizeDayOfMonth(_state.AutoUpdateDayOfMonth));
+            }
+            _updateSchedDirty = dirty;
+
+            bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
+            if (_cmbUpdateFreq != null) _cmbUpdateFreq.Enabled = notBusy && enabled;
+            if (_cmbUpdateDay != null) _cmbUpdateDay.Enabled = notBusy && showDay;
+            if (_dtpUpdateTime != null) _dtpUpdateTime.Enabled = notBusy && enabled;
+            if (_btnApplyUpdateSched != null)
+            {
+                _btnApplyUpdateSched.Variant = dirty ? ModernButtonVariant.Primary : ModernButtonVariant.Secondary;
+                _btnApplyUpdateSched.Text = dirty ? "应用计划" : "已生效";
+                _btnApplyUpdateSched.Enabled = notBusy && enabled && dirty;
+            }
+            if (_lblWeeklySub != null)
+            {
+                if (!enabled)
+                {
+                    _lblWeeklySub.Text = "已关闭 · 开启后可自定义每天、每周或每月后台静默检查更新";
+                }
+                else
+                {
+                    string summary = InstalledState.FormatUpdateScheduleSummary(freq, dow, dom, timeHHmm);
+                    _lblWeeklySub.Text = dirty
+                        ? ("待生效计划：" + summary + "（请点击右侧「应用计划」写入系统任务）")
+                        : ("当前计划：" + summary + " 自动拉取词库与模型，发现新版引擎仅提示");
+                }
+            }
+        }
+
         private void SyncOverviewUpdateControlsFromState()
         {
             string mode = (_state != null && !string.IsNullOrEmpty(_state.MirrorMode)) ? _state.MirrorMode : "auto";
             int segIdx = (mode == "github") ? 1 : (mode == "custom" ? 2 : 0);
             _suppressMirrorEvents = true;
+            _suppressTaskEvents = true;
             try
             {
                 if (_segMirrorMode != null) _segMirrorMode.SelectedIndex = segIdx;
@@ -297,9 +453,30 @@ namespace RimeWeaselSuite
                     _txtCustomMirror.Visible = showCustom;
                     _txtCustomMirror.Text = (_state != null && _state.CustomMirrorPrefix != null) ? _state.CustomMirrorPrefix : "";
                 }
+
+                if (_chkWeeklyAutoUpdate != null && _state != null)
+                {
+                    _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly;
+                }
+                string freq = _state != null ? InstalledState.SanitizeUpdateFreq(_state.AutoUpdateFreq) : "weekly";
+                int dow = _state != null ? InstalledState.SanitizeDayOfWeek(_state.AutoUpdateDayOfWeek) : 0;
+                int dom = _state != null ? InstalledState.SanitizeDayOfMonth(_state.AutoUpdateDayOfMonth) : 1;
+                string timeHHmm = _state != null ? InstalledState.SanitizeTimeHHmm(_state.AutoUpdateTime, "12:30") : "12:30";
+                if (_cmbUpdateFreq != null)
+                {
+                    int fIdx = Array.IndexOf(UpdateFreqKeys, freq);
+                    _cmbUpdateFreq.SelectedIndex = fIdx >= 0 ? fIdx : 1;
+                }
+                PopulateUpdateDayItems(freq, freq == "monthly" ? dom : dow);
+                if (_dtpUpdateTime != null)
+                {
+                    _dtpUpdateTime.TimeHHmm = timeHHmm;
+                }
+                UpdateUpdateScheduleDirtyUi();
             }
             finally
             {
+                _suppressTaskEvents = false;
                 _suppressMirrorEvents = false;
             }
         }
@@ -375,11 +552,50 @@ namespace RimeWeaselSuite
             };
             _cardPerfPresets.Controls.Add(_lblPresetDesc);
 
+            // Card 1b: Wanxiang LTS semantic model lifecycle card (always visible)
+            _cardPerfGrammar = new ModernCard
+            {
+                HeaderTitle = "万象语义大模型 (LTS)",
+                Location = new Point(20, 334),
+                Size = new Size(666, 94)
+            };
+
+            _btnGrammarInstall = new ModernButton
+            {
+                Text = "一键下载并启用 (~366 MB)",
+                Variant = ModernButtonVariant.Primary,
+                CornerRadius = 6,
+                Location = new Point(464, 5),
+                Size = new Size(186, 25),
+                Visible = false
+            };
+            _btnGrammarInstall.Click += OnInstallGrammarModelClick;
+
+            _btnGrammarRemove = new ModernButton
+            {
+                Text = "移除模型释放空间",
+                Variant = ModernButtonVariant.Secondary,
+                CornerRadius = 6,
+                Location = new Point(514, 5),
+                Size = new Size(136, 25),
+                Visible = false
+            };
+            _btnGrammarRemove.Click += OnRemoveGrammarModelClick;
+
+            _chkGrammarEnabled = new ModernToggle();
+            _chkGrammarEnabled.CheckedChanged += OnGrammarToggleChanged;
+            _lblGramCardTitle = MakeDualLineToggleRow(_cardPerfGrammar, 16, 44,
+                "万象语义大模型（整句智能重排）",
+                "结合上下文语义优化长句候选排序，切换后需点右下角部署生效",
+                _chkGrammarEnabled, 666, out _lblGramCardSub);
+            _cardPerfGrammar.Controls.Add(_btnGrammarInstall);
+            _cardPerfGrammar.Controls.Add(_btnGrammarRemove);
+
             // Card 2: Collapsible advanced tuning drawer
             _cardPerfAdv = new ModernCard
             {
                 HeaderTitle = "高级引擎与词库微调",
-                Location = new Point(20, 334),
+                Location = new Point(20, 440),
                 Size = new Size(666, 82)
             };
 
@@ -461,16 +677,9 @@ namespace RimeWeaselSuite
 
             _perfDiv2 = new Panel { Location = new Point(0, 240), Size = new Size(634, 1), Tag = "hairline", BackColor = _palette.Hairline };
 
-            _chkGrammarEnabled = new ModernToggle();
-            _chkGrammarEnabled.CheckedChanged += OnPerfKnobChanged;
-            _lblGrammarTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 250,
-                "万象语义大模型",
-                "结合上下文智能排序整句候选；关闭可显著降低后台内存占用",
-                _chkGrammarEnabled, 634, out _lblGrammarSub);
-
             _chkContextual = new ModernToggle();
             _chkContextual.CheckedChanged += OnPerfKnobChanged;
-            _lblContextualTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 300,
+            _lblContextualTitle = MakeDualLineToggleRow(_pnlPerfAdvBody, 0, 250,
                 "上下文智能联想",
                 "结合已上屏前文与标点预测下词；默认关闭可避免「逗号+我→喔」误偏且响应更干脆",
                 _chkContextual, 634, out _lblContextualSub);
@@ -528,40 +737,7 @@ namespace RimeWeaselSuite
             };
             _toolTip.SetToolTip(_lblDiskHint, initDiskText);
 
-            string probeUserDir = _state.UserDataDir;
-            var diskProbeThread = new Thread(delegate()
-            {
-                string mediaHint = SystemIntegration.DetectDriveMediaHint(probeUserDir);
-                string diskText;
-                string diskTag;
-                if (mediaHint == "HDD")
-                {
-                    diskText = "磁盘状态：词库位于机械硬盘 — 强烈建议保持「后台词库预热」与「输入法服务高优先级」。";
-                    diskTag = "accent";
-                }
-                else if (mediaHint == "SSD")
-                {
-                    diskText = "磁盘状态：词库位于固态硬盘 — 读写迅速，可自由选择「流畅跟手」或「精准整句」。";
-                    diskTag = "info";
-                }
-                else
-                {
-                    diskText = "磁盘状态：已针对当前存储介质自动均衡响应速度与长句准确率。";
-                    diskTag = "muted";
-                }
-                SafeUi(delegate
-                {
-                    if (_lblDiskHint != null && !_lblDiskHint.IsDisposed)
-                    {
-                        _lblDiskHint.Text = diskText;
-                        _lblDiskHint.Tag = diskTag;
-                        _toolTip.SetToolTip(_lblDiskHint, diskText);
-                        UpdateDiskHintTheme();
-                    }
-                });
-            });
-            diskProbeThread.IsBackground = true;
-            diskProbeThread.Start();
+            RefreshDiskMediaHintAsync();
 
             _chkWarmupCache = new ModernToggle();
             _chkWarmupCache.CheckedChanged += OnPerfKnobChanged;
@@ -619,8 +795,47 @@ namespace RimeWeaselSuite
             });
 
             _cardPerfAdv.Controls.Add(_pnlPerfAdvBody);
-            page.Controls.AddRange(new Control[] { _cardPerfPresets, _cardPerfAdv });
+            page.Controls.AddRange(new Control[] { _cardPerfPresets, _cardPerfGrammar, _cardPerfAdv });
             LoadPerfControlsFromState();
+        }
+
+        private void RefreshDiskMediaHintAsync()
+        {
+            if (_lblDiskHint == null) return;
+            string probeUserDir = _state != null ? _state.UserDataDir : "";
+            var diskProbeThread = new Thread(delegate()
+            {
+                string mediaHint = SystemIntegration.DetectDriveMediaHint(probeUserDir);
+                string diskText;
+                string diskTag;
+                if (mediaHint == "HDD")
+                {
+                    diskText = "磁盘状态：词库位于机械硬盘 — 强烈建议保持「后台词库预热」与「输入法服务高优先级」。";
+                    diskTag = "accent";
+                }
+                else if (mediaHint == "SSD")
+                {
+                    diskText = "磁盘状态：词库位于固态硬盘 — 读写迅速，可自由选择「流畅跟手」或「精准整句」。";
+                    diskTag = "info";
+                }
+                else
+                {
+                    diskText = "磁盘状态：已针对当前存储介质自动均衡响应速度与长句准确率。";
+                    diskTag = "muted";
+                }
+                SafeUi(delegate
+                {
+                    if (_lblDiskHint != null && !_lblDiskHint.IsDisposed)
+                    {
+                        _lblDiskHint.Text = diskText;
+                        _lblDiskHint.Tag = diskTag;
+                        _toolTip.SetToolTip(_lblDiskHint, diskText);
+                        UpdateDiskHintTheme();
+                    }
+                });
+            });
+            diskProbeThread.IsBackground = true;
+            diskProbeThread.Start();
         }
 
         private void UpdateDiskHintTheme()
@@ -637,13 +852,18 @@ namespace RimeWeaselSuite
             _suppressPresetEvents = true;
             try
             {
+                bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
+                if (!hasGram)
+                {
+                    _state.GrammarEnabled = false;
+                }
                 _segEnginePipeline.SelectedIndex = InstalledState.SanitizeEnginePipelineMode(_state.EnginePipelineMode) == "cpp" ? 1 : 0;
                 _segDictScale.SelectedIndex = InstalledState.SanitizeDictScale(_state.DictScale) == "slim" ? 1 : 0;
                 _chkRadicalLookup.Checked = _state.RadicalLookupEnabled;
                 _chkTraditionalize.Checked = _state.TraditionalizeEnabled;
                 _chkSuperAbbrev.Checked = !_state.DisableSuperAbbrev;
 
-                _chkGrammarEnabled.Checked = _state.GrammarEnabled;
+                _chkGrammarEnabled.Checked = hasGram && _state.GrammarEnabled;
                 _sldCollocMax.Value = Math.Max(2, Math.Min(8, _state.CollocationMaxLength));
                 _sldMaxHomophones.Value = Math.Max(1, Math.Min(10, _state.MaxHomophones));
                 _sldMaxHomographs.Value = Math.Max(1, Math.Min(10, _state.MaxHomographs));
@@ -654,6 +874,7 @@ namespace RimeWeaselSuite
 
                 string detected = _state.DetectPerfProfile();
                 SelectPresetCardById(detected);
+                UpdateGrammarCardUi();
                 UpdateGrammarSubControlsEnabled();
                 UpdatePresetDescriptionLabel(detected);
             }
@@ -661,6 +882,65 @@ namespace RimeWeaselSuite
             {
                 _suppressPresetEvents = false;
             }
+        }
+
+        private void UpdateGrammarCardUi()
+        {
+            if (_cardPerfGrammar == null) return;
+            bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
+            long sz = hasGram ? (_state.GramSize > 0 ? _state.GramSize : SystemIntegration.GetGrammarModelFileSize(_state.UserDataDir)) : 0;
+            bool toggleOn = hasGram && _chkGrammarEnabled != null && _chkGrammarEnabled.Checked;
+
+            if (_btnGrammarInstall != null) _btnGrammarInstall.Visible = !hasGram;
+            if (_btnGrammarRemove != null) _btnGrammarRemove.Visible = hasGram;
+
+            if (!hasGram)
+            {
+                _cardPerfGrammar.HeaderRightText = "未安装";
+                if (_lblGramCardTitle != null) _lblGramCardTitle.Text = "未安装万象 LTS 语义模型（当前纯雾凇词库运行）";
+                if (_lblGramCardSub != null) _lblGramCardSub.Text = "点右上角按钮在线下载（~366 MB）；未安装期间自动更新不会下载该模型。";
+            }
+            else if (toggleOn)
+            {
+                _cardPerfGrammar.HeaderRightText = string.Format("已启用 · {0:F0} MB", sz / 1048576.0);
+                if (_lblGramCardTitle != null) _lblGramCardTitle.Text = "已安装万象 LTS 语义模型 — 整句重排已开启";
+                if (_lblGramCardSub != null) _lblGramCardSub.Text = "关闭开关仅停用模型（保留本地文件，随时秒开）；释放空间点右上角移除。";
+            }
+            else
+            {
+                _cardPerfGrammar.HeaderRightText = string.Format("已停用 · {0:F0} MB", sz / 1048576.0);
+                if (_lblGramCardTitle != null) _lblGramCardTitle.Text = "已安装万象 LTS 语义模型 — 当前已停用";
+                if (_lblGramCardSub != null) _lblGramCardSub.Text = "本地模型文件已保留（关闭开关可随时秒开）；如需释放空间点右上角移除。";
+            }
+            if (_activePageIndex == 1 && _pageBuilt[1])
+            {
+                LayoutActivePage();
+            }
+        }
+
+        private void OnGrammarToggleChanged(object sender, EventArgs e)
+        {
+            if (_suppressPresetEvents) return;
+            bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
+            if (_chkGrammarEnabled.Checked && !hasGram)
+            {
+                _suppressPresetEvents = true;
+                try { _chkGrammarEnabled.Checked = false; }
+                finally { _suppressPresetEvents = false; }
+
+                DialogResult ans = MessageBox.Show(
+                    "本地尚未安装万象 LTS 语法模型（约 366 MB）。\r\n\r\n是否立即在线下载并启用整句语义模型？",
+                    ProductIdentity.ManagerTitleZh,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (ans == DialogResult.Yes)
+                {
+                    ExecuteInstallGrammarModelAsync(false);
+                }
+                return;
+            }
+            UpdateGrammarCardUi();
+            OnPerfKnobChanged(sender, e);
         }
 
         private void SelectPresetCardById(string profileId)
@@ -682,8 +962,23 @@ namespace RimeWeaselSuite
         {
             if (_suppressPresetEvents || idx < 0 || idx >= 4) return;
             string profileId = PerfProfileKeys[idx];
+            bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
+            if (profileId == "accuracy" && !hasGram)
+            {
+                DialogResult ans = MessageBox.Show(
+                    "「精准整句」依赖万象 LTS 语法模型（约 366 MB），当前本机尚未安装该模型。\r\n\r\n是否立即在线下载模型并切换为「精准整句」？",
+                    ProductIdentity.ManagerTitleZh,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (ans == DialogResult.Yes)
+                {
+                    ExecuteInstallGrammarModelAsync(true);
+                }
+                return;
+            }
+
             var tmp = new InstalledState();
-            tmp.ApplyPerfProfile(profileId);
+            tmp.ApplyPerfProfile(profileId, hasGram);
 
             _suppressPresetEvents = true;
             try
@@ -701,6 +996,7 @@ namespace RimeWeaselSuite
                 _chkWarmupCache.Checked = tmp.WarmupCache;
                 _chkHighPriority.Checked = tmp.HighPriorityServer;
                 SelectPresetCardById(profileId);
+                UpdateGrammarCardUi();
                 UpdateGrammarSubControlsEnabled();
                 UpdatePresetDescriptionLabel(profileId);
                 UpdateToolsKernelNotice();
@@ -715,6 +1011,7 @@ namespace RimeWeaselSuite
         private void OnPerfKnobChanged(object sender, EventArgs e)
         {
             if (_suppressPresetEvents) return;
+            UpdateGrammarCardUi();
             UpdateGrammarSubControlsEnabled();
             UpdateToolsKernelNotice();
             var probe = new InstalledState
@@ -724,7 +1021,7 @@ namespace RimeWeaselSuite
                 RadicalLookupEnabled = _chkRadicalLookup != null && _chkRadicalLookup.Checked,
                 TraditionalizeEnabled = _chkTraditionalize != null && _chkTraditionalize.Checked,
                 DisableSuperAbbrev = _chkSuperAbbrev != null && !_chkSuperAbbrev.Checked,
-                GrammarEnabled = _chkGrammarEnabled.Checked,
+                GrammarEnabled = _chkGrammarEnabled.Checked && SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir),
                 CollocationMaxLength = _sldCollocMax.Value,
                 MaxHomophones = _sldMaxHomophones.Value,
                 MaxHomographs = _sldMaxHomographs.Value,
@@ -749,7 +1046,7 @@ namespace RimeWeaselSuite
         private void UpdateGrammarSubControlsEnabled()
         {
             bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
-            bool on = notBusy && _chkGrammarEnabled != null && _chkGrammarEnabled.Checked;
+            bool on = notBusy && _chkGrammarEnabled != null && _chkGrammarEnabled.Checked && SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
             if (_sldCollocMax != null) _sldCollocMax.Enabled = on;
             if (_sldMaxHomophones != null) _sldMaxHomophones.Enabled = on;
             if (_sldMaxHomographs != null) _sldMaxHomographs.Enabled = on;
@@ -759,11 +1056,20 @@ namespace RimeWeaselSuite
         private void UpdatePresetDescriptionLabel(string profileId)
         {
             if (_lblPresetDesc == null) return;
+            bool hasGram = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
             string text;
             if (profileId == "smooth")
-                text = "当前模式「流畅跟手」：保留完整词库、快捷工具、部件拆字与万象整句语义，默认关闭跨标点联想防误偏，兼顾后台预热与高优先级。";
+            {
+                text = hasGram
+                    ? "当前模式「流畅跟手」：保留完整词库、快捷工具、部件拆字与万象整句语义，默认关闭跨标点联想防误偏，兼顾后台预热与高优先级。"
+                    : "当前模式「流畅跟手（未装万象模型）」：保留完整雾凇词库、快捷工具与部件拆字，兼顾后台预热与高优先级；需要时可在下方一键补装模型。";
+            }
             else if (profileId == "extreme")
-                text = "当前模式「极速响应」：精简冷门网络词并跳过插件工具，完整保留语义整句理解与个人学习习惯，打字上屏速度最快。";
+            {
+                text = hasGram
+                    ? "当前模式「极速响应」：精简冷门网络词并跳过插件工具，完整保留语义整句理解与个人学习习惯，打字上屏速度最快。"
+                    : "当前模式「极速响应（未装万象模型）」：采用极简精选词库与纯 C++ 管线，保留个人自造词学习，打字上屏速度最快。";
+            }
             else if (profileId == "accuracy")
                 text = "当前模式「精准整句」：加大语义模型联想与重排深度，适合长句写作与高精度要求。";
             else if (profileId == "lite")

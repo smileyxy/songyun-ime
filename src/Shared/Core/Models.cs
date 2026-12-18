@@ -33,6 +33,14 @@ namespace RimeWeaselSuite
             PetCostume = "auto";
             PetIdleFreq = "normal";
             PetFestivalEggEnabled = true;
+            AutoUpdateFreq = "weekly";
+            AutoUpdateDayOfWeek = 0;
+            AutoUpdateDayOfMonth = 1;
+            AutoUpdateTime = "12:30";
+            AutoSyncFreq = "daily";
+            AutoSyncIntervalHours = 4;
+            AutoSyncDayOfWeek = 0;
+            AutoSyncTime = "21:00";
         }
 
         public string PackageVersion { get; set; }
@@ -86,7 +94,14 @@ namespace RimeWeaselSuite
         public string AsciiTipStyle { get; set; }
         public int AsciiTipDurationMs { get; set; }
         public bool AutoUpdateWeekly { get; set; }
+        public string AutoUpdateFreq { get; set; }
+        public int AutoUpdateDayOfWeek { get; set; }
+        public int AutoUpdateDayOfMonth { get; set; }
+        public string AutoUpdateTime { get; set; }
         public bool AutoSyncDaily { get; set; }
+        public string AutoSyncFreq { get; set; }
+        public int AutoSyncIntervalHours { get; set; }
+        public int AutoSyncDayOfWeek { get; set; }
         public string EnginePipelineMode { get; set; }
         public string DictScale { get; set; }
         public bool RadicalLookupEnabled { get; set; }
@@ -150,7 +165,7 @@ namespace RimeWeaselSuite
             }
             var state = new InstalledState
             {
-                PackageVersion = "1.0.0",
+                PackageVersion = ProductIdentity.SuiteVersion,
                 ConfigSchemaVersion = 8,
                 RootDir = cleanRoot,
                 WeaselDir = Path.Combine(cleanRoot, "Weasel"),
@@ -193,7 +208,14 @@ namespace RimeWeaselSuite
                 AsciiTipStyle = "bilingual",
                 AsciiTipDurationMs = 500,
                 AutoUpdateWeekly = true,
+                AutoUpdateFreq = "weekly",
+                AutoUpdateDayOfWeek = 0,
+                AutoUpdateDayOfMonth = 1,
+                AutoUpdateTime = "12:30",
                 AutoSyncDaily = false,
+                AutoSyncFreq = "daily",
+                AutoSyncIntervalHours = 4,
+                AutoSyncDayOfWeek = 0,
                 SlimFontChain = true,
                 TerminalAsciiMode = false,
                 EditorAsciiMode = false,
@@ -219,12 +241,17 @@ namespace RimeWeaselSuite
 
         public void ApplyPerfProfile(string profileId)
         {
+            ApplyPerfProfile(profileId, true);
+        }
+
+        public void ApplyPerfProfile(string profileId, bool allowEnableGrammar)
+        {
             string id = (profileId ?? "").Trim().ToLowerInvariant();
             if (id == "smooth")
             {
                 EnginePipelineMode = "fast";
                 DictScale = "full";
-                GrammarEnabled = true;
+                GrammarEnabled = allowEnableGrammar;
                 CollocationMaxLength = 4;
                 MaxHomophones = 5;
                 MaxHomographs = 5;
@@ -240,7 +267,7 @@ namespace RimeWeaselSuite
             {
                 EnginePipelineMode = "cpp";
                 DictScale = "slim";
-                GrammarEnabled = true;
+                GrammarEnabled = allowEnableGrammar;
                 CollocationMaxLength = 4;
                 MaxHomophones = 5;
                 MaxHomographs = 5;
@@ -296,16 +323,16 @@ namespace RimeWeaselSuite
             string scale = SanitizeDictScale(DictScale);
 
             if (pipe == "fast" && scale == "full" &&
-                GrammarEnabled && CollocationMaxLength == 4 &&
-                MaxHomophones == 5 && MaxHomographs == 5 && !ContextualSuggestions &&
+                (!GrammarEnabled || (CollocationMaxLength == 4 && MaxHomophones == 5 && MaxHomographs == 5)) &&
+                !ContextualSuggestions &&
                 RadicalLookupEnabled && TraditionalizeEnabled && !DisableSuperAbbrev &&
                 WarmupCache && HighPriorityServer)
             {
                 return "smooth";
             }
             if (pipe == "cpp" && scale == "slim" &&
-                GrammarEnabled && CollocationMaxLength == 4 &&
-                MaxHomophones == 5 && MaxHomographs == 5 && !ContextualSuggestions &&
+                (!GrammarEnabled || (CollocationMaxLength == 4 && MaxHomophones == 5 && MaxHomographs == 5)) &&
+                !ContextualSuggestions &&
                 !RadicalLookupEnabled && !TraditionalizeEnabled && !DisableSuperAbbrev &&
                 WarmupCache && HighPriorityServer)
             {
@@ -508,6 +535,61 @@ namespace RimeWeaselSuite
                 }
             }
             return fb;
+        }
+
+        public static string SanitizeUpdateFreq(string raw)
+        {
+            string f = (raw ?? "").Trim().ToLowerInvariant();
+            if (f == "daily" || f == "monthly") return f;
+            return "weekly";
+        }
+
+        public static string SanitizeSyncFreq(string raw)
+        {
+            string f = (raw ?? "").Trim().ToLowerInvariant();
+            if (f == "hourly" || f == "weekly") return f;
+            return "daily";
+        }
+
+        public static int SanitizeDayOfWeek(int dow)
+        {
+            return (dow >= 0 && dow <= 6) ? dow : 0;
+        }
+
+        public static int SanitizeDayOfMonth(int dom)
+        {
+            return (dom >= 1 && dom <= 28) ? dom : 1;
+        }
+
+        public static int SanitizeSyncIntervalHours(int hours)
+        {
+            if (hours == 1 || hours == 2 || hours == 4 || hours == 6 || hours == 12) return hours;
+            return 4;
+        }
+
+        public static string GetDayOfWeekDisplayZh(int dow)
+        {
+            string[] names = new string[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+            int safe = SanitizeDayOfWeek(dow);
+            return names[safe];
+        }
+
+        public static string FormatUpdateScheduleSummary(string freq, int dayOfWeek, int dayOfMonth, string timeHHmm)
+        {
+            string f = SanitizeUpdateFreq(freq);
+            string t = SanitizeTimeHHmm(timeHHmm, "12:30");
+            if (f == "daily") return "每天 " + t;
+            if (f == "monthly") return "每月 " + SanitizeDayOfMonth(dayOfMonth) + " 日 " + t;
+            return "每" + GetDayOfWeekDisplayZh(dayOfWeek) + " " + t;
+        }
+
+        public static string FormatSyncScheduleSummary(string freq, int intervalHours, int dayOfWeek, string timeHHmm)
+        {
+            string f = SanitizeSyncFreq(freq);
+            string t = SanitizeTimeHHmm(timeHHmm, "21:00");
+            if (f == "hourly") return "每 " + SanitizeSyncIntervalHours(intervalHours) + " 小时";
+            if (f == "weekly") return "每" + GetDayOfWeekDisplayZh(dayOfWeek) + " " + t;
+            return "每天 " + t;
         }
 
         public static string SanitizeWebDavPreset(string preset)

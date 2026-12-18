@@ -30,6 +30,12 @@ namespace RimeWeaselSuite
         private readonly ModernInputBox _txtInstallRoot;
         private readonly ModernButton _btnBrowseRoot;
         private readonly Label _lblSubDirs;
+        private readonly Label _lblCustomUserDataTitle;
+        private readonly ModernToggle _chkCustomUserData;
+        private readonly ModernInputBox _txtCustomUserData;
+        private readonly ModernButton _btnBrowseUserData;
+        private readonly Label _lblInstallGrammarTitle;
+        private readonly ModernToggle _chkInstallGrammar;
         private readonly Label _lblOnlineTitle;
         private readonly ModernToggle _chkOnlineLatest;
         private readonly Label _lblWeeklyTitle;
@@ -101,8 +107,8 @@ namespace RimeWeaselSuite
         {
             SuspendLayout();
             Text = ProductIdentity.SetupTitleZh;
-            ClientSize = new Size(740, 558);
-            MinimumSize = new Size(680, 540);
+            ClientSize = new Size(740, 600);
+            MinimumSize = new Size(680, 560);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
@@ -260,10 +266,118 @@ namespace RimeWeaselSuite
                 BackColor = Color.Transparent
             };
 
+            _lblCustomUserDataTitle = new Label
+            {
+                Text = "独立指定词库与模型数据目录（UserData，默认跟随安装根目录）",
+                Location = new Point(14, 96),
+                Size = new Size(630, 22),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _chkCustomUserData = new ModernToggle
+            {
+                Checked = false,
+                Location = new Point(658, 96),
+                Size = new Size(40, 22)
+            };
+            _lblCustomUserDataTitle.Click += delegate
+            {
+                if (_chkCustomUserData.Enabled) _chkCustomUserData.Checked = !_chkCustomUserData.Checked;
+            };
+
+            _txtCustomUserData = new ModernInputBox
+            {
+                Location = new Point(14, 122),
+                Size = new Size(580, 28),
+                Text = "",
+                PlaceholderText = "请指定独立词库目录，如 E:\\RimeData\\UserData（或点击右侧「更改目录...」）",
+                Visible = false
+            };
+            _txtCustomUserData.TextChanged += delegate
+            {
+                UpdateSubdirPreview();
+                UpdatePathSummaryText();
+            };
+
+            _btnBrowseUserData = new ModernButton
+            {
+                Text = "更改目录...",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(608, 122),
+                Size = new Size(90, 28),
+                Visible = false
+            };
+            _btnBrowseUserData.Click += delegate
+            {
+                using (var fbd = new FolderBrowserDialog())
+                {
+                    fbd.Description = "选择或新建独立的词库与模型数据目录（UserData）";
+                    string cur = (_txtCustomUserData.Text ?? "").Trim();
+                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur))
+                    {
+                        fbd.SelectedPath = cur;
+                    }
+                    if (fbd.ShowDialog() == DialogResult.OK)
+                    {
+                        string sel = fbd.SelectedPath.Trim();
+                        string trimmed = sel.TrimEnd('\\');
+                        string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
+                        if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
+                            !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sel = Path.Combine(baseForCombine, "UserData");
+                        }
+                        else
+                        {
+                            sel = trimmed;
+                        }
+                        _txtCustomUserData.Text = sel;
+                    }
+                }
+            };
+
+            _chkCustomUserData.CheckedChanged += delegate
+            {
+                bool showSplit = _chkCustomUserData.Checked;
+                if (_txtCustomUserData != null) _txtCustomUserData.Visible = showSplit;
+                if (_btnBrowseUserData != null) _btnBrowseUserData.Visible = showSplit;
+                UpdateSubdirPreview();
+                UpdatePathSummaryText();
+                LayoutContent();
+            };
+
+            _lblInstallGrammarTitle = new Label
+            {
+                Text = "安装万象 LTS 语法模型（约 366 MB，可后续在配置中心补装或移除）",
+                Location = new Point(14, 122),
+                Size = new Size(630, 22),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _chkInstallGrammar = new ModernToggle
+            {
+                Checked = true,
+                Location = new Point(658, 122),
+                Size = new Size(40, 22)
+            };
+            _chkInstallGrammar.CheckedChanged += delegate
+            {
+                UpdateGrammarOptionLabels();
+                UpdatePathSummaryText();
+            };
+            _lblInstallGrammarTitle.Click += delegate
+            {
+                if (_chkInstallGrammar.Enabled) _chkInstallGrammar.Checked = !_chkInstallGrammar.Checked;
+            };
+
             _lblOnlineTitle = new Label
             {
                 Text = "安装前联网检查最新版词库与模型（断网或超时自动切换至内置离线快照）",
-                Location = new Point(14, 96),
+                Location = new Point(14, 148),
                 Size = new Size(630, 22),
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -273,7 +387,7 @@ namespace RimeWeaselSuite
             _chkOnlineLatest = new ModernToggle
             {
                 Checked = true,
-                Location = new Point(658, 96),
+                Location = new Point(658, 148),
                 Size = new Size(40, 22)
             };
             _chkOnlineLatest.CheckedChanged += delegate { UpdatePathSummaryText(); };
@@ -285,7 +399,7 @@ namespace RimeWeaselSuite
             _lblWeeklyTitle = new Label
             {
                 Text = "启用每周自动静默增量更新雾凇词库与万象模型（可在配置中心随时开关）",
-                Location = new Point(14, 121),
+                Location = new Point(14, 174),
                 Size = new Size(630, 22),
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -295,7 +409,7 @@ namespace RimeWeaselSuite
             _chkWeeklyAutoUpdate = new ModernToggle
             {
                 Checked = true,
-                Location = new Point(658, 121),
+                Location = new Point(658, 174),
                 Size = new Size(40, 22)
             };
             _chkWeeklyAutoUpdate.CheckedChanged += delegate { UpdatePathSummaryText(); };
@@ -307,6 +421,8 @@ namespace RimeWeaselSuite
             _cardSetup.Controls.AddRange(new Control[]
             {
                 _btnCollapsePath, _txtInstallRoot, _btnBrowseRoot, _lblSubDirs,
+                _lblCustomUserDataTitle, _chkCustomUserData, _txtCustomUserData, _btnBrowseUserData,
+                _lblInstallGrammarTitle, _chkInstallGrammar,
                 _lblOnlineTitle, _chkOnlineLatest, _lblWeeklyTitle, _chkWeeklyAutoUpdate
             });
             _cardSetup.AddDividerAfter(_lblSubDirs);
@@ -1090,7 +1206,12 @@ namespace RimeWeaselSuite
                     syncTxt = "自定义云盘目录";
                 }
             }
-            _lblPathSumDetail.Text = string.Format("{0} · {1} · {2} · {3}", root, online, weekly, syncTxt);
+            _lblPathSumDetail.Text = string.Format("{0} · {1} · {2} · {3} · {4}",
+                root,
+                (_chkCustomUserData != null && _chkCustomUserData.Checked) ? "独立数据目录" : "统一目录",
+                (_chkInstallGrammar == null || _chkInstallGrammar.Checked) ? "含万象模型" : "纯雾凇词库",
+                online,
+                syncTxt);
         }
 
         private void SelectSkin(string skinId)
@@ -1518,6 +1639,28 @@ namespace RimeWeaselSuite
                 int togW = (int)Math.Round(40f * s);
                 int togH = (int)Math.Round(22f * s);
                 int lblTogW = Math.Max(180, innerW - togW - (int)Math.Round(12f * s));
+
+                _lblCustomUserDataTitle.Location = new Point(inPad, y);
+                _lblCustomUserDataTitle.Size = new Size(lblTogW, togH);
+                _chkCustomUserData.Size = new Size(togW, togH);
+                _chkCustomUserData.Location = new Point(cardW - inPad - togW, y);
+                y += togH + (int)Math.Round(4f * s);
+
+                if (_txtCustomUserData != null && _txtCustomUserData.Visible)
+                {
+                    _txtCustomUserData.Location = new Point(inPad, y);
+                    _txtCustomUserData.Size = new Size(Math.Max(180, innerW - btnBrowseW - inputGap), inputH);
+                    _btnBrowseUserData.Size = new Size(btnBrowseW, inputH);
+                    _btnBrowseUserData.Location = new Point(cardW - inPad - btnBrowseW, y);
+                    y = _txtCustomUserData.Bottom + (int)Math.Round(6f * s);
+                }
+
+                _lblInstallGrammarTitle.Location = new Point(inPad, y);
+                _lblInstallGrammarTitle.Size = new Size(lblTogW, togH);
+                _chkInstallGrammar.Size = new Size(togW, togH);
+                _chkInstallGrammar.Location = new Point(cardW - inPad - togW, y);
+                y += togH + (int)Math.Round(4f * s);
+
                 _lblOnlineTitle.Location = new Point(inPad, y);
                 _lblOnlineTitle.Size = new Size(lblTogW, togH);
                 _chkOnlineLatest.Size = new Size(togW, togH);
@@ -1633,6 +1776,22 @@ namespace RimeWeaselSuite
             if (_pnlStepStrip != null) _pnlStepStrip.Invalidate();
         }
 
+        public void SetCustomUserDataForAudit(bool enabled, string path)
+        {
+            if (_chkCustomUserData != null) _chkCustomUserData.Checked = enabled;
+            if (_txtCustomUserData != null) _txtCustomUserData.Text = path ?? "";
+            UpdateSubdirPreview();
+            UpdatePathSummaryText();
+            LayoutContent();
+        }
+
+        public void SetInstallGrammarForAudit(bool enabled)
+        {
+            if (_chkInstallGrammar != null) _chkInstallGrammar.Checked = enabled;
+            UpdateGrammarOptionLabels();
+            UpdatePathSummaryText();
+        }
+
         public void SelectSkinForAudit(string skinId)
         {
             SelectSkin(skinId);
@@ -1701,16 +1860,12 @@ namespace RimeWeaselSuite
                     if (_isOnlineInstaller)
                     {
                         _lblManifestInfo.Text = string.Format(
-                            "在线安装版 v{0} · 安装时联网拉取小狼毫、雾凇词库与万象模型",
+                            "在线安装版 v{0} · 安装时联网拉取小狼毫、雾凇词库与可选万象模型",
                             ProductIdentity.SuiteVersion);
                         if (_chkOnlineLatest != null)
                         {
                             _chkOnlineLatest.Checked = true;
                             _chkOnlineLatest.Enabled = false;
-                        }
-                        if (_lblOnlineTitle != null)
-                        {
-                            _lblOnlineTitle.Text = "在线安装模式：安装时自动获取最新版小狼毫、雾凇词库与万象模型";
                         }
                     }
                     else
@@ -1723,6 +1878,7 @@ namespace RimeWeaselSuite
                             m.RimeIceDate != null && m.RimeIceDate.Length >= 10 ? m.RimeIceDate.Substring(0, 10) : "latest",
                             m.GramSize / 1048576.0);
                     }
+                    UpdateGrammarOptionLabels();
                     UpdatePathSummaryText();
                 }
             }
@@ -1732,10 +1888,51 @@ namespace RimeWeaselSuite
             }
         }
 
+        private void UpdateGrammarOptionLabels()
+        {
+            bool withGram = (_chkInstallGrammar == null || _chkInstallGrammar.Checked);
+            if (_lblOnlineTitle != null)
+            {
+                if (_isOnlineInstaller)
+                {
+                    _lblOnlineTitle.Text = withGram
+                        ? "在线安装模式：安装时自动获取最新版小狼毫、雾凇词库与万象模型"
+                        : "在线安装模式：安装时自动获取最新版小狼毫与雾凇词库（约 20 MB，跳过模型）";
+                }
+                else
+                {
+                    _lblOnlineTitle.Text = withGram
+                        ? "安装前联网检查最新版词库与模型（断网或超时自动切换至内置离线快照）"
+                        : "安装前联网检查最新版雾凇词库与引擎（断网或超时自动切换至内置离线快照）";
+                }
+            }
+            if (_lblWeeklyTitle != null)
+            {
+                _lblWeeklyTitle.Text = withGram
+                    ? "启用每周自动静默增量更新雾凇词库与万象模型（可在配置中心随时开关）"
+                    : "启用每周自动静默增量更新雾凇词库（未安装模型期间不会自动下载万象大模型）";
+            }
+            if (_lblStatus != null && !_isInstalling && string.IsNullOrEmpty(_installedManagerExe))
+            {
+                _lblStatus.Text = withGram
+                    ? "准备就绪：将部署全拼输入方案、万象语义模型及配置中心"
+                    : "准备就绪：将部署纯雾凇全拼方案与配置中心（未包含万象模型）";
+            }
+        }
+
         private void UpdateSubdirPreview()
         {
             string r = _txtInstallRoot.Text.Trim().TrimEnd('\\');
-            _lblSubDirs.Text = string.Format("将部署至：{0}（包含 Weasel、UserData、Manager 统一目录，支持零残留卸载）", r);
+            if (_chkCustomUserData != null && _chkCustomUserData.Checked)
+            {
+                string u = (_txtCustomUserData != null ? _txtCustomUserData.Text.Trim().TrimEnd('\\') : "");
+                string dispU = string.IsNullOrEmpty(u) ? "请在下方指定独立 UserData 目录" : u;
+                _lblSubDirs.Text = string.Format("程序：{0}（Weasel / Manager） | 词库：{1}", r, dispU);
+            }
+            else
+            {
+                _lblSubDirs.Text = string.Format("将部署至：{0}（包含 Weasel、UserData、Manager 统一目录，支持零残留卸载）", r);
+            }
         }
 
         private void OnSyncSelectionChanged(object sender, EventArgs e)
@@ -1805,6 +2002,10 @@ namespace RimeWeaselSuite
         {
             _txtInstallRoot.Enabled = enabled;
             _btnBrowseRoot.Enabled = enabled;
+            if (_chkCustomUserData != null) _chkCustomUserData.Enabled = enabled;
+            if (_txtCustomUserData != null) _txtCustomUserData.Enabled = enabled;
+            if (_btnBrowseUserData != null) _btnBrowseUserData.Enabled = enabled;
+            if (_chkInstallGrammar != null) _chkInstallGrammar.Enabled = enabled;
             _chkOnlineLatest.Enabled = enabled && !_isOnlineInstaller;
             _chkWeeklyAutoUpdate.Enabled = enabled;
             if (_skinChips != null)
@@ -1853,15 +2054,30 @@ namespace RimeWeaselSuite
                 return;
             }
 
+            string customUserData = "";
+            string effectiveUserData = Path.Combine(rootDir, "UserData");
+            if (_chkCustomUserData != null && _chkCustomUserData.Checked)
+            {
+                string userDirErr;
+                if (!SystemIntegration.ValidateUserDataDir(_txtCustomUserData.Text, rootDir, "", out customUserData, out userDirErr))
+                {
+                    SetViewMode("path");
+                    MessageBox.Show(userDirErr, "词库数据目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                effectiveUserData = customUserData;
+            }
+
             string rawSync = (_cmbSyncPreset.SelectedIndex > 0) ? _txtCustomSyncDir.Text.Trim() : "";
             string normSync, syncErr;
-            if (!SystemIntegration.ValidateSyncDir(rawSync, Path.Combine(rootDir, "UserData"), out normSync, out syncErr))
+            if (!SystemIntegration.ValidateSyncDir(rawSync, effectiveUserData, out normSync, out syncErr))
             {
                 SetViewMode("path");
                 MessageBox.Show(syncErr, "同步目录无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
+            bool installGrammar = (_chkInstallGrammar == null || _chkInstallGrammar.Checked);
             bool checkOnline = _chkOnlineLatest.Checked;
             bool weeklyAuto = _chkWeeklyAutoUpdate.Checked;
             string skinChoice = _selectedSkinId;
@@ -1902,7 +2118,9 @@ namespace RimeWeaselSuite
                         compMode,
                         compSkin,
                         compAuto,
-                        compChanged);
+                        compChanged,
+                        customUserData,
+                        installGrammar);
 
                     _installedManagerExe = Path.Combine(installed.ManagerDir, "RimeManager.exe");
                     _isInstalling = false;

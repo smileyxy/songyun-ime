@@ -90,6 +90,14 @@ namespace RimeWeaselSuite
             target.MirrorMode = string.IsNullOrEmpty(portable.MirrorMode) ? "auto" : portable.MirrorMode;
             target.CustomMirrorPrefix = portable.CustomMirrorPrefix ?? "";
             target.AutoUpdateWeekly = portable.AutoUpdateWeekly;
+            target.AutoUpdateFreq = portable.AutoUpdateFreq;
+            target.AutoUpdateDayOfWeek = portable.AutoUpdateDayOfWeek;
+            target.AutoUpdateDayOfMonth = portable.AutoUpdateDayOfMonth;
+            target.AutoUpdateTime = portable.AutoUpdateTime;
+            target.AutoSyncFreq = portable.AutoSyncFreq;
+            target.AutoSyncIntervalHours = portable.AutoSyncIntervalHours;
+            target.AutoSyncDayOfWeek = portable.AutoSyncDayOfWeek;
+            if (!string.IsNullOrWhiteSpace(portable.AutoSyncTime)) target.AutoSyncTime = portable.AutoSyncTime;
 
             target.EnginePipelineMode = portable.EnginePipelineMode;
             target.DictScale = portable.DictScale;
@@ -165,6 +173,14 @@ namespace RimeWeaselSuite
             st.ConfigSchemaVersion = 8;
             if (string.IsNullOrEmpty(st.MirrorMode)) st.MirrorMode = "auto";
             if (st.CustomMirrorPrefix == null) st.CustomMirrorPrefix = "";
+            st.AutoUpdateFreq = InstalledState.SanitizeUpdateFreq(st.AutoUpdateFreq);
+            st.AutoUpdateDayOfWeek = InstalledState.SanitizeDayOfWeek(st.AutoUpdateDayOfWeek);
+            st.AutoUpdateDayOfMonth = InstalledState.SanitizeDayOfMonth(st.AutoUpdateDayOfMonth);
+            st.AutoUpdateTime = InstalledState.SanitizeTimeHHmm(st.AutoUpdateTime, "12:30");
+            st.AutoSyncFreq = InstalledState.SanitizeSyncFreq(st.AutoSyncFreq);
+            st.AutoSyncIntervalHours = InstalledState.SanitizeSyncIntervalHours(st.AutoSyncIntervalHours);
+            st.AutoSyncDayOfWeek = InstalledState.SanitizeDayOfWeek(st.AutoSyncDayOfWeek);
+            st.AutoSyncTime = InstalledState.SanitizeTimeHHmm(st.AutoSyncTime, "21:00");
             st.EnginePipelineMode = InstalledState.SanitizeEnginePipelineMode(st.EnginePipelineMode);
             st.DictScale = InstalledState.SanitizeDictScale(st.DictScale);
             if (st.CollocationMaxLength < 2 || st.CollocationMaxLength > 8) st.CollocationMaxLength = 4;

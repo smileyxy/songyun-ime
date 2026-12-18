@@ -18,12 +18,19 @@ namespace RimeWeaselSuite
         {
             if (_inLayout || _pageViewport == null || _activePageIndex < 0 || _activePageIndex >= _pages.Count) return;
             _inLayout = true;
+            Point savedScroll = new Point(-_pageViewport.AutoScrollPosition.X, -_pageViewport.AutoScrollPosition.Y);
+            bool hasSavedScroll = (savedScroll.X != 0 || savedScroll.Y != 0);
             try
             {
                 Panel page = _pages[_activePageIndex];
                 float s = UiDraw.GetControlScale(this);
                 int padX = (int)Math.Round(20f * s);
                 int gap = (int)Math.Round(12f * s);
+
+                if (hasSavedScroll)
+                {
+                    _pageViewport.AutoScrollPosition = Point.Empty;
+                }
 
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -56,6 +63,18 @@ namespace RimeWeaselSuite
                     page.Size = new Size(pageW, curY + (int)Math.Round(14f * s));
                     _pageViewport.PerformLayout();
                     if (_pageViewport.ClientSize.Width == pageW || pass == 1) break;
+                }
+
+                if (hasSavedScroll)
+                {
+                    int maxY = Math.Max(0, page.Height - _pageViewport.ClientSize.Height);
+                    int maxX = Math.Max(0, page.Width - _pageViewport.ClientSize.Width);
+                    int rx = Math.Max(0, Math.Min(savedScroll.X, maxX));
+                    int ry = Math.Max(0, Math.Min(savedScroll.Y, maxY));
+                    if (rx != 0 || ry != 0)
+                    {
+                        _pageViewport.AutoScrollPosition = new Point(rx, ry);
+                    }
                 }
             }
             finally
@@ -124,21 +143,64 @@ namespace RimeWeaselSuite
                 }
             }
 
-            int yUpd = headerH + (int)Math.Round(12f * s);
+            int yUpd = headerH + (int)Math.Round(11f * s);
             int uTitleH = (int)Math.Round(19f * s);
             int uSubH = (int)Math.Round(17f * s);
-            int uRowGap = (int)Math.Round(10f * s);
+            int uRowGap = (int)Math.Round(9f * s);
             int uTogW = (int)Math.Round(40f * s);
             int uTogH = (int)Math.Round(22f * s);
 
             int uTxt1W = Math.Max(140, innerW - uTogW - (int)Math.Round(14f * s));
             _lblWeeklyTitle.Bounds = new Rectangle(inPad, yUpd, uTxt1W, uTitleH);
             _lblWeeklySub.Bounds = new Rectangle(inPad, yUpd + uTitleH + (int)Math.Round(2f * s), uTxt1W, uSubH);
-            _chkWeeklyAutoUpdate.Bounds = new Rectangle(cardW - inPad - uTogW, yUpd + (int)Math.Round(8f * s), uTogW, uTogH);
-            yUpd = _lblWeeklySub.Bottom + uRowGap;
+            _chkWeeklyAutoUpdate.Bounds = new Rectangle(cardW - inPad - uTogW, yUpd + (int)Math.Round(7f * s), uTogW, uTogH);
+            yUpd = _lblWeeklySub.Bottom;
 
-            _updateDiv1.Bounds = new Rectangle(inPad, yUpd, innerW, 1);
+            if (_cmbUpdateFreq != null && _cmbUpdateFreq.Visible)
+            {
+                yUpd += (int)Math.Round(7f * s);
+                int schedH = (int)Math.Round(28f * s);
+                int ctlGap = (int)Math.Round(8f * s);
+                int sx = inPad;
+
+                if (_lblUpdateSchedCap != null && _lblUpdateSchedCap.Visible)
+                {
+                    int capW = TextRenderer.MeasureText(_lblUpdateSchedCap.Text ?? "", _lblUpdateSchedCap.Font, new Size(200, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(4f * s);
+                    _lblUpdateSchedCap.Bounds = new Rectangle(sx, yUpd, capW, schedH);
+                    sx = _lblUpdateSchedCap.Right + (int)Math.Round(2f * s);
+                }
+
+                int freqW = Math.Max((int)Math.Round(84f * s), TextRenderer.MeasureText("每月", _cmbUpdateFreq.Font, new Size(200, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s));
+                _cmbUpdateFreq.Bounds = new Rectangle(sx, yUpd, freqW, schedH);
+                sx = _cmbUpdateFreq.Right + ctlGap;
+
+                if (_cmbUpdateDay != null && _cmbUpdateDay.Visible)
+                {
+                    bool isMon = (_cmbUpdateFreq.SelectedIndex == 2);
+                    int dayW = isMon
+                        ? Math.Max((int)Math.Round(108f * s), TextRenderer.MeasureText("每月 28 日", _cmbUpdateDay.Font, new Size(240, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s))
+                        : Math.Max((int)Math.Round(82f * s), TextRenderer.MeasureText("周三", _cmbUpdateDay.Font, new Size(200, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s));
+                    _cmbUpdateDay.Bounds = new Rectangle(sx, yUpd, dayW, schedH);
+                    sx = _cmbUpdateDay.Right + ctlGap;
+                }
+
+                int timeW = (int)Math.Round(92f * s);
+                if (_dtpUpdateTime != null)
+                {
+                    _dtpUpdateTime.Bounds = new Rectangle(sx, yUpd, timeW, schedH);
+                }
+
+                if (_btnApplyUpdateSched != null)
+                {
+                    int applyW = Math.Max((int)Math.Round(86f * s), TextRenderer.MeasureText("应用计划", _btnApplyUpdateSched.Font, new Size(240, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(24f * s));
+                    _btnApplyUpdateSched.Bounds = new Rectangle(cardW - inPad - applyW, yUpd, applyW, schedH);
+                }
+                yUpd += schedH;
+            }
+
             yUpd += uRowGap;
+            _updateDiv1.Bounds = new Rectangle(inPad, yUpd, innerW, 1);
+            yUpd += (int)Math.Round(8f * s);
 
             int maxSegTxtW = 0;
             if (_segMirrorMode != null && _segMirrorMode.Items != null)
@@ -162,7 +224,7 @@ namespace RimeWeaselSuite
 
             if (_txtCustomMirror != null && _txtCustomMirror.Visible)
             {
-                yUpd += (int)Math.Round(10f * s);
+                yUpd += (int)Math.Round(8f * s);
                 int boxH = (int)Math.Round(30f * s);
                 Size cSz = TextRenderer.MeasureText(_lblCustomMirror.Text ?? "", _lblCustomMirror.Font, new Size(400, boxH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 int lblCW = cSz.Width + (int)Math.Round(8f * s);
@@ -172,7 +234,7 @@ namespace RimeWeaselSuite
                 yUpd = _txtCustomMirror.Bottom;
             }
 
-            _cardUpdate.Height = yUpd + (int)Math.Round(13f * s);
+            _cardUpdate.Height = yUpd + (int)Math.Round(11f * s);
             curY = _cardUpdate.Bottom + gap;
 
             _cardOverviewOps.Location = new Point(padX, curY);
@@ -205,6 +267,36 @@ namespace RimeWeaselSuite
                 _presetCards[i].Width = (col == 1) ? (cardW - inPad - x) : tileW;
             }
             curY = _cardPerfPresets.Bottom + gap;
+
+            if (_cardPerfGrammar != null)
+            {
+                _cardPerfGrammar.Location = new Point(padX, curY);
+                _cardPerfGrammar.Width = cardW;
+                int gHdrH = ModernCard.GetHeaderHeight(s);
+                int gBtnY, gBtnH;
+                ModernCard.ComputeHeaderControlLayout(gHdrH, (int)Math.Round(25f * s), out gBtnY, out gBtnH);
+                if (_btnGrammarInstall != null)
+                {
+                    int iw = Math.Max((int)Math.Round(168f * s), TextRenderer.MeasureText(_btnGrammarInstall.Text ?? "", _btnGrammarInstall.Font, new Size(320, gBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(22f * s));
+                    _btnGrammarInstall.Bounds = new Rectangle(cardW - inPad - iw, gBtnY, iw, gBtnH);
+                }
+                if (_btnGrammarRemove != null)
+                {
+                    int rw = Math.Max((int)Math.Round(126f * s), TextRenderer.MeasureText(_btnGrammarRemove.Text ?? "", _btnGrammarRemove.Font, new Size(320, gBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(22f * s));
+                    _btnGrammarRemove.Bounds = new Rectangle(cardW - inPad - rw, gBtnY, rw, gBtnH);
+                }
+                int gTop = gHdrH + (int)Math.Round(10f * s);
+                int gTogW = (int)Math.Round(40f * s);
+                int gTogH = (int)Math.Round(22f * s);
+                int gTitleH = (int)Math.Round(20f * s);
+                int gSubH = (int)Math.Round(18f * s);
+                int gTxtW = Math.Max(120, innerW - gTogW - (int)Math.Round(14f * s));
+                if (_lblGramCardTitle != null) _lblGramCardTitle.Bounds = new Rectangle(inPad, gTop, gTxtW, gTitleH);
+                if (_lblGramCardSub != null) _lblGramCardSub.Bounds = new Rectangle(inPad, gTop + gTitleH + (int)Math.Round(2f * s), gTxtW, gSubH);
+                if (_chkGrammarEnabled != null) _chkGrammarEnabled.Bounds = new Rectangle(cardW - inPad - gTogW, gTop + (int)Math.Round(8f * s), gTogW, gTogH);
+                _cardPerfGrammar.Height = (_lblGramCardSub != null ? _lblGramCardSub.Bottom : (gTop + gTitleH + gSubH)) + (int)Math.Round(10f * s);
+                curY = _cardPerfGrammar.Bottom + gap;
+            }
 
             _cardPerfAdv.Location = new Point(padX, curY);
             _cardPerfAdv.Width = cardW;
@@ -274,7 +366,6 @@ namespace RimeWeaselSuite
             _perfDiv2.Size = new Size(innerW, 1);
             y += (int)Math.Round(14f * s);
 
-            LayoutDualLineRow(_lblGrammarTitle, _lblGrammarSub, _chkGrammarEnabled, innerW, s, ref y);
             LayoutDualLineRow(_lblContextualTitle, _lblContextualSub, _chkContextual, innerW, s, ref y);
 
             int sldCapW = (int)Math.Round(176f * s);
@@ -577,8 +668,8 @@ namespace RimeWeaselSuite
             _compDiv4.Size = new Size(innerW, 1);
             y += rowGap;
 
-            int swatchW = (int)Math.Round(122f * s);
             int swatchH = (int)Math.Round(24f * s);
+            int swatchW = MeasureCompanionPillWidth(GetPetSyncSwatchText(), s, _cardCompanionList.Font);
             int txt5W = Math.Max(140, innerW - swatchW - ctlGap - togW - (int)Math.Round(14f * s));
             _lblPetSyncColorTitle.Location = new Point(inPad, y);
             _lblPetSyncColorTitle.Size = new Size(txt5W, titleH);
@@ -588,6 +679,7 @@ namespace RimeWeaselSuite
             _chkPetSyncSkinColor.Location = new Point(cardW - inPad - togW, y + (int)Math.Round(6f * s));
             _pnlPetSyncSwatch.Size = new Size(swatchW, swatchH);
             _pnlPetSyncSwatch.Location = new Point(_chkPetSyncSkinColor.Left - ctlGap - swatchW, y + (int)Math.Round(5f * s));
+            _pnlPetSyncSwatch.Invalidate();
             y = _lblPetSyncColorSub.Bottom + rowGap;
 
             _compDiv5.Location = new Point(inPad, y);
@@ -624,9 +716,10 @@ namespace RimeWeaselSuite
             _compDiv6.Size = new Size(innerW, 1);
             y += rowGap;
 
-            int festPillW = (int)Math.Round(112f * s);
             int festPillH = (int)Math.Round(24f * s);
-            bool showFestPill = (_pnlPetFestPill != null && _pnlPetFestPill.Visible);
+            int festIdx = PetFestivalCalendar.ResolveTodayFestival();
+            bool showFestPill = (_pnlPetFestPill != null && _pnlPetFestPill.Visible && festIdx >= 0);
+            int festPillW = showFestPill ? MeasureCompanionPillWidth(PetFestivalCalendar.GetFestivalName(festIdx), s, _cardCompanionList.Font) : 0;
             int rightReserve8 = showFestPill ? (festPillW + ctlGap + togW) : togW;
             int txt8W = Math.Max(140, innerW - rightReserve8 - (int)Math.Round(14f * s));
             _lblPetFestTitle.Location = new Point(inPad, y);
@@ -639,6 +732,7 @@ namespace RimeWeaselSuite
             {
                 _pnlPetFestPill.Size = new Size(festPillW, festPillH);
                 _pnlPetFestPill.Location = new Point(_chkPetFestivalEgg.Left - ctlGap - festPillW, y + (int)Math.Round(5f * s));
+                _pnlPetFestPill.Invalidate();
             }
 
             _cardCompanionList.Height = _lblPetFestSub.Bottom + (int)Math.Round(9f * s);
@@ -928,6 +1022,94 @@ namespace RimeWeaselSuite
 
             _cardSyncSchedule.Location = new Point(padX, curY);
             _cardSyncSchedule.Width = cardW;
+
+            int inPad = (int)Math.Round(16f * s);
+            int innerW = cardW - inPad * 2;
+            int headerH = ModernCard.GetHeaderHeight(s);
+            int y = headerH + (int)Math.Round(11f * s);
+            int titleH = (int)Math.Round(19f * s);
+            int subH = (int)Math.Round(17f * s);
+            int togW = (int)Math.Round(40f * s);
+            int togH = (int)Math.Round(22f * s);
+
+            int txtW = Math.Max(140, innerW - togW - (int)Math.Round(14f * s));
+            if (_lblDailySyncTitle != null) _lblDailySyncTitle.Bounds = new Rectangle(inPad, y, txtW, titleH);
+            if (_lblDailySyncSub != null) _lblDailySyncSub.Bounds = new Rectangle(inPad, y + titleH + (int)Math.Round(2f * s), txtW, subH);
+            if (_chkDailySync != null) _chkDailySync.Bounds = new Rectangle(cardW - inPad - togW, y + (int)Math.Round(7f * s), togW, togH);
+
+            y = (_lblDailySyncSub != null ? _lblDailySyncSub.Bottom : (y + titleH + subH)) + (int)Math.Round(8f * s);
+            int schedH = (int)Math.Round(28f * s);
+            int ctlGap = (int)Math.Round(8f * s);
+            int sx = inPad;
+
+            if (_lblSyncSchedCap != null)
+            {
+                int capW = TextRenderer.MeasureText(_lblSyncSchedCap.Text ?? "", _lblSyncSchedCap.Font, new Size(200, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(4f * s);
+                _lblSyncSchedCap.Bounds = new Rectangle(sx, y, capW, schedH);
+                sx = _lblSyncSchedCap.Right + (int)Math.Round(2f * s);
+            }
+
+            if (_cmbSyncFreq != null)
+            {
+                int freqW = Math.Max((int)Math.Round(116f * s), TextRenderer.MeasureText("按小时间隔", _cmbSyncFreq.Font, new Size(240, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s));
+                _cmbSyncFreq.Bounds = new Rectangle(sx, y, freqW, schedH);
+                sx = _cmbSyncFreq.Right + ctlGap;
+            }
+
+            if (_cmbSyncInterval != null && _cmbSyncInterval.Visible)
+            {
+                int intW = Math.Max((int)Math.Round(108f * s), TextRenderer.MeasureText("每 12 小时", _cmbSyncInterval.Font, new Size(240, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s));
+                _cmbSyncInterval.Bounds = new Rectangle(sx, y, intW, schedH);
+                sx = _cmbSyncInterval.Right + ctlGap;
+            }
+
+            if (_cmbSyncWeekday != null && _cmbSyncWeekday.Visible)
+            {
+                int wdW = Math.Max((int)Math.Round(82f * s), TextRenderer.MeasureText("周三", _cmbSyncWeekday.Font, new Size(200, schedH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(34f * s));
+                _cmbSyncWeekday.Bounds = new Rectangle(sx, y, wdW, schedH);
+                sx = _cmbSyncWeekday.Right + ctlGap;
+            }
+
+            if (_dtpSyncTime != null && _dtpSyncTime.Visible)
+            {
+                int timeW = (int)Math.Round(92f * s);
+                _dtpSyncTime.Bounds = new Rectangle(sx, y, timeW, schedH);
+                sx = _dtpSyncTime.Right + ctlGap;
+            }
+
+            if (_lblSyncTimeTip != null)
+            {
+                int tipW = cardW - inPad - sx;
+                _lblSyncTimeTip.Visible = tipW >= (int)Math.Round(80f * s);
+                if (_lblSyncTimeTip.Visible)
+                {
+                    _lblSyncTimeTip.Bounds = new Rectangle(sx, y, tipW, schedH);
+                }
+            }
+
+            y += schedH + (int)Math.Round(10f * s);
+            if (_syncSchedDiv1 != null)
+            {
+                _syncSchedDiv1.Bounds = new Rectangle(inPad, y, innerW, 1);
+                y += (int)Math.Round(10f * s);
+            }
+
+            if (_lblSyncStatus != null)
+            {
+                _lblSyncStatus.Bounds = new Rectangle(inPad, y, innerW, (int)Math.Round(22f * s));
+                y = _lblSyncStatus.Bottom + (int)Math.Round(4f * s);
+            }
+
+            if (_lblSyncSummary != null)
+            {
+                int sumH = Math.Max(
+                    (int)Math.Round(40f * s),
+                    TextRenderer.MeasureText(_lblSyncSummary.Text ?? "", _lblSyncSummary.Font, new Size(innerW, 300), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + (int)Math.Round(6f * s));
+                _lblSyncSummary.Bounds = new Rectangle(inPad, y, innerW, sumH);
+                y = _lblSyncSummary.Bottom;
+            }
+
+            _cardSyncSchedule.Height = y + (int)Math.Round(12f * s);
             curY = _cardSyncSchedule.Bottom + gap;
         }
 
@@ -963,16 +1145,36 @@ namespace RimeWeaselSuite
                 if (row2[i] != null) row2[i].Bounds = new Rectangle(x, row2Y, w, btnH);
             }
 
+            if (_diagDiv != null)
+            {
+                int divY = row2Y + btnH + (int)Math.Round(12f * s);
+                _diagDiv.Bounds = new Rectangle(inPad, divY, innerW, 1);
+            }
+
             if (_lblDiagRootNote != null)
             {
-                int noteY = row2Y + btnH + (int)Math.Round(12f * s);
+                int noteY = (_diagDiv != null ? _diagDiv.Bottom : (row2Y + btnH)) + (int)Math.Round(11f * s);
+                int migW = 0;
+                int migH = (int)Math.Round(32f * s);
+                if (_btnMigrateUserData != null)
+                {
+                    migW = Math.Max((int)Math.Round(148f * s), TextRenderer.MeasureText(_btnMigrateUserData.Text ?? "", _btnMigrateUserData.Font, new Size(300, migH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(22f * s));
+                }
+                int noteW = Math.Max(140, innerW - (migW > 0 ? (migW + (int)Math.Round(14f * s)) : 0));
                 int noteH = TextRenderer.MeasureText(
                     _lblDiagRootNote.Text,
                     _lblDiagRootNote.Font,
-                    new Size(innerW, 400),
+                    new Size(noteW, 400),
                     TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + (int)Math.Round(4f * s);
-                _lblDiagRootNote.Bounds = new Rectangle(inPad, noteY, innerW, Math.Max((int)Math.Round(36f * s), noteH));
-                _cardDiagOps.Height = _lblDiagRootNote.Bottom + (int)Math.Round(14f * s);
+                noteH = Math.Max((int)Math.Round(36f * s), noteH);
+                _lblDiagRootNote.Bounds = new Rectangle(inPad, noteY, noteW, noteH);
+                if (_btnMigrateUserData != null)
+                {
+                    int migY = noteY + Math.Max(0, (noteH - migH) / 2);
+                    _btnMigrateUserData.Bounds = new Rectangle(cardW - inPad - migW, migY, migW, migH);
+                }
+                int bottomMark = (_btnMigrateUserData != null) ? Math.Max(_lblDiagRootNote.Bottom, _btnMigrateUserData.Bottom) : _lblDiagRootNote.Bottom;
+                _cardDiagOps.Height = bottomMark + (int)Math.Round(14f * s);
             }
             curY = _cardDiagOps.Bottom + gap;
 

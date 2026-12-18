@@ -179,17 +179,33 @@ namespace RimeWeaselSuite
             t.Start();
         }
 
-        private bool ApplyScheduledTaskWithFallback(string taskName, string whichArg, string taskArgs, bool weekly, bool enable, string triggerTimeHHmm)
+        private bool ApplyScheduledTaskWithFallback(
+            string taskName,
+            string whichArg,
+            string taskArgs,
+            bool enable,
+            string freq,
+            int dayOfWeek,
+            int dayOfMonth,
+            int intervalHours,
+            string triggerTimeHHmm)
         {
             string exePath = Assembly.GetExecutingAssembly().Location;
-            bool ok = SystemIntegration.SetScheduledTask(taskName, exePath, taskArgs, weekly, enable, triggerTimeHHmm, AppendLog);
+            bool ok = SystemIntegration.SetScheduledTask(
+                taskName, exePath, taskArgs, enable, freq, dayOfWeek, dayOfMonth, intervalHours, triggerTimeHHmm, AppendLog);
             if (!ok && !SystemIntegration.IsAdministrator())
             {
                 AppendLog("当前权限不足以修改由管理员创建的计划任务，正在尝试提权修改...");
+                bool isUpdate = string.Equals(whichArg, "update", StringComparison.OrdinalIgnoreCase);
+                string safeFreq = isUpdate ? InstalledState.SanitizeUpdateFreq(freq) : InstalledState.SanitizeSyncFreq(freq);
+                int numArg = isUpdate
+                    ? (safeFreq == "monthly" ? InstalledState.SanitizeDayOfMonth(dayOfMonth) : InstalledState.SanitizeDayOfWeek(dayOfWeek))
+                    : (safeFreq == "hourly" ? InstalledState.SanitizeSyncIntervalHours(intervalHours) : InstalledState.SanitizeDayOfWeek(dayOfWeek));
+                string safeTime = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, isUpdate ? "12:30" : "21:00");
                 string argStr = "--set-task " + whichArg + " " + (enable ? "on" : "off");
-                if (string.Equals(whichArg, "sync", StringComparison.OrdinalIgnoreCase) && enable)
+                if (enable)
                 {
-                    argStr += " " + InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "21:00");
+                    argStr += " " + safeFreq + " " + numArg + " " + safeTime;
                 }
                 int code = ManagerProgram.RelaunchElevated(argStr);
                 ok = (code == 0);
@@ -202,11 +218,17 @@ namespace RimeWeaselSuite
         {
             if (_suppressTaskEvents) return;
             bool target = _chkWeeklyAutoUpdate.Checked;
+            string freq;
+            int dow, dom;
+            string timeHHmm;
+            GetSelectedUpdateSchedule(out freq, out dow, out dom, out timeHHmm);
+
             if (!TryBeginBusy())
             {
                 _suppressTaskEvents = true;
                 try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
                 finally { _suppressTaskEvents = false; }
+                SyncOverviewUpdateControlsFromState();
                 return;
             }
 
@@ -218,28 +240,41 @@ namespace RimeWeaselSuite
                         SystemIntegration.TaskAutoUpdateName,
                         "update",
                         "--auto-update",
-                        true,
                         target,
-                        "12:30");
+                        freq,
+                        dow,
+                        dom,
+                        4,
+                        timeHHmm);
 
                     if (ok)
                     {
                         _state.AutoUpdateWeekly = target;
+                        if (target)
+                        {
+                            _state.AutoUpdateFreq = freq;
+                            _state.AutoUpdateDayOfWeek = dow;
+                            _state.AutoUpdateDayOfMonth = dom;
+                            _state.AutoUpdateTime = timeHHmm;
+                        }
                         try { SaveStateSafe(); } catch { }
                         SafeUi(delegate
                         {
-                            ShowToast(target ? "已开启每周自动更新任务" : "已关闭每周自动更新任务", false);
+                            SyncOverviewUpdateControlsFromState();
+                            if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
+                            ShowToast(target
+                                ? ("已开启定时自动更新：" + InstalledState.FormatUpdateScheduleSummary(freq, dow, dom, timeHHmm))
+                                : "已关闭定时自动更新任务", false);
                         });
                     }
                     else
                     {
                         SafeUi(delegate
                         {
-                            _suppressTaskEvents = true;
-                            try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
-                            finally { _suppressTaskEvents = false; }
+                            SyncOverviewUpdateControlsFromState();
+                            if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
                             MessageBox.Show(
-                                "修改「每周自动更新」计划任务未完成（可能需要管理员权限）。",
+                                "修改「定时自动更新」计划任务未完成（可能需要管理员权限）。",
                                 ProductIdentity.ManagerTitleZh,
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Warning);
@@ -248,13 +283,77 @@ namespace RimeWeaselSuite
                 }
                 catch (Exception ex)
                 {
-                    AppendLog("修改每周自动更新任务异常: " + ex.Message);
+                    AppendLog("修改定时自动更新任务异常: " + ex.Message);
                     SafeUi(delegate
                     {
-                        _suppressTaskEvents = true;
-                        try { _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly; }
-                        finally { _suppressTaskEvents = false; }
+                        SyncOverviewUpdateControlsFromState();
+                        if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
                     });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnApplyUpdateScheduleClick(object sender, EventArgs e)
+        {
+            if (_chkWeeklyAutoUpdate == null || !_chkWeeklyAutoUpdate.Checked || !_updateSchedDirty) return;
+            string freq;
+            int dow, dom;
+            string timeHHmm;
+            GetSelectedUpdateSchedule(out freq, out dow, out dom, out timeHHmm);
+
+            if (!TryBeginBusy()) return;
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool ok = ApplyScheduledTaskWithFallback(
+                        SystemIntegration.TaskAutoUpdateName,
+                        "update",
+                        "--auto-update",
+                        true,
+                        freq,
+                        dow,
+                        dom,
+                        4,
+                        timeHHmm);
+
+                    if (ok)
+                    {
+                        _state.AutoUpdateWeekly = true;
+                        _state.AutoUpdateFreq = freq;
+                        _state.AutoUpdateDayOfWeek = dow;
+                        _state.AutoUpdateDayOfMonth = dom;
+                        _state.AutoUpdateTime = timeHHmm;
+                        try { SaveStateSafe(); } catch { }
+                        SafeUi(delegate
+                        {
+                            SyncOverviewUpdateControlsFromState();
+                            if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
+                            ShowToast("已应用自动更新计划：" + InstalledState.FormatUpdateScheduleSummary(freq, dow, dom, timeHHmm), false);
+                        });
+                    }
+                    else
+                    {
+                        SafeUi(delegate
+                        {
+                            MessageBox.Show(
+                                "更新「定时自动更新」计划任务未完成（可能需要管理员权限）。",
+                                ProductIdentity.ManagerTitleZh,
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning);
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("应用自动更新计划异常: " + ex.Message);
                 }
                 finally
                 {
@@ -373,7 +472,7 @@ namespace RimeWeaselSuite
                 _state.TraditionalizeEnabled = _chkTraditionalize != null ? _chkTraditionalize.Checked : _state.TraditionalizeEnabled;
                 _state.DisableSuperAbbrev = _chkSuperAbbrev != null ? !_chkSuperAbbrev.Checked : _state.DisableSuperAbbrev;
 
-                _state.GrammarEnabled = _chkGrammarEnabled.Checked;
+                _state.GrammarEnabled = _chkGrammarEnabled.Checked && SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
                 _state.CollocationMaxLength = _sldCollocMax.Value;
                 _state.MaxHomophones = _sldMaxHomophones.Value;
                 _state.MaxHomographs = _sldMaxHomographs.Value;
@@ -382,6 +481,7 @@ namespace RimeWeaselSuite
                 _state.HighPriorityServer = _chkHighPriority.Checked;
                 _state.SlimFontChain = _chkSlimFontChain != null ? _chkSlimFontChain.Checked : _state.SlimFontChain;
             }
+            ConfigGenerator.ReconcileGrammarStateWithDisk(_state);
             _state.PerfProfile = _state.DetectPerfProfile();
 
             if (_pageBuilt[4] && _toolRows.Count >= 8)
@@ -485,9 +585,11 @@ namespace RimeWeaselSuite
                     }
 
                     bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, applyHighPrio, AppendLog);
+                    bool gramVerified = true;
                     if (ok)
                     {
                         SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, applyHighPrio, AppendLog);
+                        gramVerified = SystemIntegration.VerifyGrammarDeploymentState(_state, AppendLog);
                     }
                     else if (applyHighPrio)
                     {
@@ -501,13 +603,21 @@ namespace RimeWeaselSuite
 
                     SafeUi(delegate
                     {
+                        RefreshOverviewLabels();
+                        if (_pageBuilt[1]) UpdateGrammarCardUi();
                         UpdateSidebarEngineStatusAsync();
-                        if (ok)
+                        if (ok && gramVerified)
                         {
                             ClearConfigDirty();
                             string okText = "已应用并重新部署生效 (" + DateTime.Now.ToString("HH:mm:ss") + ")";
                             SetFooterStatus(okText);
                             ShowToast("配置已应用并重新部署生效", false);
+                        }
+                        else if (ok)
+                        {
+                            ClearConfigDirty();
+                            SetFooterStatus("已部署，但万象模型状态核验提示异常");
+                            ShowToast("配置已部署，但模型状态核验异常，请查看日志", true);
                         }
                         else
                         {
@@ -678,7 +788,13 @@ namespace RimeWeaselSuite
                 _state.WebDavAllowInsecureCert = _chkWebDavInsecure.Checked;
             }
 
-            string syncTimeHHmm = InstalledState.SanitizeTimeHHmm(_dtpSyncTime.TimeHHmm, "21:00");
+            string syncFreq;
+            int syncHours, syncDow;
+            string syncTimeHHmm;
+            GetSelectedSyncSchedule(out syncFreq, out syncHours, out syncDow, out syncTimeHHmm);
+            _state.AutoSyncFreq = syncFreq;
+            _state.AutoSyncIntervalHours = syncHours;
+            _state.AutoSyncDayOfWeek = syncDow;
             _state.AutoSyncTime = syncTimeHHmm;
 
             if (mode == "local")
@@ -720,8 +836,11 @@ namespace RimeWeaselSuite
                         SystemIntegration.TaskAutoSyncName,
                         "sync",
                         "--auto-sync",
-                        false,
                         enableTask,
+                        syncFreq,
+                        syncDow,
+                        1,
+                        syncHours,
                         syncTimeHHmm);
                     if (!taskOk && enableTask)
                     {
@@ -750,8 +869,9 @@ namespace RimeWeaselSuite
                     {
                         SafeUi(delegate
                         {
+                            string schedSummary = InstalledState.FormatSyncScheduleSummary(syncFreq, syncHours, syncDow, syncTimeHHmm);
                             string msg = enableTask
-                                ? "同步配置已保存，每日 " + syncTimeHHmm + " 将自动静默同步。"
+                                ? "同步配置已保存，将按计划（" + schedSummary + "）自动静默同步。"
                                 : "同步配置已保存（未启用定时同步）。";
                             _lblSyncStatus.Text = msg;
                             _toolTip.SetToolTip(_lblSyncStatus, msg);
@@ -1101,6 +1221,7 @@ namespace RimeWeaselSuite
                         stoppedWeasel = true;
                         ConfigBackupSummary imported;
                         ConfigBackupHelper.ImportBackupZip(srcZip, _state, AppendLog, out imported);
+                        ConfigGenerator.ReconcileGrammarStateWithDisk(_state);
                         ConfigGenerator.ApplyAllCustomConfigs(_state);
                         SaveStateSafe(true, false);
 
@@ -1122,13 +1243,32 @@ namespace RimeWeaselSuite
                             ManagerProgram.RelaunchElevated("--apply-performance");
                         }
 
-                        ApplyScheduledTaskWithFallback(SystemIntegration.TaskAutoUpdateName, "update", "--auto-update", true, _state.AutoUpdateWeekly, "12:30");
+                        ApplyScheduledTaskWithFallback(
+                            SystemIntegration.TaskAutoUpdateName,
+                            "update",
+                            "--auto-update",
+                            _state.AutoUpdateWeekly,
+                            _state.AutoUpdateFreq,
+                            _state.AutoUpdateDayOfWeek,
+                            _state.AutoUpdateDayOfMonth,
+                            4,
+                            _state.AutoUpdateTime);
                         bool enableSync = _state.AutoSyncDaily && _state.IsSyncConfigured();
-                        ApplyScheduledTaskWithFallback(SystemIntegration.TaskAutoSyncName, "sync", "--auto-sync", false, enableSync, InstalledState.SanitizeTimeHHmm(_state.AutoSyncTime, "21:00"));
+                        ApplyScheduledTaskWithFallback(
+                            SystemIntegration.TaskAutoSyncName,
+                            "sync",
+                            "--auto-sync",
+                            enableSync,
+                            _state.AutoSyncFreq,
+                            _state.AutoSyncDayOfWeek,
+                            1,
+                            _state.AutoSyncIntervalHours,
+                            InstalledState.SanitizeTimeHHmm(_state.AutoSyncTime, "21:00"));
                         SystemIntegration.ApplyCompanionRuntimeState(_state, selfExe, false);
 
                         bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
                         SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                        if (ok) SystemIntegration.VerifyGrammarDeploymentState(_state, AppendLog);
                         stoppedWeasel = false;
                         SafeUi(delegate
                         {
@@ -1160,6 +1300,262 @@ namespace RimeWeaselSuite
                 t.IsBackground = true;
                 t.Start();
             }
+        }
+
+        private void OnInstallGrammarModelClick(object sender, EventArgs e)
+        {
+            ExecuteInstallGrammarModelAsync(false);
+        }
+
+        private void ExecuteInstallGrammarModelAsync(bool switchToAccuracyAfter)
+        {
+            if (!TryBeginBusy()) return;
+            _txtLog.Clear();
+            SetLogDrawerVisible(true);
+            SetProgress(4, "准备下载并启用万象 LTS 语法模型...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    string err;
+                    bool ok = ManagerProgram.DownloadAndInstallGrammarModel(_state, _statePath, SetProgress, AppendLog, out err);
+                    if (ok && switchToAccuracyAfter)
+                    {
+                        SetProgress(94, "正在切换为「精准整句」方案并重新部署...");
+                        _state.ApplyPerfProfile("accuracy", true);
+                        ConfigGenerator.ApplyAllCustomConfigs(_state);
+                        SaveStateSafe();
+                        bool depOk = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                        if (depOk)
+                        {
+                            SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                            ok = SystemIntegration.VerifyGrammarDeploymentState(_state, AppendLog);
+                        }
+                        else
+                        {
+                            ok = false;
+                            err = "已安装模型，但切换为精准整句后部署返回异常。";
+                        }
+                    }
+
+                    SafeUi(delegate
+                    {
+                        RefreshAllBuiltPagesFromState();
+                        UpdateSidebarEngineStatusAsync();
+                        if (ok)
+                        {
+                            ClearConfigDirty();
+                            string msg = switchToAccuracyAfter
+                                ? "已下载万象 LTS 模型并切换为「精准整句」生效"
+                                : "万象 LTS 语法模型已下载并部署生效";
+                            SetProgress(100, msg);
+                            ShowToast(msg, false);
+                        }
+                        else
+                        {
+                            SetProgress(0, "补装万象模型未完成：" + err);
+                            ShowToast("补装万象模型失败", true);
+                            MessageBox.Show(err, "安装万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("安装万象模型异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetProgress(0, "安装模型异常：" + ex.Message);
+                        MessageBox.Show("安装万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnRemoveGrammarModelClick(object sender, EventArgs e)
+        {
+            if (MessageBox.Show(
+                "确认删除本地万象 LTS 语法模型文件（约 366 MB）并切换为纯雾凇词库运行？\r\n\r\n删除后将立即释放磁盘空间，后续随时可再次点击一键在线补装。",
+                "移除万象语法模型",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+            if (!TryBeginBusy()) return;
+            _txtLog.Clear();
+            SetLogDrawerVisible(true);
+            SetProgress(20, "正在停止服务并移除万象模型文件...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    string err;
+                    bool ok = ManagerProgram.RemoveGrammarModelFile(_state, _statePath, AppendLog, out err);
+                    SafeUi(delegate
+                    {
+                        RefreshAllBuiltPagesFromState();
+                        UpdateSidebarEngineStatusAsync();
+                        if (ok)
+                        {
+                            ClearConfigDirty();
+                            SetProgress(100, "已移除万象模型并释放空间，当前纯雾凇词库运行");
+                            ShowToast("已移除万象模型并部署生效", false);
+                        }
+                        else
+                        {
+                            SetProgress(0, "移除模型提示异常：" + err);
+                            ShowToast("移除模型时出现异常", true);
+                            MessageBox.Show(err, "移除万象语法模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("移除万象模型异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetProgress(0, "移除模型异常：" + ex.Message);
+                        MessageBox.Show("移除万象模型时出现异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnMigrateUserDataClick(object sender, EventArgs e)
+        {
+            if (Thread.VolatileRead(ref _busyFlag) != 0)
+            {
+                MessageBox.Show("请等待当前后台任务完成后再执行目录迁移。", ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dlg = new MigrateUserDataDialog(_state, _palette))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ExecuteMigrateUserDataAsync(dlg.TargetUserDataDir, dlg.DeleteOldAfterSuccess);
+            }
+        }
+
+        private void ExecuteMigrateUserDataAsync(string targetUserDataDir, bool deleteOldAfterSuccess)
+        {
+            if (!TryBeginBusy()) return;
+            _txtLog.Clear();
+            SetLogDrawerVisible(true);
+            SetProgress(3, "正在准备迁移词库与模型数据目录...");
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    bool ok = false;
+                    string err = "";
+
+                    if (SystemIntegration.IsAdministrator())
+                    {
+                        ok = SystemIntegration.MigrateUserDataDirectory(
+                            _state,
+                            _statePath,
+                            targetUserDataDir,
+                            deleteOldAfterSuccess,
+                            SetProgress,
+                            AppendLog,
+                            out err);
+                    }
+                    else
+                    {
+                        SetProgress(15, "正在请求管理员权限以安全切换注册表与目录权限...");
+                        AppendLog("当前以标准用户权限运行，正在通过提权任务完成迁移...");
+                        string reportFile = Path.Combine(Path.GetTempPath(), "rime-migrate-" + Guid.NewGuid().ToString("N") + ".txt");
+                        try
+                        {
+                            string elevArgs = "--migrate-userdata \"" + targetUserDataDir + "\" " +
+                                              (deleteOldAfterSuccess ? "delete" : "keep") + " \"" + reportFile + "\"";
+                            int code = ManagerProgram.RelaunchElevated(elevArgs);
+                            if (File.Exists(reportFile))
+                            {
+                                string[] lines = File.ReadAllLines(reportFile, Encoding.UTF8);
+                                for (int i = 0; i < lines.Length; i++)
+                                {
+                                    if (!string.IsNullOrWhiteSpace(lines[i]))
+                                    {
+                                        AppendLog(lines[i]);
+                                        if (lines[i].StartsWith("MIGRATE_FAIL:", StringComparison.Ordinal))
+                                        {
+                                            err = lines[i].Substring("MIGRATE_FAIL:".Length).Trim();
+                                        }
+                                    }
+                                }
+                            }
+                            ok = (code == 0);
+                            if (!ok && string.IsNullOrEmpty(err))
+                            {
+                                err = "提权迁移未完成或已取消 (exit=" + code + ")";
+                            }
+                            InstalledState reloaded = JsonHelper.LoadState(_statePath);
+                            if (reloaded != null && !string.IsNullOrEmpty(reloaded.UserDataDir))
+                            {
+                                _state.UserDataDir = reloaded.UserDataDir;
+                            }
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(reportFile)) File.Delete(reportFile); } catch { }
+                        }
+                    }
+
+                    SafeUi(delegate
+                    {
+                        RefreshAllBuiltPagesFromState();
+                        RefreshDiagRootNoteText();
+                        RefreshDiskMediaHintAsync();
+                        UpdateSidebarEngineStatusAsync();
+                        if (ok)
+                        {
+                            SetProgress(100, "词库与模型数据目录已迁移生效：" + _state.UserDataDir);
+                            ShowToast("词库数据目录迁移成功", false);
+                            MessageBox.Show(
+                                "词库与模型数据目录 (UserData) 已安全迁移并重新部署生效：\r\n" + _state.UserDataDir,
+                                "迁移成功",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            SetProgress(0, "目录迁移未完成，已自动保留或回滚原目录");
+                            ShowToast("词库目录迁移未完成", true);
+                            MessageBox.Show("词库目录迁移未完成：\r\n" + err, "迁移词库数据目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("目录迁移异常: " + ex.Message);
+                    SafeUi(delegate
+                    {
+                        SetProgress(0, "目录迁移异常：" + ex.Message);
+                        MessageBox.Show("目录迁移异常：" + ex.Message, ProductIdentity.ManagerTitleZh, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    });
+                }
+                finally
+                {
+                    EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private static void OpenFolderSafe(string dir)

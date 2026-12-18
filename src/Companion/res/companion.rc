@@ -6,13 +6,13 @@
 #define SONGYUN_VER_MAJOR 1
 #endif
 #ifndef SONGYUN_VER_MINOR
-#define SONGYUN_VER_MINOR 0
+#define SONGYUN_VER_MINOR 1
 #endif
 #ifndef SONGYUN_VER_PATCH
 #define SONGYUN_VER_PATCH 0
 #endif
 #ifndef SONGYUN_VER_STR
-#define SONGYUN_VER_STR "1.0.0"
+#define SONGYUN_VER_STR "1.1.0"
 #endif
 
 1 24 "companion.manifest"

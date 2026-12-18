@@ -51,6 +51,219 @@ namespace RimeWeaselSuite
             return nums;
         }
 
+        public const string GrammarModelFileName = "wanxiang-lts-zh-hans.gram";
+        public const long MinValidGrammarModelBytes = 10L * 1024 * 1024;
+
+        public static string GetGrammarModelPath(string userDataDir)
+        {
+            if (string.IsNullOrWhiteSpace(userDataDir)) return "";
+            return Path.Combine(userDataDir.Trim(), GrammarModelFileName);
+        }
+
+        public static long GetGrammarModelFileSize(string userDataDir)
+        {
+            try
+            {
+                string p = GetGrammarModelPath(userDataDir);
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) return 0;
+                return new FileInfo(p).Length;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        public static bool IsGrammarModelInstalled(string userDataDir)
+        {
+            return GetGrammarModelFileSize(userDataDir) >= MinValidGrammarModelBytes;
+        }
+
+        public static bool IsGrammarActiveInCompiledSchema(string userDataDir)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(userDataDir)) return false;
+                string compiled = Path.Combine(userDataDir.Trim(), "build", "rime_ice.schema.yaml");
+                if (!File.Exists(compiled)) return false;
+                string[] lines = File.ReadAllLines(compiled, Encoding.UTF8);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string trimmed = (lines[i] ?? "").Trim();
+                    if (trimmed.Length == 0 || trimmed.StartsWith("#", StringComparison.Ordinal)) continue;
+                    if (trimmed.IndexOf("wanxiang-lts-zh-hans", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool VerifyGrammarDeploymentState(InstalledState state, Action<string> log)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir)) return false;
+            string compiled = Path.Combine(state.UserDataDir, "build", "rime_ice.schema.yaml");
+            if (!File.Exists(compiled))
+            {
+                if (log != null) log("警告：部署后未找到编译产物 build\\rime_ice.schema.yaml，无法核验万象模型状态。");
+                return false;
+            }
+            bool filePresent = IsGrammarModelInstalled(state.UserDataDir);
+            bool expectedActive = state.GrammarEnabled && filePresent;
+            bool actualActive = IsGrammarActiveInCompiledSchema(state.UserDataDir);
+            if (actualActive != expectedActive)
+            {
+                if (log != null)
+                {
+                    log(string.Format("警告：万象语义模型运行态校验未匹配（期望 {0}，编译产物实际为 {1}）。",
+                        expectedActive ? "启用" : "停用",
+                        actualActive ? "启用" : "停用"));
+                }
+                return false;
+            }
+            if (log != null)
+            {
+                log(actualActive
+                    ? "已核验部署产物 (build\\rime_ice.schema.yaml)：万象 LTS 语义模型已真实加载生效。"
+                    : "已核验部署产物 (build\\rime_ice.schema.yaml)：万象语法段已移除，当前纯雾凇词库运行。");
+            }
+            return true;
+        }
+
+        private static string NormalizePathClean(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            try
+            {
+                return Path.GetFullPath(path.Trim().Trim('"')).TrimEnd('\\', '/');
+            }
+            catch
+            {
+                return (path ?? "").Trim().Trim('"').TrimEnd('\\', '/');
+            }
+        }
+
+        private static bool PathsOverlap(string a, string b)
+        {
+            string na = NormalizePathClean(a);
+            string nb = NormalizePathClean(b);
+            if (string.IsNullOrEmpty(na) || string.IsNullOrEmpty(nb)) return false;
+            return na.Equals(nb, StringComparison.OrdinalIgnoreCase) ||
+                   na.StartsWith(nb + "\\", StringComparison.OrdinalIgnoreCase) ||
+                   nb.StartsWith(na + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsCustomSplitUserData(string rootDir, string userDataDir)
+        {
+            string normUser = NormalizePathClean(userDataDir);
+            if (string.IsNullOrEmpty(normUser)) return false;
+            string normRoot = NormalizePathClean(rootDir);
+            if (string.IsNullOrEmpty(normRoot)) return true;
+            string defUser = NormalizePathClean(Path.Combine(normRoot, "UserData"));
+            if (normUser.Equals(defUser, StringComparison.OrdinalIgnoreCase)) return false;
+            if (normUser.StartsWith(normRoot + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        public static bool ValidateUserDataDir(string userDataDir, string rootDir, string syncDir, out string normalized, out string error)
+        {
+            normalized = "";
+            error = "";
+            string raw = (userDataDir ?? "").Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                error = "请指定词库与模型数据目录（UserData）。";
+                return false;
+            }
+            if (!Path.IsPathRooted(raw) || raw.Length < 3 || raw[1] != ':' || (raw[2] != '\\' && raw[2] != '/'))
+            {
+                error = "词库数据目录必须是完整的绝对路径（例如 E:\\RimeData\\UserData）。";
+                return false;
+            }
+            string full;
+            try
+            {
+                full = Path.GetFullPath(raw).TrimEnd('\\', '/');
+            }
+            catch (Exception ex)
+            {
+                error = "词库数据目录路径无效：" + ex.Message;
+                return false;
+            }
+            if (full.Length <= 2)
+            {
+                error = "不能直接将磁盘根目录设为词库数据目录，请选择或新建子文件夹（如 E:\\RimeData\\UserData）。";
+                return false;
+            }
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\', '/');
+            if (!string.IsNullOrEmpty(winDir) &&
+                (full.Equals(winDir, StringComparison.OrdinalIgnoreCase) ||
+                 full.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                error = "不能将 Windows 系统目录设为词库数据目录。";
+                return false;
+            }
+            string driveRoot = full.Substring(0, 3);
+            if (!Directory.Exists(driveRoot))
+            {
+                error = "目标磁盘驱动器不存在：" + driveRoot;
+                return false;
+            }
+
+            string normRoot = NormalizePathClean(rootDir);
+            if (!string.IsNullOrEmpty(normRoot))
+            {
+                if (full.Equals(normRoot, StringComparison.OrdinalIgnoreCase) ||
+                    normRoot.StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "词库数据目录不能与程序根目录重叠或包含程序根目录。";
+                    return false;
+                }
+                string weaselBase = Path.Combine(normRoot, "Weasel");
+                string mgrBase = Path.Combine(normRoot, "Manager");
+                if (PathsOverlap(full, weaselBase) || PathsOverlap(full, mgrBase))
+                {
+                    error = "词库数据目录不能与小狼毫或配置中心程序目录（Weasel / Manager）重叠或嵌套。";
+                    return false;
+                }
+            }
+
+            string normSync = NormalizePathClean(syncDir);
+            if (!string.IsNullOrEmpty(normSync) && PathsOverlap(full, normSync))
+            {
+                error = "词库数据目录不能与云同步目录重叠或互相嵌套。";
+                return false;
+            }
+
+            normalized = full;
+            return true;
+        }
+
+        public static void MeasureDirectoryStats(string dirPath, out int fileCount, out long totalBytes)
+        {
+            fileCount = 0;
+            totalBytes = 0;
+            if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath)) return;
+            try
+            {
+                foreach (string file in Directory.GetFiles(dirPath, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        totalBytes += new FileInfo(file).Length;
+                        fileCount++;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         public static bool ValidateInstallRoot(string rootDir, out string normalized, out string error)
         {
             normalized = "";
@@ -416,7 +629,7 @@ namespace RimeWeaselSuite
                 if (log != null) log("未找到 WeaselDeployer.exe: " + deployer);
                 return false;
             }
-            if (log != null) log("正在执行小狼毫部署编译（含词库与万象语法模型）...");
+            if (log != null) log("正在执行小狼毫部署编译（清理缓存并应用最新词库/模型配置）...");
             int code = RunCommandHidden(deployer, "/deploy", 120000, resolved);
             if (log != null) log("部署完成，退出码: " + code);
             EnsureWeaselServerRunning(resolved);
@@ -597,10 +810,40 @@ namespace RimeWeaselSuite
 
         public static string BuildScheduledTaskTriggerXml(bool weekly, string triggerTimeHHmm)
         {
-            if (weekly)
+            return BuildScheduledTaskTriggerXml(
+                weekly ? "weekly" : "daily",
+                0,
+                1,
+                4,
+                string.IsNullOrWhiteSpace(triggerTimeHHmm) ? (weekly ? "12:30" : "21:00") : triggerTimeHHmm);
+        }
+
+        public static string BuildScheduledTaskTriggerXml(string freq, int dayOfWeek, int dayOfMonth, int intervalHours, string triggerTimeHHmm)
+        {
+            string f = (freq ?? "").Trim().ToLowerInvariant();
+            if (f == "hourly")
+            {
+                int safeH = InstalledState.SanitizeSyncIntervalHours(intervalHours);
+                return "<CalendarTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary>" +
+                    "<Repetition><Interval>PT" + safeH + "H</Interval><Duration>P1D</Duration><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>" +
+                    "<Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>";
+            }
+            if (f == "weekly")
             {
                 string t = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "12:30");
-                return "<CalendarTrigger><StartBoundary>2026-01-04T" + t + ":00</StartBoundary><Enabled>true</Enabled><ScheduleByWeek><DaysOfWeek><Sunday /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>";
+                string[] dayTags = new string[] { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+                string dayTag = dayTags[InstalledState.SanitizeDayOfWeek(dayOfWeek)];
+                return "<CalendarTrigger><StartBoundary>2026-01-04T" + t + ":00</StartBoundary><Enabled>true</Enabled>" +
+                    "<ScheduleByWeek><DaysOfWeek><" + dayTag + " /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>";
+            }
+            if (f == "monthly")
+            {
+                string t = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "12:30");
+                int safeDom = InstalledState.SanitizeDayOfMonth(dayOfMonth);
+                return "<CalendarTrigger><StartBoundary>2026-01-01T" + t + ":00</StartBoundary><Enabled>true</Enabled>" +
+                    "<ScheduleByMonth><DaysOfMonth><Day>" + safeDom + "</Day></DaysOfMonth>" +
+                    "<Months><January /><February /><March /><April /><May /><June /><July /><August /><September /><October /><November /><December /></Months>" +
+                    "</ScheduleByMonth></CalendarTrigger>";
             }
             string dailyTime = InstalledState.SanitizeTimeHHmm(triggerTimeHHmm, "21:00");
             return "<CalendarTrigger><StartBoundary>2026-01-01T" + dailyTime + ":00</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>";
@@ -612,6 +855,11 @@ namespace RimeWeaselSuite
         }
 
         public static bool SetScheduledTask(string taskName, string exePath, string args, bool weekly, bool enabled, string triggerTimeHHmm, Action<string> log)
+        {
+            return SetScheduledTask(taskName, exePath, args, enabled, weekly ? "weekly" : "daily", 0, 1, 4, triggerTimeHHmm, log);
+        }
+
+        public static bool SetScheduledTask(string taskName, string exePath, string args, bool enabled, string freq, int dayOfWeek, int dayOfMonth, int intervalHours, string triggerTimeHHmm, Action<string> log)
         {
             if (!enabled)
             {
@@ -630,7 +878,7 @@ namespace RimeWeaselSuite
                 return delCode == 0;
             }
 
-            string triggerXml = BuildScheduledTaskTriggerXml(weekly, triggerTimeHHmm);
+            string triggerXml = BuildScheduledTaskTriggerXml(freq, dayOfWeek, dayOfMonth, intervalHours, triggerTimeHHmm);
 
             string escapedExe = System.Security.SecurityElement.Escape(exePath);
             string escapedArgs = System.Security.SecurityElement.Escape(args ?? "");
@@ -676,23 +924,41 @@ namespace RimeWeaselSuite
 
         public static bool ConfigureWindowsDefenderExclusions(string rootDir, bool add, Action<string> log)
         {
+            return ConfigureWindowsDefenderExclusions(rootDir, null, add, log);
+        }
+
+        public static bool ConfigureWindowsDefenderExclusions(string rootDir, string userDataDir, bool add, Action<string> log)
+        {
             try
             {
                 if (!IsAdministrator()) return false;
-                string cleanRoot = (rootDir ?? "").Trim().TrimEnd('\\');
-                if (string.IsNullOrEmpty(cleanRoot) || !Path.IsPathRooted(cleanRoot)) return false;
-                string psQuotedRoot = cleanRoot.Replace("'", "''");
+                string cleanRoot = NormalizePathClean(rootDir);
+                string cleanUser = NormalizePathClean(userDataDir);
+                var paths = new List<string>();
+                if (!string.IsNullOrEmpty(cleanRoot) && Path.IsPathRooted(cleanRoot)) paths.Add(cleanRoot);
+                if (!string.IsNullOrEmpty(cleanUser) && Path.IsPathRooted(cleanUser) &&
+                    !cleanUser.Equals(cleanRoot, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrEmpty(cleanRoot) || !cleanUser.StartsWith(cleanRoot + "\\", StringComparison.OrdinalIgnoreCase)))
+                {
+                    paths.Add(cleanUser);
+                }
+                if (paths.Count == 0) return false;
+
                 string cmdName = add ? "Add-MpPreference" : "Remove-MpPreference";
                 string errAction = add ? "Stop" : "SilentlyContinue";
-                string psScript =
-                    "$ErrorActionPreference='SilentlyContinue'; " +
-                    "$cmd = Get-Command " + cmdName + " -ErrorAction SilentlyContinue; " +
-                    "$svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue; " +
-                    "if (-not $cmd -or -not $svc -or $svc.Status -ne 'Running') { exit 2 }; " +
-                    cmdName + " -ExclusionPath '" + psQuotedRoot + "' -ErrorAction " + errAction + "; " +
-                    cmdName + " -ExclusionProcess 'WeaselServer.exe' -ErrorAction " + errAction + "; " +
-                    "exit 0";
-                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+                var psCmds = new StringBuilder();
+                psCmds.Append("$ErrorActionPreference='SilentlyContinue'; ");
+                psCmds.Append("$cmd = Get-Command " + cmdName + " -ErrorAction SilentlyContinue; ");
+                psCmds.Append("$svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue; ");
+                psCmds.Append("if (-not $cmd -or -not $svc -or $svc.Status -ne 'Running') { exit 2 }; ");
+                for (int i = 0; i < paths.Count; i++)
+                {
+                    string q = paths[i].Replace("'", "''");
+                    psCmds.Append(cmdName + " -ExclusionPath '" + q + "' -ErrorAction " + errAction + "; ");
+                }
+                psCmds.Append(cmdName + " -ExclusionProcess 'WeaselServer.exe' -ErrorAction " + errAction + "; exit 0");
+
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psCmds.ToString()));
                 int code = RunCommandHidden(
                     "powershell.exe",
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded,
@@ -700,11 +966,12 @@ namespace RimeWeaselSuite
                     Path.GetTempPath());
                 if (log != null)
                 {
+                    string summaryPaths = string.Join("、", paths.ToArray());
                     if (code == 0)
                     {
                         log(add
-                            ? ("已将 Rime 目录与 WeaselServer.exe 加入 Windows Defender 白名单: " + cleanRoot)
-                            : ("已清理 Windows Defender 白名单排除项: " + cleanRoot));
+                            ? ("已将 Rime 目录与 WeaselServer.exe 加入 Windows Defender 白名单: " + summaryPaths)
+                            : ("已清理 Windows Defender 白名单排除项: " + summaryPaths));
                     }
                     else if (code == 2)
                     {
@@ -722,6 +989,36 @@ namespace RimeWeaselSuite
             catch (Exception ex)
             {
                 if (log != null) log("Windows Defender 白名单步骤已跳过: " + ex.Message);
+                return false;
+            }
+        }
+
+        public static bool ConfigureSingleDefenderPathExclusion(string dirPath, bool add, Action<string> log)
+        {
+            try
+            {
+                if (!IsAdministrator()) return false;
+                string cleanDir = NormalizePathClean(dirPath);
+                if (string.IsNullOrEmpty(cleanDir) || !Path.IsPathRooted(cleanDir)) return false;
+                string cmdName = add ? "Add-MpPreference" : "Remove-MpPreference";
+                string errAction = add ? "Stop" : "SilentlyContinue";
+                string q = cleanDir.Replace("'", "''");
+                string psScript =
+                    "$ErrorActionPreference='SilentlyContinue'; " +
+                    "$cmd = Get-Command " + cmdName + " -ErrorAction SilentlyContinue; " +
+                    "$svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue; " +
+                    "if (-not $cmd -or -not $svc -or $svc.Status -ne 'Running') { exit 2 }; " +
+                    cmdName + " -ExclusionPath '" + q + "' -ErrorAction " + errAction + "; exit 0";
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+                int code = RunCommandHidden("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded, 12000, Path.GetTempPath());
+                if (code == 0 && log != null)
+                {
+                    log((add ? "已添加 Windows Defender 数据目录白名单: " : "已移除旧数据目录 Defender 白名单: ") + cleanDir);
+                }
+                return code == 0 || code == 2;
+            }
+            catch
+            {
                 return false;
             }
         }
@@ -1055,7 +1352,7 @@ namespace RimeWeaselSuite
             RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskAutoUpdateName + "\" /F", 8000, Path.GetTempPath());
             RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskAutoSyncName + "\" /F", 8000, Path.GetTempPath());
             RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskWarmupName + "\" /F", 8000, Path.GetTempPath());
-            ConfigureWindowsDefenderExclusions(state.RootDir, false, log);
+            ConfigureWindowsDefenderExclusions(state.RootDir, state.UserDataDir, false, log);
             log("已移除自动更新、自动同步与开机预热计划任务。");
 
             // 4. Run Weasel official uninstaller synchronously (/S _?=...) to cleanly unregister Windows TSF IME
@@ -1263,6 +1560,256 @@ namespace RimeWeaselSuite
             catch (Exception ex)
             {
                 if (log != null) log("清理管理目录时提示: " + ex.Message);
+            }
+        }
+
+        public static bool MigrateUserDataDirectory(
+            InstalledState state,
+            string statePath,
+            string targetUserDataDir,
+            bool deleteOldAfterSuccess,
+            Action<int, string> progress,
+            Action<string> log,
+            out string error)
+        {
+            error = "";
+            if (progress == null) progress = delegate { };
+            if (log == null) log = delegate { };
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir))
+            {
+                error = "当前安装状态无效，缺少原词库数据目录信息。";
+                return false;
+            }
+
+            string oldDir = NormalizePathClean(state.UserDataDir);
+            if (!Directory.Exists(oldDir))
+            {
+                error = "原词库数据目录不存在：" + oldDir;
+                return false;
+            }
+
+            string normTarget;
+            if (!ValidateUserDataDir(targetUserDataDir, state.RootDir, state.SyncDir, out normTarget, out error))
+            {
+                return false;
+            }
+            if (PathsOverlap(normTarget, oldDir))
+            {
+                error = "目标目录不能与当前词库目录相同或互相嵌套。";
+                return false;
+            }
+            if (Directory.Exists(normTarget) && Directory.GetFileSystemEntries(normTarget).Length > 0)
+            {
+                error = "目标目录非空，请选择空文件夹或新建子目录以避免覆盖无关文件。";
+                return false;
+            }
+
+            progress(4, "正在统计原词库数据体积并检查磁盘空间...");
+            int srcFiles;
+            long srcBytes;
+            MeasureDirectoryStats(oldDir, out srcFiles, out srcBytes);
+            try
+            {
+                var drive = new DriveInfo(normTarget.Substring(0, 3));
+                long needBytes = srcBytes + 64L * 1024 * 1024;
+                if (drive.AvailableFreeSpace < needBytes)
+                {
+                    error = string.Format("目标磁盘 {0} 可用空间不足（需要至少 {1:F1} MB，可用 {2:F1} MB）。",
+                        drive.Name, needBytes / 1048576.0, drive.AvailableFreeSpace / 1048576.0);
+                    return false;
+                }
+            }
+            catch { }
+
+            log(string.Format("准备迁移 UserData（共 {0} 个文件，{1:F1} MB）：{2} -> {3}",
+                srcFiles, srcBytes / 1048576.0, oldDir, normTarget));
+
+            bool targetExisted = Directory.Exists(normTarget);
+            bool weaselStopped = false;
+            bool switchedPointers = false;
+            string actualWeaselDir = ResolveWeaselDir(state.WeaselDir, state.RootDir);
+            string weaselSetup = Path.Combine(actualWeaselDir, "WeaselSetup.exe");
+
+            try
+            {
+                progress(10, "正在停止小狼毫服务以确保用户词库安全落盘...");
+                StopWeasel(actualWeaselDir, log);
+                weaselStopped = true;
+
+                string[] allDirs = Directory.GetDirectories(oldDir, "*", SearchOption.AllDirectories);
+                string[] allFiles = Directory.GetFiles(oldDir, "*", SearchOption.AllDirectories);
+                srcFiles = allFiles.Length;
+                long exactTotalBytes = 0;
+                for (int i = 0; i < allFiles.Length; i++)
+                {
+                    exactTotalBytes += new FileInfo(allFiles[i]).Length;
+                }
+
+                Directory.CreateDirectory(normTarget);
+                for (int d = 0; d < allDirs.Length; d++)
+                {
+                    string relD = allDirs[d].Substring(oldDir.Length).TrimStart('\\', '/');
+                    if (!string.IsNullOrEmpty(relD))
+                    {
+                        Directory.CreateDirectory(Path.Combine(normTarget, relD));
+                    }
+                }
+
+                long copiedBytes = 0;
+                for (int i = 0; i < allFiles.Length; i++)
+                {
+                    string srcFile = allFiles[i];
+                    string relFile = srcFile.Substring(oldDir.Length).TrimStart('\\', '/');
+                    string dstFile = Path.Combine(normTarget, relFile);
+                    string dstParent = Path.GetDirectoryName(dstFile);
+                    if (!string.IsNullOrEmpty(dstParent) && !Directory.Exists(dstParent))
+                    {
+                        Directory.CreateDirectory(dstParent);
+                    }
+                    File.Copy(srcFile, dstFile, true);
+                    copiedBytes += new FileInfo(srcFile).Length;
+                    if (i % 12 == 0 || i == allFiles.Length - 1)
+                    {
+                        int pct = exactTotalBytes > 0
+                            ? (15 + (int)(48.0 * copiedBytes / exactTotalBytes))
+                            : (15 + (int)(48.0 * (i + 1) / Math.Max(1, allFiles.Length)));
+                        progress(Math.Min(63, pct), string.Format("正在复制词库与模型文件... {0}/{1} ({2:F1}/{3:F1} MB)",
+                            i + 1, allFiles.Length, copiedBytes / 1048576.0, exactTotalBytes / 1048576.0));
+                    }
+                }
+
+                progress(66, "正在逐文件核验迁移完整性...");
+                long verifiedBytes = 0;
+                for (int i = 0; i < allFiles.Length; i++)
+                {
+                    string srcFile = allFiles[i];
+                    string relFile = srcFile.Substring(oldDir.Length).TrimStart('\\', '/');
+                    string dstFile = Path.Combine(normTarget, relFile);
+                    if (!File.Exists(dstFile))
+                    {
+                        throw new IOException("目标文件缺失：" + relFile);
+                    }
+                    long sLen = new FileInfo(srcFile).Length;
+                    long dLen = new FileInfo(dstFile).Length;
+                    if (sLen != dLen)
+                    {
+                        throw new IOException(string.Format("文件长度不一致 ({0}: 原 {1} B, 新 {2} B)", relFile, sLen, dLen));
+                    }
+                    verifiedBytes += dLen;
+                }
+                if (verifiedBytes != exactTotalBytes)
+                {
+                    throw new IOException("总字节校验不一致。");
+                }
+                log(string.Format("迁移文件校验通过：{0} 个文件，{1:F1} MB 完整无损。", allFiles.Length, verifiedBytes / 1048576.0));
+
+                progress(74, "正在配置目录权限与系统注册表指针...");
+                if (IsAdministrator())
+                {
+                    GrantUserWritePermissions(normTarget, log);
+                }
+
+                if (File.Exists(weaselSetup))
+                {
+                    RunCommandHidden(weaselSetup, "/userdir:" + normTarget, 15000, actualWeaselDir);
+                }
+                SetRimeUserDirRegistry(normTarget);
+                state.UserDataDir = normTarget;
+                if (!string.IsNullOrWhiteSpace(statePath))
+                {
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                }
+                switchedPointers = true;
+
+                if (IsCustomSplitUserData(state.RootDir, normTarget))
+                {
+                    ConfigureSingleDefenderPathExclusion(normTarget, true, log);
+                }
+                if (IsCustomSplitUserData(state.RootDir, oldDir))
+                {
+                    ConfigureSingleDefenderPathExclusion(oldDir, false, log);
+                }
+                SignalNamedEvent(CompanionReloadEventName);
+
+                progress(84, "正在新目录部署编译并重启小狼毫服务...");
+                bool deployed = DeployWeasel(actualWeaselDir, state.RootDir, state.HighPriorityServer, log);
+                if (!deployed)
+                {
+                    throw new InvalidOperationException("新数据目录部署编译失败，已触发自动安全回滚。");
+                }
+                RestartWeaselServer(actualWeaselDir, state.RootDir, state.HighPriorityServer, log);
+                if (state.WarmupCache)
+                {
+                    double mb, sec;
+                    WarmupRimeCache(state, log, out mb, out sec);
+                }
+                VerifyGrammarDeploymentState(state, log);
+                weaselStopped = false;
+
+                if (deleteOldAfterSuccess)
+                {
+                    progress(95, "正在清理原词库数据目录...");
+                    DeleteDirectoryForce(oldDir);
+                    if (Directory.Exists(oldDir))
+                    {
+                        log("提示：原目录部分文件仍被其他进程占用，可稍后手动清理：" + oldDir);
+                    }
+                    else
+                    {
+                        log("已清理原词库数据目录：" + oldDir);
+                    }
+                }
+                else
+                {
+                    log("已按设置保留原词库数据目录作为备份：" + oldDir);
+                }
+
+                progress(100, "词库数据目录迁移完成");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                log("迁移过程异常：" + ex.Message);
+
+                if (switchedPointers)
+                {
+                    try
+                    {
+                        log("正在恢复原目录注册表与配置状态...");
+                        if (File.Exists(weaselSetup))
+                        {
+                            RunCommandHidden(weaselSetup, "/userdir:" + oldDir, 15000, actualWeaselDir);
+                        }
+                        SetRimeUserDirRegistry(oldDir);
+                        state.UserDataDir = oldDir;
+                        if (!string.IsNullOrWhiteSpace(statePath))
+                        {
+                            JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                        }
+                        if (IsCustomSplitUserData(state.RootDir, oldDir))
+                        {
+                            ConfigureSingleDefenderPathExclusion(oldDir, true, null);
+                        }
+                        if (IsCustomSplitUserData(state.RootDir, normTarget))
+                        {
+                            ConfigureSingleDefenderPathExclusion(normTarget, false, null);
+                        }
+                        SignalNamedEvent(CompanionReloadEventName);
+                    }
+                    catch { }
+                }
+
+                if (!targetExisted && Directory.Exists(normTarget))
+                {
+                    try { DeleteDirectoryForce(normTarget); } catch { }
+                }
+
+                if (weaselStopped || switchedPointers)
+                {
+                    try { RestartWeaselServer(actualWeaselDir, state.RootDir, state.HighPriorityServer, log); } catch { }
+                }
+                return false;
             }
         }
 

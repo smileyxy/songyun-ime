@@ -253,6 +253,13 @@ namespace RimeWeaselSuite
                     if (string.IsNullOrEmpty(state.InstallationId))
                         state.InstallationId = InstalledState.MakeSafeInstallationId(Environment.MachineName);
                     state.SyncMode = InstalledState.SanitizeSyncMode(state.SyncMode, state.SyncDir);
+                    state.AutoUpdateFreq = InstalledState.SanitizeUpdateFreq(state.AutoUpdateFreq);
+                    state.AutoUpdateDayOfWeek = InstalledState.SanitizeDayOfWeek(state.AutoUpdateDayOfWeek);
+                    state.AutoUpdateDayOfMonth = InstalledState.SanitizeDayOfMonth(state.AutoUpdateDayOfMonth);
+                    state.AutoUpdateTime = InstalledState.SanitizeTimeHHmm(state.AutoUpdateTime, "12:30");
+                    state.AutoSyncFreq = InstalledState.SanitizeSyncFreq(state.AutoSyncFreq);
+                    state.AutoSyncIntervalHours = InstalledState.SanitizeSyncIntervalHours(state.AutoSyncIntervalHours);
+                    state.AutoSyncDayOfWeek = InstalledState.SanitizeDayOfWeek(state.AutoSyncDayOfWeek);
                     state.AutoSyncTime = InstalledState.SanitizeTimeHHmm(state.AutoSyncTime, "21:00");
                     state.WebDavPreset = InstalledState.SanitizeWebDavPreset(state.WebDavPreset);
                     state.UiThemeMode = InstalledState.SanitizeUiThemeMode(state.UiThemeMode);

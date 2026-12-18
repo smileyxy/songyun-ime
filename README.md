@@ -8,7 +8,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-0F7A52.svg)](LICENSE)
 [![Platform: Windows 10 / 11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-007AFF.svg)](https://github.com/smileyxy/songyun-ime/releases)
-[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-191C1A.svg)](https://github.com/smileyxy/songyun-ime/releases/tag/v1.0.0)
+[![Release: v1.1.0](https://img.shields.io/badge/Release-v1.1.0-191C1A.svg)](https://github.com/smileyxy/songyun-ime/releases/tag/v1.1.0)
 [![Telemetry: Zero](https://img.shields.io/badge/Telemetry-Zero-16A36A.svg)](#隐私与网络透明声明)
 
 [下载安装包](https://github.com/smileyxy/songyun-ime/releases) · [功能亮点](#核心特性) · [安全校验](#下载安装与完整性校验) · [源码构建](#从源码构建与自动化自检) · [开源协议与致谢](#开源协议与上游致谢)
@@ -28,7 +28,7 @@
 | 维度 | 官方小狼毫 (Weasel) | 纯手工配雾凇拼音 | **松韵输入套件 (SongYun)** |
 | --- | --- | --- | --- |
 | **开箱即用词库与语法** | 基础朙月拼音，需手动扩充 | 需自行克隆与裁剪 | **雾凇全拼 + 万象 LTS 语法模型一步到位** |
-| **安装与权限隔离** | 默认落盘系统目录 | 需手动设置 `RimeUserDir` | **统一收拢至独立目录（如 `D:\Program Files\Rime\`），自动配权** |
+| **安装与权限隔离** | 默认落盘系统目录 | 需手动设置 `RimeUserDir` | **支持安装目录与 `UserData` 词库两级拆分及一键无损迁移，自动配权** |
 | **外观与交互调优** | 手写 `weasel.custom.yaml` | 手写大量配色/边距参数 | **7 套现代皮肤 + 实时预览（字号/圆角/阴影/柔光悬停/边距）** |
 | **性能与响应调优** | 默认调度 | 自行排查卡顿与词库体积 | **4 档性能预设 + Lua 快速短语前导过滤 + 内存预热与服务提权** |
 | **快捷短语与助手** | 手工编辑制表符文本 | 无桌面集成 | **可视化短语编辑器（防 Tab 误配）+ C++17 Direct2D 快捷助手 (`Ctrl+Alt+R`)** |
@@ -40,8 +40,8 @@
 
 ### 1. 极简一键安装向导（在线轻量版 / 离线完整版双形态）
 - 同一套工程编译产出 **在线安装版（约 15 MB）** 与 **离线完整版（约 408 MB）**。
-- 安装前即可实时切换初始候选栏皮肤、配置桌面助手形态（托盘与热键 / 桌面萌宠 / 零后台模式）与多端同步路径。
-- 覆盖安装自动识别并保留个人 `state.json`、`custom_phrase.txt` 与用户词库（`*.userdb`）。
+- 安装前即可实时切换初始候选栏皮肤、按需勾选是否预装 **万象 LTS 语法模型**、单独指定 `UserData` 个人词库路径，并配置桌面助手形态（托盘与热键 / 桌面萌宠 / 零后台模式）与多端同步路径。
+- 覆盖安装自动识别并保留个人 `state.json`、`custom_phrase.txt` 与用户词库（`*.userdb`）；安装后可在配置中心按需补装/移除语法模型或无损迁移词库目录。
 
 <div align="center">
 <img src="docs/images/installer-preview.png" alt="松韵输入套件安装向导" width="680" />
@@ -77,7 +77,7 @@
 
 ### 6. 多端词库同步与便携备份
 - 自动检测并支持 **iCloud Drive（适配 iOS 紫毫 / iRime 等移动端目录结构）**、OneDrive、Google 云盘、阿里云盘与任意本地同步目录。
-- 原生支持 **WebDAV 同步**（内置坚果云、Alist、Nextcloud / NAS 预设模板，凭据经本机 Windows DPAPI `CurrentUser` 加密存储）。
+- 原生支持 **WebDAV 同步**（内置坚果云、Alist、Nextcloud / NAS 预设模板，凭据经本机 Windows DPAPI `CurrentUser` 加密存储），并支持 **按小时间隔 / 每天 / 每周** 自定义定时自动同步。
 - 支持导出**脱敏便携配置备份**（自动剔除 WebDAV 密码与本机绝对路径），换机一键还原。
 
 <div align="center">
@@ -92,15 +92,15 @@
 
 | 安装包文件名 | 适用场景 | 体积 | 说明 |
 | --- | --- | --- | --- |
-| `SongYun-Setup-Online-v1.0.0.exe` | 常规联网环境（推荐） | ~15 MB | 仅内置配置中心与桌面助手，安装时自动拉取最新小狼毫、雾凇词库与万象模型并校验 SHA256 |
-| `SongYun-Setup-Offline-v1.0.0.exe` | 离线/内网/快速重复部署 | ~408 MB | 内置完整小狼毫安装器、裁剪后雾凇运行时与万象 LTS 模型，断网即可完成全量部署 |
-| `SongYun-Package-v1.0.0.zip` | 归档与源码复用 | ~414 MB | 包含离线安装包、校验清单、使用说明、协议文件、构建脚本与完整源码 |
+| `SongYun-Setup-Online-v1.1.0.exe` | 常规联网环境（推荐） | ~15 MB | 仅内置配置中心与桌面助手，安装时自动拉取最新小狼毫、雾凇词库与可选万象模型并校验 SHA256 |
+| `SongYun-Setup-Offline-v1.1.0.exe` | 离线/内网/快速重复部署 | ~408 MB | 内置完整小狼毫安装器、裁剪后雾凇运行时与万象 LTS 模型，断网即可完成全量部署 |
+| `SongYun-Package-v1.1.0.zip` | 归档与源码复用 | ~414 MB | 包含离线安装包、校验清单、使用说明、协议文件、构建脚本与完整源码 |
 
 ### 静默安装参数
 
 ```powershell
 # 静默安装到指定目录（/D= 必须为最后一个参数且路径不要带引号）
-.\SongYun-Setup-Offline-v1.0.0.exe /S /D=D:\Program Files\Rime
+.\SongYun-Setup-Offline-v1.1.0.exe /S /D=D:\Program Files\Rime
 ```
 
 ### 关于 Windows SmartScreen 与哈希校验
@@ -108,7 +108,7 @@
 由于本开源项目暂未使用付费商业 EV 代码签名证书，首次运行可执行文件时 Windows Defender SmartScreen 可能弹出「未知发布者」提示。建议在运行前通过 PowerShell 核对发行页发布的 `SHA256SUMS.txt`：
 
 ```powershell
-Get-FileHash .\SongYun-Setup-Online-v1.0.0.exe -Algorithm SHA256
+Get-FileHash .\SongYun-Setup-Online-v1.1.0.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -124,7 +124,7 @@ Get-Content .\SHA256SUMS.txt
 
 | 目标域名 | 触发时机 | 用途 |
 | --- | --- | --- |
-| `api.github.com` | 主动点击检查更新 / 周日定时更新 / 在线安装 | 查询 `rime/weasel`、`iDvel/rime-ice`、`amzxyz/rime-wanxiang-data` 与 `smileyxy/songyun-ime` 最新版本元数据及文件摘要 |
+| `api.github.com` | 主动点击检查更新 / 自定义定时更新 / 在线安装 | 查询 `rime/weasel`、`iDvel/rime-ice`、`amzxyz/rime-wanxiang-data` 与 `smileyxy/songyun-ime` 最新版本元数据及文件摘要 |
 | `github.com` / `objects.githubusercontent.com` | 安装或更新组件时 | 下载官方 Release 安装包、雾凇词库归档与万象语法模型 |
 | `ghfast.top` / `gh-proxy.com`（可选） | 在下载线路选择「自动优选」且直连 GitHub 受阻时 | 备用加速代理；可在配置中心随时切换为「官方直连」或自定义镜像 |
 | 用户自行配置的 WebDAV 地址 | 仅当用户手动启用 WebDAV 同步时 | 同步用户 `*.userdb.txt` 个人词库快照（密码经 Windows DPAPI 加密存储在本地 `state.json`） |
@@ -166,8 +166,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-repo-hygiene.ps1
 .\build\RimeManager.exe --self-test selftest.txt
 
 # 3. 安装包内嵌 Payload 与 YAML 生成校验（零系统修改）
-.\dist\SongYun-Setup-Online-v1.0.0.exe --verify-payload verify-online.txt
-.\dist\SongYun-Setup-Offline-v1.0.0.exe --verify-payload verify-offline.txt
+.\dist\SongYun-Setup-Online-v1.1.0.exe --verify-payload verify-online.txt
+.\dist\SongYun-Setup-Offline-v1.1.0.exe --verify-payload verify-offline.txt
 ```
 
 ---

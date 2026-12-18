@@ -425,77 +425,128 @@ namespace RimeWeaselSuite
             {
                 HeaderTitle = "定时静默同步与状态总览",
                 Location = new Point(20, 590),
-                Size = new Size(666, 174)
+                Size = new Size(666, 206)
+            };
+
+            _lblDailySyncTitle = new Label
+            {
+                Text = "定时自动静默同步",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+
+            _lblDailySyncSub = new Label
+            {
+                Text = "开启后按计划后台合并各端词库；断网自动跳过，关机错过将在下次开机自动补跑",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
             };
 
             _chkDailySync = new ModernToggle
             {
-                Location = new Point(16, 48),
+                Location = new Point(610, 51),
                 Size = new Size(40, 22),
                 Checked = _state.AutoSyncDaily
             };
             _chkDailySync.CheckedChanged += delegate { UpdateSyncModeUi(); };
 
-            var lblDailyText = new Label
+            _lblSyncSchedCap = new Label
             {
-                Text = "每日自动静默同步，时间：",
-                Location = new Point(64, 48),
-                Size = new Size(176, 22),
+                Text = "计划：",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Regular),
+                AutoEllipsis = false,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Cursor = Cursors.Hand,
                 BackColor = Color.Transparent
             };
-            lblDailyText.Click += delegate
+
+            _cmbSyncFreq = new ModernSelect
             {
-                if (_chkDailySync.Enabled) _chkDailySync.Checked = !_chkDailySync.Checked;
+                Size = new Size(116, 28)
+            };
+            _cmbSyncFreq.AddRange(new object[] { "按小时间隔", "每天", "每周" });
+            _cmbSyncFreq.SelectedIndexChanged += delegate
+            {
+                if (_suppressSyncEvents) return;
+                UpdateSyncModeUi();
+            };
+
+            _cmbSyncInterval = new ModernSelect
+            {
+                Size = new Size(108, 28)
+            };
+            _cmbSyncInterval.AddRange(new object[] { "每 1 小时", "每 2 小时", "每 4 小时", "每 6 小时", "每 12 小时" });
+            _cmbSyncInterval.SelectedIndexChanged += delegate
+            {
+                if (_suppressSyncEvents) return;
+                UpdateSyncSummaryLabel();
+            };
+
+            _cmbSyncWeekday = new ModernSelect
+            {
+                Size = new Size(84, 28)
+            };
+            _cmbSyncWeekday.AddRange(WeekdayLabelsZh);
+            _cmbSyncWeekday.SelectedIndexChanged += delegate
+            {
+                if (_suppressSyncEvents) return;
+                UpdateSyncSummaryLabel();
             };
 
             _dtpSyncTime = new ModernTimePicker
             {
-                Location = new Point(244, 44),
-                Size = new Size(92, 30),
+                Location = new Point(244, 88),
+                Size = new Size(92, 28),
                 TimeHHmm = InstalledState.SanitizeTimeHHmm(_state.AutoSyncTime, "21:00")
             };
+            _toolTip.SetToolTip(_dtpSyncTime, "点击时/分直接键盘输入数字（如 2100），也可使用滚轮或上下键微调");
             _dtpSyncTime.TimeChanged += delegate { UpdateSyncSummaryLabel(); };
 
             _lblSyncTimeTip = new Label
             {
-                Text = "（断网自动跳过；若该时刻关机，下次开机自动补跑）",
+                Text = "修改后请点击底部保存按钮生效",
                 Tag = "muted",
-                Location = new Point(344, 48),
-                Size = new Size(306, 22),
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _toolTip.SetToolTip(_lblSyncTimeTip, _lblSyncTimeTip.Text);
 
+            _syncSchedDiv1 = new Panel
+            {
+                Tag = "hairline",
+                Size = new Size(634, 1)
+            };
+
             _lblSyncStatus = new Label
             {
-                Location = new Point(16, 88),
+                Location = new Point(16, 134),
                 Size = new Size(634, 22),
                 AutoEllipsis = true,
                 Text = string.IsNullOrEmpty(_state.LastSyncUtc) ? "尚未执行过同步" : "上次同步：" + FormatLocalTime(_state.LastSyncUtc),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _toolTip.SetToolTip(_lblSyncStatus, _lblSyncStatus.Text);
 
             _lblSyncSummary = new Label
             {
-                Location = new Point(16, 114),
-                Size = new Size(634, 48),
+                Location = new Point(16, 160),
+                Size = new Size(634, 40),
                 Tag = "muted",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
             _cardSyncSchedule.Controls.AddRange(new Control[]
             {
-                _chkDailySync, lblDailyText, _dtpSyncTime, _lblSyncTimeTip, _lblSyncStatus, _lblSyncSummary
+                _lblDailySyncTitle, _lblDailySyncSub, _chkDailySync,
+                _lblSyncSchedCap, _cmbSyncFreq, _cmbSyncInterval, _cmbSyncWeekday, _dtpSyncTime, _lblSyncTimeTip,
+                _syncSchedDiv1, _lblSyncStatus, _lblSyncSummary
             });
-            _cardSyncSchedule.AddDividerAfter(_dtpSyncTime);
 
             page.Controls.AddRange(new Control[]
             {
@@ -527,6 +578,16 @@ namespace RimeWeaselSuite
                 _webDavDecryptFailed = !decOk && !string.IsNullOrEmpty(_state.WebDavPasswordEncrypted);
                 _chkWebDavInsecure.Checked = _state.WebDavAllowInsecureCert;
 
+                string syncFreq = InstalledState.SanitizeSyncFreq(_state.AutoSyncFreq);
+                int fIdx = Array.IndexOf(SyncFreqKeys, syncFreq);
+                if (_cmbSyncFreq != null) _cmbSyncFreq.SelectedIndex = fIdx >= 0 ? fIdx : 1;
+
+                int syncHours = InstalledState.SanitizeSyncIntervalHours(_state.AutoSyncIntervalHours);
+                int hIdx = Array.IndexOf(SyncIntervalHourValues, syncHours);
+                if (_cmbSyncInterval != null) _cmbSyncInterval.SelectedIndex = hIdx >= 0 ? hIdx : 2;
+
+                if (_cmbSyncWeekday != null) _cmbSyncWeekday.SelectedIndex = InstalledState.SanitizeDayOfWeek(_state.AutoSyncDayOfWeek);
+
                 _dtpSyncTime.TimeHHmm = InstalledState.SanitizeTimeHHmm(_state.AutoSyncTime, "21:00");
                 _chkDailySync.Checked = _state.AutoSyncDaily && (mode != "local");
 
@@ -538,6 +599,18 @@ namespace RimeWeaselSuite
             {
                 _suppressSyncEvents = false;
             }
+        }
+
+        private void GetSelectedSyncSchedule(out string freq, out int intervalHours, out int dayOfWeek, out string timeHHmm)
+        {
+            int fIdx = _cmbSyncFreq != null ? _cmbSyncFreq.SelectedIndex : 1;
+            freq = (fIdx >= 0 && fIdx < SyncFreqKeys.Length) ? SyncFreqKeys[fIdx] : "daily";
+            int hIdx = _cmbSyncInterval != null ? _cmbSyncInterval.SelectedIndex : 2;
+            intervalHours = (hIdx >= 0 && hIdx < SyncIntervalHourValues.Length) ? SyncIntervalHourValues[hIdx] : 4;
+            dayOfWeek = (_cmbSyncWeekday != null && _cmbSyncWeekday.SelectedIndex >= 0)
+                ? InstalledState.SanitizeDayOfWeek(_cmbSyncWeekday.SelectedIndex)
+                : 0;
+            timeHHmm = InstalledState.SanitizeTimeHHmm(_dtpSyncTime != null ? _dtpSyncTime.TimeHHmm : "21:00", "21:00");
         }
 
         private string GetSelectedSyncMode()
@@ -640,15 +713,37 @@ namespace RimeWeaselSuite
 
             bool isLocal = (mode == "local");
             bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
+            bool syncOn = (_chkDailySync != null && _chkDailySync.Checked);
+            bool schedEnabled = notBusy && !isLocal && syncOn;
+            string freq;
+            int intervalHours, dow;
+            string timeHHmm;
+            GetSelectedSyncSchedule(out freq, out intervalHours, out dow, out timeHHmm);
+
             if (_chkDailySync != null) _chkDailySync.Enabled = notBusy && !isLocal;
-            if (_dtpSyncTime != null) _dtpSyncTime.Enabled = notBusy && !isLocal && _chkDailySync != null && _chkDailySync.Checked;
+            if (_cmbSyncFreq != null) _cmbSyncFreq.Enabled = schedEnabled;
+            if (_cmbSyncInterval != null)
+            {
+                _cmbSyncInterval.Visible = (freq == "hourly");
+                _cmbSyncInterval.Enabled = schedEnabled;
+            }
+            if (_cmbSyncWeekday != null)
+            {
+                _cmbSyncWeekday.Visible = (freq == "weekly");
+                _cmbSyncWeekday.Enabled = schedEnabled;
+            }
+            if (_dtpSyncTime != null)
+            {
+                _dtpSyncTime.Visible = (freq == "daily" || freq == "weekly");
+                _dtpSyncTime.Enabled = schedEnabled;
+            }
 
             if (_activePageIndex == 5 && _btnFooterPrimary != null)
             {
                 _btnFooterPrimary.Text = isLocal ? "保存并切回纯本地模式" : "保存配置并立即同步";
             }
             UpdateSyncSummaryLabel();
-            if (_activePageIndex == 5)
+            if (_activePageIndex == 5 && !_inLayout)
             {
                 LayoutActivePage();
             }
@@ -697,9 +792,13 @@ namespace RimeWeaselSuite
         {
             if (_lblSyncSummary == null) return;
             string mode = GetSelectedSyncMode();
-            string timeStr = _dtpSyncTime != null ? _dtpSyncTime.TimeHHmm : "21:00";
+            string freq;
+            int intervalHours, dow;
+            string timeStr;
+            GetSelectedSyncSchedule(out freq, out intervalHours, out dow, out timeStr);
+            string schedSummary = InstalledState.FormatSyncScheduleSummary(freq, intervalHours, dow, timeStr);
             string schedLine = (_chkDailySync != null && _chkDailySync.Checked && mode != "local")
-                ? "自动同步计划：每日 " + timeStr + " 后台静默执行（关机错过则在下次开机自动补跑）。"
+                ? "自动同步计划：" + schedSummary + " 后台静默执行（断网跳过，关机错过下次开机补跑）。"
                 : "自动同步计划：未启用（仅在您点击同步按钮时手动同步）。";
 
             if (mode == "local")

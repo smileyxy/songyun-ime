@@ -102,23 +102,38 @@ namespace RimeWeaselSuite
             };
             _btnImportBackup.Click += delegate { OnImportBackupConfigClick(); };
 
+            _diagDiv = new Panel { Location = new Point(16, 134), Size = new Size(634, 1), Tag = "hairline", BackColor = _palette.Hairline };
+
             _lblDiagRootNote = new Label
             {
-                Text = "当前安装目录：" + _state.RootDir + "\r\n（程序本体、词库模型、配置与日志均统一收拢于此目录，不占用用户系统文档目录）",
+                Text = "",
                 Tag = "muted",
-                Location = new Point(16, 136),
-                Size = new Size(634, 42),
+                Location = new Point(16, 146),
+                Size = new Size(470, 42),
                 AutoEllipsis = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
+
+            _btnMigrateUserData = new ModernButton
+            {
+                Text = "迁移词库目录...",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(500, 148),
+                Size = new Size(150, 32)
+            };
+            _btnMigrateUserData.Click += OnMigrateUserDataClick;
+
+            RefreshDiagRootNoteText();
 
             _cardDiagOps.Controls.AddRange(new Control[]
             {
                 _btnAboutLicense,
                 _btnRestart, _btnFixAcl, _btnOpenLogs,
                 _btnOpenUser, _btnOfficialSettings, _btnImportBackup,
-                _lblDiagRootNote
+                _diagDiv,
+                _lblDiagRootNote,
+                _btnMigrateUserData
             });
 
             _cardDiagUninstall = new ModernCard
@@ -168,6 +183,15 @@ namespace RimeWeaselSuite
 
             _cardDiagUninstall.Controls.AddRange(new Control[] { lblUninstDesc, _btnUninstall });
             page.Controls.AddRange(new Control[] { _cardDiagOps, _cardDiagUninstall });
+        }
+
+        private void RefreshDiagRootNoteText()
+        {
+            if (_lblDiagRootNote == null || _state == null) return;
+            bool isSplit = SystemIntegration.IsCustomSplitUserData(_state.RootDir, _state.UserDataDir);
+            _lblDiagRootNote.Text = isSplit
+                ? ("程序目录：" + _state.RootDir + "（Weasel / Manager）\r\n独立词库目录：" + _state.UserDataDir)
+                : ("当前安装目录：" + _state.RootDir + "\r\n（程序与词库统一收拢于此；可点右侧按钮单独迁移 UserData 到其他分区）");
         }
 
         private void ShowAboutLicenseDialog()

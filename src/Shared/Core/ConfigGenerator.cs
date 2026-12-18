@@ -14,6 +14,46 @@ namespace RimeWeaselSuite
     {
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
+        public static bool ReconcileGrammarStateWithDisk(InstalledState state)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir)) return false;
+            bool changed = false;
+            bool installed = SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
+            if (!installed)
+            {
+                if (state.GrammarEnabled || state.GramSize > 0 || !string.IsNullOrEmpty(state.GramUpdatedAt))
+                {
+                    state.GrammarEnabled = false;
+                    state.GramSize = 0;
+                    state.GramUpdatedAt = "";
+                    changed = true;
+                }
+                if (string.Equals(state.PerfProfile, "accuracy", StringComparison.OrdinalIgnoreCase))
+                {
+                    state.CollocationMaxLength = 4;
+                    state.MaxHomophones = 5;
+                    state.MaxHomographs = 5;
+                    changed = true;
+                }
+                string detected = state.DetectPerfProfile();
+                if (!string.Equals(state.PerfProfile, detected, StringComparison.OrdinalIgnoreCase))
+                {
+                    state.PerfProfile = detected;
+                    changed = true;
+                }
+            }
+            else if (state.GramSize <= 0)
+            {
+                long sz = SystemIntegration.GetGrammarModelFileSize(state.UserDataDir);
+                if (sz > 0)
+                {
+                    state.GramSize = sz;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         public static void ApplyAllCustomConfigs(InstalledState state)
         {
             if (!Directory.Exists(state.UserDataDir))
@@ -362,6 +402,7 @@ namespace RimeWeaselSuite
             }
             else
             {
+                sb.AppendLine("  grammar: ~");
                 sb.AppendLine("  translator/contextual_suggestions: false");
             }
 

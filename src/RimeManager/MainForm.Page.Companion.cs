@@ -286,7 +286,7 @@ namespace RimeWeaselSuite
                 string preset = InstalledState.SanitizeThemePreset(_state != null ? _state.ThemePreset : "warm_stone");
                 bool syncOn = (_state == null) || _state.PetSyncSkinColor;
                 Color accent = syncOn ? PetSpriteBank.GetSkinAccentColor(preset, pal.IsDark) : pal.Muted;
-                string label = syncOn ? PetSpriteBank.GetSkinDisplayName(preset) : "原生原色";
+                string label = GetPetSyncSwatchText();
 
                 RectangleF pill = new RectangleF(0.5f, 0.5f, Math.Max(8f, _pnlPetSyncSwatch.Width - 1.5f), Math.Max(8f, _pnlPetSyncSwatch.Height - 1.5f));
                 Color fill = syncOn ? Color.FromArgb(pal.IsDark ? 36 : 22, accent) : pal.SurfaceAlt;
@@ -299,8 +299,8 @@ namespace RimeWeaselSuite
                     g.DrawPath(pen, path);
                 }
 
-                float dotSz = 8f * s;
-                float dotX = 8f * s;
+                float dotSz = 7f * s;
+                float dotX = 9f * s;
                 float dotY = (_pnlPetSyncSwatch.Height - dotSz) * 0.5f;
                 using (var dotBr = new SolidBrush(accent))
                 {
@@ -308,12 +308,9 @@ namespace RimeWeaselSuite
                 }
 
                 int textX = (int)Math.Round(dotX + dotSz + 5f * s);
-                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetSyncSwatch.Width - textX - (int)Math.Round(6f * s)), _pnlPetSyncSwatch.Height);
-                if (_cachedSwatchFont == null)
-                {
-                    _cachedSwatchFont = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Bold);
-                }
-                TextRenderer.DrawText(g, label, _cachedSwatchFont, textRc, syncOn ? pal.Ink : pal.Muted,
+                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetSyncSwatch.Width - textX - (int)Math.Round(7f * s)), _pnlPetSyncSwatch.Height);
+                Font fnt = GetCompanionPillFont(_cardCompanionList != null ? _cardCompanionList.Font : _pnlPetSyncSwatch.Font);
+                TextRenderer.DrawText(g, label, fnt, textRc, syncOn ? pal.Ink : pal.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             };
             _chkPetSyncSkinColor = new ModernToggle { Checked = _state.PetSyncSkinColor, Size = new Size(40, 22) };
@@ -470,20 +467,17 @@ namespace RimeWeaselSuite
                 }
 
                 float dotSz = 7f * sc;
-                float dotX = 8f * sc;
+                float dotX = 9f * sc;
                 float dotY = (_pnlPetFestPill.Height - dotSz) * 0.5f;
                 using (var dotBr = new SolidBrush(dotCol))
                 {
                     g.FillEllipse(dotBr, dotX, dotY, dotSz, dotSz);
                 }
 
-                if (_cachedSwatchFont == null)
-                {
-                    _cachedSwatchFont = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Bold);
-                }
+                Font fnt = GetCompanionPillFont(_cardCompanionList != null ? _cardCompanionList.Font : _pnlPetFestPill.Font);
                 int textX = (int)Math.Round(dotX + dotSz + 5f * sc);
-                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetFestPill.Width - textX - (int)Math.Round(6f * sc)), _pnlPetFestPill.Height);
-                TextRenderer.DrawText(g, PetFestivalCalendar.GetFestivalName(festIdx), _cachedSwatchFont, textRc, active ? pal.AccentInk : pal.Muted,
+                Rectangle textRc = new Rectangle(textX, 0, Math.Max(12, _pnlPetFestPill.Width - textX - (int)Math.Round(7f * sc)), _pnlPetFestPill.Height);
+                TextRenderer.DrawText(g, PetFestivalCalendar.GetFestivalName(festIdx), fnt, textRc, active ? pal.AccentInk : pal.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             };
             _chkPetFestivalEgg = new ModernToggle { Checked = _state.PetFestivalEggEnabled, Size = new Size(40, 22) };
@@ -525,6 +519,36 @@ namespace RimeWeaselSuite
 
             page.Controls.Add(_cardCompanionList);
             SyncCompanionControlsFromState();
+        }
+
+        private Font GetCompanionPillFont(Font hostFont)
+        {
+            float basePt = hostFont != null ? hostFont.Size : 9.5f;
+            float pt = (float)Math.Round(Math.Max(7.6f, basePt * 0.82f), 2);
+            if (_cachedSwatchFont == null || Math.Abs(_cachedSwatchFontPt - pt) > 0.05f)
+            {
+                if (_cachedSwatchFont != null) { try { _cachedSwatchFont.Dispose(); } catch { } }
+                FontFamily fam = hostFont != null ? hostFont.FontFamily : FontFamily.GenericSansSerif;
+                _cachedSwatchFont = new Font(fam, pt, FontStyle.Bold);
+                _cachedSwatchFontPt = pt;
+            }
+            return _cachedSwatchFont;
+        }
+
+        private string GetPetSyncSwatchText()
+        {
+            string preset = InstalledState.SanitizeThemePreset(_state != null ? _state.ThemePreset : "warm_stone");
+            bool syncOn = (_state == null) || _state.PetSyncSkinColor;
+            return syncOn ? PetSpriteBank.GetSkinDisplayName(preset) : "原生原色";
+        }
+
+        private int MeasureCompanionPillWidth(string text, float s, Font hostFont)
+        {
+            Font fnt = GetCompanionPillFont(hostFont);
+            int pillH = (int)Math.Round(24f * s);
+            int txtW = TextRenderer.MeasureText(text ?? "", fnt, new Size(400, pillH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+            int rawW = (int)Math.Ceiling(9f * s + 7f * s + 5f * s + txtW + 10f * s);
+            return Math.Min((int)Math.Round(184f * s), Math.Max((int)Math.Round(52f * s), rawW));
         }
     }
 }

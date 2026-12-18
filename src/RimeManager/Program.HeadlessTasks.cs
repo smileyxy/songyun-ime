@@ -88,6 +88,7 @@ namespace RimeWeaselSuite
                 state.DictScale = InstalledState.SanitizeDictScale(state.DictScale);
                 state.CustomAsciiApps = InstalledState.NormalizeCustomAsciiApps(state.CustomAsciiApps);
                 state.NormalizeQuickTools();
+                ConfigGenerator.ReconcileGrammarStateWithDisk(state);
                 state.PerfProfile = state.DetectPerfProfile();
                 ConfigGenerator.ApplyAllCustomConfigs(state);
                 JsonHelper.SaveStatePreservingCompanion(statePath, state);
@@ -101,6 +102,7 @@ namespace RimeWeaselSuite
                 if (deployed)
                 {
                     SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null);
+                    SystemIntegration.VerifyGrammarDeploymentState(state, null);
                 }
                 else if (state.HighPriorityServer)
                 {
@@ -311,8 +313,10 @@ namespace RimeWeaselSuite
 
             try
             {
+                bool hasLocalGram = SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
+                bool shouldUpdateGram = hasLocalGram && state.GrammarEnabled;
                 bool needIce = snap.RimeIceChecked && (forceUpdate || !string.Equals(snap.RimeIceSha, state.RimeIceSha, StringComparison.OrdinalIgnoreCase));
-                bool needGram = snap.GramChecked && (forceUpdate || !string.Equals(snap.GramUpdatedAt, state.GramUpdatedAt, StringComparison.OrdinalIgnoreCase) || snap.GramSize != state.GramSize);
+                bool needGram = shouldUpdateGram && snap.GramChecked && (forceUpdate || !string.Equals(snap.GramUpdatedAt, state.GramUpdatedAt, StringComparison.OrdinalIgnoreCase) || snap.GramSize != state.GramSize);
 
                 string iceZip = Path.Combine(stageDir, "rime-ice.zip");
                 string gramFile = Path.Combine(stageDir, "wanxiang-lts-zh-hans.gram");
@@ -352,7 +356,11 @@ namespace RimeWeaselSuite
                     if (log != null) log("未能联网获取雾凇拼音版本信息，已跳过。");
                 }
 
-                if (needGram)
+                if (!shouldUpdateGram)
+                {
+                    if (log != null) log("万象语法模型当前未安装或已停用，本次跳过大模型下载更新。");
+                }
+                else if (needGram)
                 {
                     if (progress != null) progress(50, "正在下载万象 LTS 语法模型...");
                     if (log != null) log("开始下载万象语法模型 (wanxiang-lts-zh-hans.gram)...");
@@ -441,7 +449,7 @@ namespace RimeWeaselSuite
                     JsonHelper.SaveStatePreservingCompanion(statePath, state);
                 }
 
-                bool partialCheckFailure = !snap.WeaselChecked || !snap.RimeIceChecked || !snap.GramChecked;
+                bool partialCheckFailure = !snap.WeaselChecked || !snap.RimeIceChecked || (shouldUpdateGram && !snap.GramChecked);
                 if (progress != null)
                 {
                     if (anyUpdated) progress(100, "更新并重新部署完成");
@@ -506,6 +514,189 @@ namespace RimeWeaselSuite
                 }
                 return 1;
             }
+        }
+
+        public static bool DownloadAndInstallGrammarModel(
+            InstalledState state,
+            string statePath,
+            Action<int, string> progress,
+            Action<string> log,
+            out string error)
+        {
+            error = "";
+            if (progress == null) progress = delegate { };
+            if (log == null) log = delegate { };
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir))
+            {
+                error = "未找到有效的 UserData 目录。";
+                return false;
+            }
+
+            string stageDir = Path.Combine(Path.GetTempPath(), "rime-gram-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stageDir);
+            bool stoppedWeasel = false;
+            try
+            {
+                progress(5, "正在查询万象 LTS 语法模型最新版本...");
+                UpstreamSnapshot snap = UpstreamClient.CheckLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
+                if (!snap.GramChecked || string.IsNullOrEmpty(snap.GramUrl))
+                {
+                    error = "未能获取万象语法模型下载地址，请检查网络或切换下载线路。";
+                    return false;
+                }
+
+                string stageGram = Path.Combine(stageDir, SystemIntegration.GrammarModelFileName);
+                progress(12, string.Format("正在下载万象 LTS 模型 ({0:F0} MB)...", snap.GramSize / 1048576.0));
+                bool okDl = UpstreamClient.DownloadFileWithFallback(
+                    snap.GramUrl,
+                    stageGram,
+                    snap.GramSize,
+                    state.MirrorMode,
+                    state.CustomMirrorPrefix,
+                    delegate(long r, long tot)
+                    {
+                        if (tot > 0)
+                        {
+                            int pct = 12 + (int)(66.0 * r / tot);
+                            progress(Math.Min(78, pct), string.Format("正在下载万象语法模型... {0:F1} / {1:F1} MB", r / 1048576.0, tot / 1048576.0));
+                        }
+                    },
+                    log,
+                    delegate(string p) { return new FileInfo(p).Length >= SystemIntegration.MinValidGrammarModelBytes; },
+                    snap.GramSha256);
+                if (!okDl)
+                {
+                    error = "万象语法模型下载或校验失败，请检查网络连接或切换下载镜像后重试。";
+                    return false;
+                }
+
+                progress(82, "正在停止小狼毫服务并安装万象模型...");
+                SystemIntegration.StopWeasel(state.WeaselDir, log);
+                stoppedWeasel = true;
+
+                string destGram = SystemIntegration.GetGrammarModelPath(state.UserDataDir);
+                SystemIntegration.SafeReplaceLargeFile(stageGram, destGram);
+                state.GrammarEnabled = true;
+                state.GramUpdatedAt = snap.GramUpdatedAt;
+                state.GramSize = snap.GramSize > 0 ? snap.GramSize : SystemIntegration.GetGrammarModelFileSize(state.UserDataDir);
+                state.PerfProfile = state.DetectPerfProfile();
+                ConfigGenerator.ApplyAllCustomConfigs(state);
+                if (!string.IsNullOrWhiteSpace(statePath))
+                {
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                }
+
+                progress(90, "正在重新部署编译并加载万象模型...");
+                bool deployed = SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                stoppedWeasel = false;
+                if (state.WarmupCache)
+                {
+                    double mb, sec;
+                    SystemIntegration.WarmupRimeCache(state, log, out mb, out sec);
+                }
+                bool verified = SystemIntegration.VerifyGrammarDeploymentState(state, log);
+                if (!deployed || !verified)
+                {
+                    error = !deployed ? "模型已写入但小狼毫部署返回异常，请查看日志。" : "部署已完成，但 schema 校验未确认加载万象模型，请查看日志。";
+                    return false;
+                }
+
+                progress(100, "万象 LTS 语法模型已下载并部署生效");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                log("补装万象模型异常：" + ex.Message);
+                if (stoppedWeasel)
+                {
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, log); } catch { }
+                }
+                return false;
+            }
+            finally
+            {
+                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        }
+
+        public static bool RemoveGrammarModelFile(
+            InstalledState state,
+            string statePath,
+            Action<string> log,
+            out string error)
+        {
+            error = "";
+            if (log == null) log = delegate { };
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir))
+            {
+                error = "未找到有效的 UserData 目录。";
+                return false;
+            }
+
+            bool stoppedWeasel = false;
+            try
+            {
+                SystemIntegration.StopWeasel(state.WeaselDir, log);
+                stoppedWeasel = true;
+
+                string gramPath = SystemIntegration.GetGrammarModelPath(state.UserDataDir);
+                if (File.Exists(gramPath))
+                {
+                    File.SetAttributes(gramPath, FileAttributes.Normal);
+                    File.Delete(gramPath);
+                    log("已删除本地万象模型文件：" + gramPath);
+                }
+
+                ConfigGenerator.ReconcileGrammarStateWithDisk(state);
+                state.GrammarEnabled = false;
+                state.GramUpdatedAt = "";
+                state.GramSize = 0;
+                state.PerfProfile = state.DetectPerfProfile();
+                ConfigGenerator.ApplyAllCustomConfigs(state);
+                if (!string.IsNullOrWhiteSpace(statePath))
+                {
+                    JsonHelper.SaveStatePreservingCompanion(statePath, state);
+                }
+
+                bool deployed = SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                stoppedWeasel = false;
+
+                bool fileGone = !SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
+                bool verified = SystemIntegration.VerifyGrammarDeploymentState(state, log);
+                if (!fileGone || !deployed || !verified)
+                {
+                    error = "移除模型后部署校验未完全通过，请查看运行日志。";
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                log("移除万象模型异常：" + ex.Message);
+                if (stoppedWeasel)
+                {
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, log); } catch { }
+                }
+                return false;
+            }
+        }
+
+        private static int PerformMigrateUserDataElevated(InstalledState state, string statePath, string targetDir, bool deleteOld, string reportFile)
+        {
+            var sb = new StringBuilder();
+            Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
+            string err;
+            bool ok = SystemIntegration.MigrateUserDataDirectory(state, statePath, targetDir, deleteOld, null, log, out err);
+            string summary = (ok ? "MIGRATE_OK" : ("MIGRATE_FAIL: " + err)) + "\r\n" + sb.ToString();
+            if (!string.IsNullOrWhiteSpace(reportFile))
+            {
+                try { File.WriteAllText(reportFile, summary, new UTF8Encoding(false)); } catch { }
+            }
+            return ok ? 0 : 1;
         }
 
         private static void RunUninstallProgressDialog(InstalledState state, bool backupToDesktop)

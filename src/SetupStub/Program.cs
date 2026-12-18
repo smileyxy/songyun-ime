@@ -31,6 +31,8 @@ namespace RimeWeaselSuite
             }
 
             bool isSilent = false;
+            bool installGrammar = true;
+            string customUserData = "";
             string customRoot = SystemIntegration.GetDefaultInstallRoot();
             if (args != null)
             {
@@ -41,6 +43,18 @@ namespace RimeWeaselSuite
                     if (al == "/s" || al == "--silent")
                     {
                         isSilent = true;
+                    }
+                    else if (al == "/nogram" || al == "--no-grammar")
+                    {
+                        installGrammar = false;
+                    }
+                    else if (a.StartsWith("/USERDATA=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        customUserData = a.Substring("/USERDATA=".Length).Trim().Trim('"');
+                    }
+                    else if (a.StartsWith("--userdata=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        customUserData = a.Substring("--userdata=".Length).Trim().Trim('"');
                     }
                     else if (a.StartsWith("/D=", StringComparison.OrdinalIgnoreCase))
                     {
@@ -54,6 +68,11 @@ namespace RimeWeaselSuite
                                 isSilent = true;
                                 break;
                             }
+                            if (nl == "/nogram" || nl == "--no-grammar")
+                            {
+                                installGrammar = false;
+                                continue;
+                            }
                             sbPath.Append(' ').Append(args[j]);
                         }
                         customRoot = sbPath.ToString().Trim().Trim('"');
@@ -64,7 +83,7 @@ namespace RimeWeaselSuite
 
             if (isSilent)
             {
-                return RunSilentInstall(customRoot);
+                return RunSilentInstall(customRoot, customUserData, installGrammar);
             }
 
             Application.Run(new InstallerForm());
@@ -324,7 +343,7 @@ namespace RimeWeaselSuite
             }
         }
 
-        private static int RunSilentInstall(string rootDir)
+        private static int RunSilentInstall(string rootDir, string customUserDataDir, bool installGrammarModel)
         {
             var sb = new StringBuilder();
             string logPath = Path.Combine(Path.GetTempPath(), "rime-weasel-silent-install.log");
@@ -334,8 +353,8 @@ namespace RimeWeaselSuite
             };
             try
             {
-                log("Silent install started: rootDir=" + rootDir);
-                ExecuteInstallPipeline(rootDir, true, true, "", null, log);
+                log("Silent install started: rootDir=" + rootDir + ", userData=" + customUserDataDir + ", installGrammar=" + installGrammarModel);
+                ExecuteInstallPipeline(rootDir, true, true, "", null, log, "", "tray", "3a", true, false, customUserDataDir, installGrammarModel);
                 log("Silent install completed successfully.");
                 try { File.WriteAllText(logPath, sb.ToString(), new UTF8Encoding(false)); } catch { }
                 return 0;
@@ -369,7 +388,7 @@ namespace RimeWeaselSuite
             Action<string> log,
             string initialThemePreset)
         {
-            return ExecuteInstallPipeline(rootDir, checkOnlineLatest, enableWeeklyAutoUpdate, syncDir, progress, log, initialThemePreset, "tray", "3a", true, false);
+            return ExecuteInstallPipeline(rootDir, checkOnlineLatest, enableWeeklyAutoUpdate, syncDir, progress, log, initialThemePreset, "tray", "3a", true, false, "", true);
         }
 
         public static InstalledState ExecuteInstallPipeline(
@@ -385,6 +404,24 @@ namespace RimeWeaselSuite
             bool companionAutoStart,
             bool companionUserChanged)
         {
+            return ExecuteInstallPipeline(rootDir, checkOnlineLatest, enableWeeklyAutoUpdate, syncDir, progress, log, initialThemePreset, companionMode, petSkin, companionAutoStart, companionUserChanged, "", true);
+        }
+
+        public static InstalledState ExecuteInstallPipeline(
+            string rootDir,
+            bool checkOnlineLatest,
+            bool enableWeeklyAutoUpdate,
+            string syncDir,
+            Action<int, string> progress,
+            Action<string> log,
+            string initialThemePreset,
+            string companionMode,
+            string petSkin,
+            bool companionAutoStart,
+            bool companionUserChanged,
+            string customUserDataDir,
+            bool installGrammarModel)
+        {
             if (progress == null) progress = delegate { };
             if (log == null) log = delegate { };
 
@@ -397,15 +434,30 @@ namespace RimeWeaselSuite
             string exePath = Assembly.GetExecutingAssembly().Location;
             InstalledState state = InstalledState.CreateDefault(normalizedRoot);
 
-            string normalizedSync, syncErr;
-            if (!SystemIntegration.ValidateSyncDir(syncDir, state.UserDataDir, out normalizedSync, out syncErr))
+            if (!string.IsNullOrWhiteSpace(customUserDataDir))
             {
-                throw new ArgumentException(syncErr);
+                string normalizedUserDir, userDirErr;
+                if (!SystemIntegration.ValidateUserDataDir(customUserDataDir, normalizedRoot, "", out normalizedUserDir, out userDirErr))
+                {
+                    throw new ArgumentException(userDirErr);
+                }
+                state.UserDataDir = normalizedUserDir;
             }
 
             // Preserve user customizations when re-installing or upgrading over an existing installation
             string existingStatePath = Path.Combine(state.ManagerDir, "state.json");
             InstalledState prev = JsonHelper.LoadState(existingStatePath);
+            if (string.IsNullOrWhiteSpace(customUserDataDir) && prev != null && !string.IsNullOrWhiteSpace(prev.UserDataDir))
+            {
+                state.UserDataDir = prev.UserDataDir;
+            }
+
+            string normalizedSync, syncErr;
+            if (!SystemIntegration.ValidateSyncDir(syncDir, state.UserDataDir, out normalizedSync, out syncErr))
+            {
+                throw new ArgumentException(syncErr);
+            }
+            bool prevHadGramFile = SystemIntegration.IsGrammarModelInstalled(state.UserDataDir);
             if (prev != null)
             {
                 state.ConfigSchemaVersion = 8;
@@ -422,6 +474,8 @@ namespace RimeWeaselSuite
                 state.ShadowRadius = prev.ShadowRadius;
                 state.EmojiEnabled = prev.EmojiEnabled;
                 state.GrammarEnabled = prev.GrammarEnabled;
+                state.GramUpdatedAt = prev.GramUpdatedAt;
+                state.GramSize = prev.GramSize;
                 state.CollocationMaxLength = prev.CollocationMaxLength;
                 state.MaxHomophones = prev.MaxHomophones;
                 state.MaxHomographs = prev.MaxHomographs;
@@ -462,9 +516,16 @@ namespace RimeWeaselSuite
                 state.MirrorMode = prev.MirrorMode;
                 state.CustomMirrorPrefix = prev.CustomMirrorPrefix;
                 state.InstallationId = prev.InstallationId;
+                state.AutoUpdateFreq = InstalledState.SanitizeUpdateFreq(prev.AutoUpdateFreq);
+                state.AutoUpdateDayOfWeek = InstalledState.SanitizeDayOfWeek(prev.AutoUpdateDayOfWeek);
+                state.AutoUpdateDayOfMonth = InstalledState.SanitizeDayOfMonth(prev.AutoUpdateDayOfMonth);
+                state.AutoUpdateTime = InstalledState.SanitizeTimeHHmm(prev.AutoUpdateTime, "12:30");
                 state.AutoSyncDaily = prev.AutoSyncDaily;
                 state.LastSyncUtc = prev.LastSyncUtc;
-                state.AutoSyncTime = prev.AutoSyncTime;
+                state.AutoSyncFreq = InstalledState.SanitizeSyncFreq(prev.AutoSyncFreq);
+                state.AutoSyncIntervalHours = InstalledState.SanitizeSyncIntervalHours(prev.AutoSyncIntervalHours);
+                state.AutoSyncDayOfWeek = InstalledState.SanitizeDayOfWeek(prev.AutoSyncDayOfWeek);
+                state.AutoSyncTime = InstalledState.SanitizeTimeHHmm(prev.AutoSyncTime, "21:00");
                 state.WebDavPreset = prev.WebDavPreset;
                 state.WebDavUrl = prev.WebDavUrl;
                 state.WebDavRemoteDir = prev.WebDavRemoteDir;
@@ -570,8 +631,11 @@ namespace RimeWeaselSuite
                     state.WeaselVersion = manifest.WeaselVersion;
                     state.RimeIceSha = manifest.RimeIceSha;
                     state.RimeIceDate = manifest.RimeIceDate;
-                    state.GramUpdatedAt = manifest.GramUpdatedAt;
-                    state.GramSize = manifest.GramSize;
+                    if (installGrammarModel)
+                    {
+                        state.GramUpdatedAt = manifest.GramUpdatedAt;
+                        state.GramSize = manifest.GramSize;
+                    }
 
                     PayloadArchive.ExtractEntryToFile(zip, "RimeManager.exe", managerExe, null);
                     PayloadArchive.ExtractEntryToFile(zip, "RimeCompanion.exe", companionExe, null);
@@ -588,27 +652,36 @@ namespace RimeWeaselSuite
                     {
                         PayloadArchive.ExtractEntryToFile(zip, "weasel-installer.exe", weaselInstaller, null);
                         PayloadArchive.ExtractEntryToFile(zip, "rime-ice.zip", iceZip, null);
-                        PayloadArchive.ExtractEntryToFile(zip, "wanxiang-lts-zh-hans.gram", gramFile,
-                            delegate(long copied, long total)
-                            {
-                                if (total > 0)
+                        if (installGrammarModel)
+                        {
+                            PayloadArchive.ExtractEntryToFile(zip, "wanxiang-lts-zh-hans.gram", gramFile,
+                                delegate(long copied, long total)
                                 {
-                                    int pct = 10 + (int)(18.0 * copied / total);
-                                    progress(pct, string.Format("正在解包万象语法模型... {0:F0}/{1:F0} MB", copied / 1048576.0, total / 1048576.0));
-                                }
-                            });
+                                    if (total > 0)
+                                    {
+                                        int pct = 10 + (int)(18.0 * copied / total);
+                                        progress(pct, string.Format("正在解包万象语法模型... {0:F0}/{1:F0} MB", copied / 1048576.0, total / 1048576.0));
+                                    }
+                                });
+                        }
+                        else
+                        {
+                            log("按安装选项已跳过万象 LTS 语法模型（~366 MB）解包，可随时在配置中心一键补装。");
+                        }
                     }
                 }
 
                 if (isOnlineOnly)
                 {
-                    progress(14, "在线安装模式：正在获取小狼毫、雾凇拼音与万象模型最新版本...");
+                    progress(14, installGrammarModel
+                        ? "在线安装模式：正在获取小狼毫、雾凇拼音与万象模型最新版本..."
+                        : "在线安装模式：正在获取小狼毫与雾凇拼音最新版本（已跳过万象模型）...");
                     UpstreamSnapshot snap = UpstreamClient.CheckLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
                     if (!snap.WeaselChecked || string.IsNullOrEmpty(snap.WeaselUrl))
                         throw new InvalidOperationException("在线查询最新版小狼毫失败，请检查网络连接或改用离线完整安装包。");
                     if (!snap.RimeIceChecked || string.IsNullOrEmpty(snap.RimeIceUrl))
                         throw new InvalidOperationException("在线查询最新雾凇拼音词库失败，请检查网络连接或改用离线完整安装包。");
-                    if (!snap.GramChecked || string.IsNullOrEmpty(snap.GramUrl))
+                    if (installGrammarModel && (!snap.GramChecked || string.IsNullOrEmpty(snap.GramUrl)))
                         throw new InvalidOperationException("在线查询最新万象语法模型失败，请检查网络连接或改用离线完整安装包。");
 
                     progress(18, "正在下载小狼毫安装程序 " + snap.WeaselVersion + "...");
@@ -637,25 +710,36 @@ namespace RimeWeaselSuite
                     state.RimeIceSha = snap.RimeIceSha;
                     state.RimeIceDate = snap.RimeIceDate;
 
-                    progress(37, string.Format("正在下载万象语法模型 ({0:F0} MB)...", snap.GramSize / 1048576.0));
-                    if (!UpstreamClient.DownloadFileWithFallback(snap.GramUrl, gramFile, snap.GramSize, state.MirrorMode, state.CustomMirrorPrefix,
-                        delegate(long r, long tot)
-                        {
-                            if (tot > 0) progress(37 + (int)(19.0 * r / tot), string.Format("下载万象模型... {0:F0}/{1:F0} MB", r / 1048576.0, tot / 1048576.0));
-                        },
-                        log, delegate(string p) { return new FileInfo(p).Length > 10L * 1024 * 1024; }, snap.GramSha256))
+                    if (installGrammarModel)
                     {
-                        throw new InvalidOperationException("万象语法模型在线下载失败，建议检查网络或改用离线完整安装包。");
+                        progress(37, string.Format("正在下载万象语法模型 ({0:F0} MB)...", snap.GramSize / 1048576.0));
+                        if (!UpstreamClient.DownloadFileWithFallback(snap.GramUrl, gramFile, snap.GramSize, state.MirrorMode, state.CustomMirrorPrefix,
+                            delegate(long r, long tot)
+                            {
+                                if (tot > 0) progress(37 + (int)(19.0 * r / tot), string.Format("下载万象模型... {0:F0}/{1:F0} MB", r / 1048576.0, tot / 1048576.0));
+                            },
+                            log, delegate(string p) { return new FileInfo(p).Length > 10L * 1024 * 1024; }, snap.GramSha256))
+                        {
+                            throw new InvalidOperationException("万象语法模型在线下载失败，建议检查网络或改用离线完整安装包。");
+                        }
+                        state.GramUpdatedAt = snap.GramUpdatedAt;
+                        state.GramSize = snap.GramSize;
+                        log(string.Format("在线组件下载校验完成：小狼毫 {0} | 雾凇 {1} | 万象 LTS ({2:F0} MB)",
+                            state.WeaselVersion, state.RimeIceSha, state.GramSize / 1048576.0));
                     }
-                    state.GramUpdatedAt = snap.GramUpdatedAt;
-                    state.GramSize = snap.GramSize;
-                    log(string.Format("在线组件下载校验完成：小狼毫 {0} | 雾凇 {1} | 万象 LTS ({2:F0} MB)",
-                        state.WeaselVersion, state.RimeIceSha, state.GramSize / 1048576.0));
+                    else
+                    {
+                        log(string.Format("在线组件下载校验完成：小狼毫 {0} | 雾凇 {1}（按安装选项未下载万象语法模型）",
+                            state.WeaselVersion, state.RimeIceSha));
+                    }
                 }
                 else
                 {
-                    log(string.Format("已载入离线基准：小狼毫 {0} | 雾凇 {1} | 万象 LTS ({2:F0} MB)",
-                        manifest.WeaselVersion, manifest.RimeIceSha, manifest.GramSize / 1048576.0));
+                    log(installGrammarModel
+                        ? string.Format("已载入离线基准：小狼毫 {0} | 雾凇 {1} | 万象 LTS ({2:F0} MB)",
+                            manifest.WeaselVersion, manifest.RimeIceSha, manifest.GramSize / 1048576.0)
+                        : string.Format("已载入离线基准：小狼毫 {0} | 雾凇 {1}（按安装选项未包含万象语法模型）",
+                            manifest.WeaselVersion, manifest.RimeIceSha));
                 }
 
                 if (!isOnlineOnly && checkOnlineLatest)
@@ -705,7 +789,7 @@ namespace RimeWeaselSuite
                         }
                     }
 
-                    if (snap.GramChecked && !string.IsNullOrEmpty(snap.GramUrl) &&
+                    if (installGrammarModel && snap.GramChecked && !string.IsNullOrEmpty(snap.GramUrl) &&
                         (!string.Equals(snap.GramUpdatedAt, manifest.GramUpdatedAt, StringComparison.OrdinalIgnoreCase) || snap.GramSize != manifest.GramSize))
                     {
                         string dlGram = Path.Combine(stageDir, "gram-latest.gram");
@@ -735,9 +819,28 @@ namespace RimeWeaselSuite
                 int extracted = PayloadArchive.ExtractRimeIceZipProtected(iceZip, state.UserDataDir, log);
                 log("已写入雾凇拼音文件数: " + extracted);
 
-                progress(66, "正在放置万象 LTS 语法模型并生成个性化配置...");
-                string destGram = Path.Combine(state.UserDataDir, "wanxiang-lts-zh-hans.gram");
-                SystemIntegration.SafeReplaceLargeFile(gramFile, destGram);
+                if (installGrammarModel && File.Exists(gramFile))
+                {
+                    progress(66, "正在放置万象 LTS 语法模型并生成个性化配置...");
+                    string destGram = Path.Combine(state.UserDataDir, SystemIntegration.GrammarModelFileName);
+                    SystemIntegration.SafeReplaceLargeFile(gramFile, destGram);
+                    if (prev != null && !prevHadGramFile)
+                    {
+                        state.GrammarEnabled = true;
+                    }
+                }
+                else
+                {
+                    progress(66, "正在生成个性化配置（纯雾凇词库模式）...");
+                    if (prev == null)
+                    {
+                        state.GrammarEnabled = false;
+                        state.GramUpdatedAt = "";
+                        state.GramSize = 0;
+                    }
+                    ConfigGenerator.ReconcileGrammarStateWithDisk(state);
+                }
+                state.PerfProfile = state.DetectPerfProfile();
 
                 ConfigGenerator.ApplyAllCustomConfigs(state);
                 if (state.SyncMode == "folder" && !string.IsNullOrWhiteSpace(state.SyncDir))
@@ -801,8 +904,12 @@ namespace RimeWeaselSuite
                     SystemIntegration.TaskAutoUpdateName,
                     managerExe,
                     "--auto-update",
-                    true,
                     state.AutoUpdateWeekly,
+                    state.AutoUpdateFreq,
+                    state.AutoUpdateDayOfWeek,
+                    state.AutoUpdateDayOfMonth,
+                    4,
+                    state.AutoUpdateTime,
                     log);
                 if (state.AutoSyncDaily && state.IsSyncConfigured())
                 {
@@ -810,8 +917,11 @@ namespace RimeWeaselSuite
                         SystemIntegration.TaskAutoSyncName,
                         managerExe,
                         "--auto-sync",
-                        false,
                         true,
+                        state.AutoSyncFreq,
+                        state.AutoSyncDayOfWeek,
+                        1,
+                        state.AutoSyncIntervalHours,
                         state.AutoSyncTime,
                         log);
                 }
@@ -820,10 +930,13 @@ namespace RimeWeaselSuite
                     state.WarmupCache || state.HighPriorityServer,
                     log);
                 SystemIntegration.ManageNativeImage(managerExe, true, log);
-                SystemIntegration.ConfigureWindowsDefenderExclusions(state.RootDir, true, log);
+                SystemIntegration.ConfigureWindowsDefenderExclusions(state.RootDir, state.UserDataDir, true, log);
 
-                progress(92, "正在首次部署编译词库与语法模型（约需数秒）...");
+                progress(92, state.GrammarEnabled
+                    ? "正在首次部署编译词库与语法模型（约需数秒）..."
+                    : "正在首次部署编译雾凇词库与方案（约需数秒）...");
                 SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, log);
+                SystemIntegration.VerifyGrammarDeploymentState(state, log);
                 if (state.HighPriorityServer)
                 {
                     SystemIntegration.BoostWeaselServerPriority(log);

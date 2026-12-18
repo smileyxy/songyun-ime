@@ -421,6 +421,51 @@ namespace RimeWeaselSuite
                 if (!trigXml.Contains("<StartBoundary>2026-01-01T08:35:00</StartBoundary>"))
                     throw new InvalidOperationException("BuildScheduledTaskTriggerXml did not apply 08:35");
 
+                if (InstalledState.SanitizeUpdateFreq("MONTHLY") != "monthly" ||
+                    InstalledState.SanitizeUpdateFreq("DAILY") != "daily" ||
+                    InstalledState.SanitizeUpdateFreq("invalid") != "weekly" ||
+                    InstalledState.SanitizeSyncFreq("HOURLY") != "hourly" ||
+                    InstalledState.SanitizeSyncFreq("WEEKLY") != "weekly" ||
+                    InstalledState.SanitizeSyncFreq("bad") != "daily" ||
+                    InstalledState.SanitizeDayOfWeek(-1) != 0 ||
+                    InstalledState.SanitizeDayOfWeek(7) != 0 ||
+                    InstalledState.SanitizeDayOfWeek(3) != 3 ||
+                    InstalledState.SanitizeDayOfMonth(0) != 1 ||
+                    InstalledState.SanitizeDayOfMonth(31) != 1 ||
+                    InstalledState.SanitizeDayOfMonth(15) != 15 ||
+                    InstalledState.SanitizeSyncIntervalHours(3) != 4 ||
+                    InstalledState.SanitizeSyncIntervalHours(12) != 12)
+                    throw new InvalidOperationException("Custom schedule sanitizer validation failed");
+
+                string xmlHourly = SystemIntegration.BuildScheduledTaskTriggerXml("hourly", 0, 1, 6, "00:00");
+                int repIdx = xmlHourly.IndexOf("<Repetition>", StringComparison.Ordinal);
+                int enIdx = xmlHourly.IndexOf("<Enabled>true</Enabled>", StringComparison.Ordinal);
+                if (repIdx < 0 || enIdx < 0 || repIdx > enIdx ||
+                    !xmlHourly.Contains("<Interval>PT6H</Interval><Duration>P1D</Duration><StopAtDurationEnd>false</StopAtDurationEnd>"))
+                    throw new InvalidOperationException("Hourly Task Scheduler XML invalid: " + xmlHourly);
+
+                string xmlWeekly = SystemIntegration.BuildScheduledTaskTriggerXml("weekly", 3, 1, 4, "09:45");
+                if (!xmlWeekly.Contains("<StartBoundary>2026-01-04T09:45:00</StartBoundary>") ||
+                    !xmlWeekly.Contains("<DaysOfWeek><Wednesday /></DaysOfWeek>"))
+                    throw new InvalidOperationException("Weekly Task Scheduler XML invalid: " + xmlWeekly);
+
+                string xmlMonthly = SystemIntegration.BuildScheduledTaskTriggerXml("monthly", 0, 18, 4, "07:10");
+                if (!xmlMonthly.Contains("<StartBoundary>2026-01-01T07:10:00</StartBoundary>") ||
+                    !xmlMonthly.Contains("<DaysOfMonth><Day>18</Day></DaysOfMonth>") ||
+                    !xmlMonthly.Contains("<Months><January />"))
+                    throw new InvalidOperationException("Monthly Task Scheduler XML invalid: " + xmlMonthly);
+
+                if (InstalledState.FormatUpdateScheduleSummary("monthly", 0, 15, "09:15") != "每月 15 日 09:15" ||
+                    InstalledState.FormatSyncScheduleSummary("hourly", 6, 0, "21:00") != "每 6 小时" ||
+                    InstalledState.FormatSyncScheduleSummary("weekly", 4, 5, "18:20") != "每周五 18:20")
+                    throw new InvalidOperationException("Schedule display formatter mismatch");
+
+                if (migrated.AutoUpdateFreq != "weekly" || migrated.AutoUpdateDayOfWeek != 0 ||
+                    migrated.AutoUpdateDayOfMonth != 1 || migrated.AutoUpdateTime != "12:30" ||
+                    migrated.AutoSyncFreq != "daily" || migrated.AutoSyncIntervalHours != 4 ||
+                    migrated.AutoSyncDayOfWeek != 0 || migrated.AutoSyncTime != "21:00")
+                    throw new InvalidOperationException("Legacy state migration did not populate default schedule fields");
+
                 string encPwd = SecretStore.ProtectString("P@ssw0rd-中文!");
                 bool decOk;
                 string decPwd = SecretStore.UnprotectString(encPwd, out decOk);
@@ -933,10 +978,86 @@ namespace RimeWeaselSuite
                 if (!luaSrc.Contains("([jqxy])v") || !luaSrc.Contains("%1u"))
                     throw new InvalidOperationException("suite_corrector.lua tags_match ([jqxy])v -> %1u missing");
 
+                // Split UserData path validation, decoupled perf profiles, and Wanxiang grammar disk/YAML/schema truthfulness
+                string splitRoot = Path.Combine(tmpDir, "SplitProgramRoot");
+                string splitUser = Path.Combine(tmpDir, "SplitExternalUserData");
+                string splitSync = Path.Combine(tmpDir, "SplitExternalSync");
+                Directory.CreateDirectory(splitRoot);
+                Directory.CreateDirectory(splitUser);
+                Directory.CreateDirectory(splitSync);
+                string udNorm, udErr;
+                if (SystemIntegration.ValidateUserDataDir(@"D:\", splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject drive root");
+                if (SystemIntegration.ValidateUserDataDir(Environment.GetFolderPath(Environment.SpecialFolder.Windows), splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject Windows dir");
+                if (SystemIntegration.ValidateUserDataDir(splitRoot, splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject RootDir itself");
+                if (SystemIntegration.ValidateUserDataDir(tmpDir, splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject ancestor of RootDir");
+                if (SystemIntegration.ValidateUserDataDir(Path.Combine(splitRoot, "Weasel"), splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject RootDir\\Weasel");
+                if (SystemIntegration.ValidateUserDataDir(Path.Combine(splitRoot, "Manager"), splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject RootDir\\Manager");
+                if (SystemIntegration.ValidateUserDataDir(splitSync, splitRoot, splitSync, out udNorm, out udErr))
+                    throw new InvalidOperationException("ValidateUserDataDir should reject SyncDir overlap");
+                if (!SystemIntegration.ValidateUserDataDir(Path.Combine(splitRoot, "UserData"), splitRoot, splitSync, out udNorm, out udErr) ||
+                    SystemIntegration.IsCustomSplitUserData(splitRoot, udNorm))
+                    throw new InvalidOperationException("Default RootDir\\UserData must not be marked split");
+                if (!SystemIntegration.ValidateUserDataDir(splitUser, splitRoot, splitSync, out udNorm, out udErr) ||
+                    !SystemIntegration.IsCustomSplitUserData(splitRoot, udNorm))
+                    throw new InvalidOperationException("External UserData validation or IsCustomSplitUserData failed");
+
+                var noGramState = InstalledState.CreateDefault(splitRoot);
+                noGramState.UserDataDir = splitUser;
+                noGramState.ApplyPerfProfile("smooth", false);
+                if (noGramState.GrammarEnabled || noGramState.DetectPerfProfile() != "smooth" || noGramState.DictScale != "full")
+                    throw new InvalidOperationException("Smooth profile without Wanxiang should remain smooth with full dict");
+                noGramState.ApplyPerfProfile("extreme", false);
+                if (noGramState.GrammarEnabled || noGramState.DetectPerfProfile() != "extreme")
+                    throw new InvalidOperationException("Extreme profile without Wanxiang should remain extreme");
+                noGramState.ApplyPerfProfile("accuracy", true);
+                noGramState.GramSize = 380000000;
+                noGramState.GramUpdatedAt = "2026-12-17T00:00:00Z";
+                if (!ConfigGenerator.ReconcileGrammarStateWithDisk(noGramState) ||
+                    noGramState.GrammarEnabled || noGramState.GramSize != 0 || noGramState.DetectPerfProfile() != "smooth")
+                    throw new InvalidOperationException("ReconcileGrammarStateWithDisk failed to reset missing .gram state");
+                ConfigGenerator.ApplyAllCustomConfigs(noGramState);
+                string noGramReport;
+                if (!ConfigGenerator.ValidateGeneratedFiles(splitUser, out noGramReport))
+                    throw new InvalidOperationException("No-grammar YAML validation failed: " + noGramReport);
+                string noGramIce = File.ReadAllText(Path.Combine(splitUser, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (!noGramIce.Contains("grammar: ~") || noGramIce.Contains("grammar/language:"))
+                    throw new InvalidOperationException("Disabled grammar must emit 'grammar: ~' and omit grammar/language");
+
+                string schemaBuildDir = Path.Combine(splitUser, "build");
+                Directory.CreateDirectory(schemaBuildDir);
+                string fakeCompiledSchema = Path.Combine(schemaBuildDir, "rime_ice.schema.yaml");
+                File.WriteAllText(fakeCompiledSchema, "grammar:\n  language: \"wanxiang-lts-zh-hans\"\n", new UTF8Encoding(false));
+                if (!SystemIntegration.IsGrammarActiveInCompiledSchema(splitUser))
+                    throw new InvalidOperationException("IsGrammarActiveInCompiledSchema missed active wanxiang language");
+                File.WriteAllText(fakeCompiledSchema, "# comment: wanxiang-lts-zh-hans\ntranslator:\n  dictionary: rime_ice\n", new UTF8Encoding(false));
+                if (SystemIntegration.IsGrammarActiveInCompiledSchema(splitUser))
+                    throw new InvalidOperationException("IsGrammarActiveInCompiledSchema should ignore comments / absent grammar");
+
+                File.WriteAllText(Path.Combine(splitUser, "sample_check.bin"), "1234567890", new UTF8Encoding(false));
+                int statFiles;
+                long statBytes;
+                SystemIntegration.MeasureDirectoryStats(splitUser, out statFiles, out statBytes);
+                if (statFiles < 6 || statBytes < 10)
+                    throw new InvalidOperationException("MeasureDirectoryStats count/size mismatch");
+                string migErr;
+                if (SystemIntegration.MigrateUserDataDirectory(noGramState, "", splitUser, true, null, null, out migErr))
+                    throw new InvalidOperationException("MigrateUserDataDirectory should reject identical directory");
+                string nonEmptyTarget = Path.Combine(tmpDir, "NonEmptyTarget");
+                Directory.CreateDirectory(nonEmptyTarget);
+                File.WriteAllText(Path.Combine(nonEmptyTarget, "existing.txt"), "keep", new UTF8Encoding(false));
+                if (SystemIntegration.MigrateUserDataDirectory(noGramState, "", nonEmptyTarget, true, null, null, out migErr))
+                    throw new InvalidOperationException("MigrateUserDataDirectory should reject non-empty target directory");
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

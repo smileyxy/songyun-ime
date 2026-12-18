@@ -129,6 +129,14 @@ namespace RimeWeaselSuite
             Invalidate();
         }
 
+        public void ClearItems()
+        {
+            _items.Clear();
+            _selectedIndex = -1;
+            if (_menu != null) { try { _menu.Dispose(); } catch { } _menu = null; }
+            Invalidate();
+        }
+
         public void ApplyTheme(ThemePalette palette)
         {
             _palette = palette ?? ThemePalette.Light;
@@ -270,6 +278,7 @@ namespace RimeWeaselSuite
         private int _hour = 21;
         private int _minute = 0;
         private bool _editMinutes = false;
+        private int _pendingFirstDigit = -1;
         private int _hoverZone = 0; // 1=up, 2=down
 
         public event EventHandler TimeChanged;
@@ -291,8 +300,13 @@ namespace RimeWeaselSuite
                 {
                     _hour = h;
                     _minute = m;
+                    _pendingFirstDigit = -1;
                     Invalidate();
                     if (TimeChanged != null) TimeChanged(this, EventArgs.Empty);
+                }
+                else
+                {
+                    _pendingFirstDigit = -1;
                 }
             }
         }
@@ -315,6 +329,7 @@ namespace RimeWeaselSuite
         private void StepValue(int delta)
         {
             if (!Enabled) return;
+            _pendingFirstDigit = -1;
             if (_editMinutes)
             {
                 _minute = (_minute + delta + 60) % 60;
@@ -369,6 +384,7 @@ namespace RimeWeaselSuite
                     int btnW = (int)Math.Round(22f * scale);
                     int textMid = (Width - btnW) / 2;
                     _editMinutes = (e.X >= textMid);
+                    _pendingFirstDigit = -1;
                     Invalidate();
                 }
             }
@@ -393,14 +409,101 @@ namespace RimeWeaselSuite
             {
                 if (e.KeyCode == Keys.Up) { StepValue(1); e.Handled = true; }
                 else if (e.KeyCode == Keys.Down) { StepValue(-1); e.Handled = true; }
-                else if (e.KeyCode == Keys.Left) { _editMinutes = false; Invalidate(); e.Handled = true; }
-                else if (e.KeyCode == Keys.Right) { _editMinutes = true; Invalidate(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Left) { _editMinutes = false; _pendingFirstDigit = -1; Invalidate(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Oem1)
+                {
+                    _editMinutes = true;
+                    _pendingFirstDigit = -1;
+                    Invalidate();
+                    e.Handled = true;
+                    if (e.KeyCode == Keys.Oem1) e.SuppressKeyPress = true;
+                }
+                else if (e.KeyCode == Keys.Back)
+                {
+                    _pendingFirstDigit = -1;
+                    bool ch = false;
+                    if (_editMinutes) { ch = (_minute != 0); _minute = 0; }
+                    else { ch = (_hour != 0); _hour = 0; }
+                    Invalidate();
+                    if (ch && TimeChanged != null) TimeChanged(this, EventArgs.Empty);
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                }
+                else
+                {
+                    int digit = -1;
+                    if (e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9 && !e.Shift && !e.Control && !e.Alt)
+                    {
+                        digit = (int)(e.KeyCode - Keys.D0);
+                    }
+                    else if (e.KeyCode >= Keys.NumPad0 && e.KeyCode <= Keys.NumPad9 && !e.Control && !e.Alt)
+                    {
+                        digit = (int)(e.KeyCode - Keys.NumPad0);
+                    }
+
+                    if (digit >= 0)
+                    {
+                        int oldH = _hour;
+                        int oldM = _minute;
+                        if (!_editMinutes)
+                        {
+                            if (_pendingFirstDigit < 0)
+                            {
+                                if (digit >= 3)
+                                {
+                                    _hour = digit;
+                                    _editMinutes = true;
+                                    _pendingFirstDigit = -1;
+                                }
+                                else
+                                {
+                                    _hour = digit;
+                                    _pendingFirstDigit = digit;
+                                }
+                            }
+                            else
+                            {
+                                _hour = Math.Min(23, _pendingFirstDigit * 10 + digit);
+                                _pendingFirstDigit = -1;
+                                _editMinutes = true;
+                            }
+                        }
+                        else
+                        {
+                            if (_pendingFirstDigit < 0)
+                            {
+                                if (digit >= 6)
+                                {
+                                    _minute = digit;
+                                    _pendingFirstDigit = -1;
+                                }
+                                else
+                                {
+                                    _minute = digit;
+                                    _pendingFirstDigit = digit;
+                                }
+                            }
+                            else
+                            {
+                                _minute = Math.Min(59, _pendingFirstDigit * 10 + digit);
+                                _pendingFirstDigit = -1;
+                            }
+                        }
+                        Invalidate();
+                        if ((_hour != oldH || _minute != oldM) && TimeChanged != null)
+                        {
+                            TimeChanged(this, EventArgs.Empty);
+                        }
+                        e.Handled = true;
+                        e.SuppressKeyPress = true;
+                    }
+                }
             }
             base.OnKeyDown(e);
         }
 
-        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnGotFocus(EventArgs e) { _pendingFirstDigit = -1; Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { _pendingFirstDigit = -1; Invalidate(); base.OnLostFocus(e); }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {

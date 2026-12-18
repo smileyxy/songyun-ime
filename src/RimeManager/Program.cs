@@ -68,6 +68,11 @@ namespace RimeWeaselSuite
                 }
             }
 
+            if (ConfigGenerator.ReconcileGrammarStateWithDisk(state))
+            {
+                try { JsonHelper.SaveState(statePath, state); } catch { }
+            }
+
             if (arg0 == "--auto-update")
             {
                 return RunHeadlessAutoUpdate(state, statePath);
@@ -108,29 +113,74 @@ namespace RimeWeaselSuite
             {
                 string which = (args[1] ?? "").Trim().ToLowerInvariant();
                 bool enable = string.Equals((args[2] ?? "").Trim(), "on", StringComparison.OrdinalIgnoreCase);
-                string timeArg = args.Length >= 4
-                    ? InstalledState.SanitizeTimeHHmm(args[3], "21:00")
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                if (which == "warmup")
+                {
+                    if (!SystemIntegration.IsAdministrator())
+                    {
+                        return RelaunchElevated("--set-task warmup " + (enable ? "on" : "off"));
+                    }
+                    return SystemIntegration.SetLogonWarmupTask(selfExe, enable, null) ? 0 : 1;
+                }
+
+                bool isUpdate = (which != "sync");
+                string freq = isUpdate ? InstalledState.SanitizeUpdateFreq(state.AutoUpdateFreq) : InstalledState.SanitizeSyncFreq(state.AutoSyncFreq);
+                int dow = isUpdate ? InstalledState.SanitizeDayOfWeek(state.AutoUpdateDayOfWeek) : InstalledState.SanitizeDayOfWeek(state.AutoSyncDayOfWeek);
+                int dom = InstalledState.SanitizeDayOfMonth(state.AutoUpdateDayOfMonth);
+                int intervalH = InstalledState.SanitizeSyncIntervalHours(state.AutoSyncIntervalHours);
+                string timeArg = isUpdate
+                    ? InstalledState.SanitizeTimeHHmm(state.AutoUpdateTime, "12:30")
                     : InstalledState.SanitizeTimeHHmm(state.AutoSyncTime, "21:00");
+
+                if (args.Length >= 4 && args[3].IndexOf(':') >= 0)
+                {
+                    freq = isUpdate ? "weekly" : "daily";
+                    timeArg = InstalledState.SanitizeTimeHHmm(args[3], isUpdate ? "12:30" : "21:00");
+                }
+                else if (args.Length >= 4)
+                {
+                    string rawFreq = (args[3] ?? "").Trim().ToLowerInvariant();
+                    freq = isUpdate ? InstalledState.SanitizeUpdateFreq(rawFreq) : InstalledState.SanitizeSyncFreq(rawFreq);
+                    if (args.Length >= 5)
+                    {
+                        int num;
+                        if (int.TryParse((args[4] ?? "").Trim(), out num))
+                        {
+                            if (isUpdate && freq == "monthly") dom = InstalledState.SanitizeDayOfMonth(num);
+                            else if (!isUpdate && freq == "hourly") intervalH = InstalledState.SanitizeSyncIntervalHours(num);
+                            else dow = InstalledState.SanitizeDayOfWeek(num);
+                        }
+                    }
+                    if (args.Length >= 6)
+                    {
+                        timeArg = InstalledState.SanitizeTimeHHmm(args[5], isUpdate ? "12:30" : "21:00");
+                    }
+                }
+
                 if (!SystemIntegration.IsAdministrator())
                 {
-                    string elevatedArgs = "--set-task " + which + " " + (enable ? "on" : "off");
-                    if (which == "sync" && enable) elevatedArgs += " " + timeArg;
+                    string elevatedArgs = "--set-task " + (isUpdate ? "update" : "sync") + " " + (enable ? "on" : "off");
+                    if (enable)
+                    {
+                        int numArg = isUpdate
+                            ? (freq == "monthly" ? dom : dow)
+                            : (freq == "hourly" ? intervalH : dow);
+                        elevatedArgs += " " + freq + " " + numArg + " " + timeArg;
+                    }
                     return RelaunchElevated(elevatedArgs);
                 }
-                string selfExe = Assembly.GetExecutingAssembly().Location;
-                bool okTask;
-                if (which == "sync")
-                {
-                    okTask = SystemIntegration.SetScheduledTask(SystemIntegration.TaskAutoSyncName, selfExe, "--auto-sync", false, enable, timeArg, null);
-                }
-                else if (which == "warmup")
-                {
-                    okTask = SystemIntegration.SetLogonWarmupTask(selfExe, enable, null);
-                }
-                else
-                {
-                    okTask = SystemIntegration.SetScheduledTask(SystemIntegration.TaskAutoUpdateName, selfExe, "--auto-update", true, enable, "12:30", null);
-                }
+
+                bool okTask = SystemIntegration.SetScheduledTask(
+                    isUpdate ? SystemIntegration.TaskAutoUpdateName : SystemIntegration.TaskAutoSyncName,
+                    selfExe,
+                    isUpdate ? "--auto-update" : "--auto-sync",
+                    enable,
+                    freq,
+                    dow,
+                    dom,
+                    intervalH,
+                    timeArg,
+                    null);
                 return okTask ? 0 : 1;
             }
             if (arg0 == "--set-priority" && args.Length >= 2)
@@ -166,11 +216,25 @@ namespace RimeWeaselSuite
                 SystemIntegration.SetupStartMenuShortcuts(state);
                 SystemIntegration.RegisterCleanUninstall(state);
                 SystemIntegration.SetWeaselServerIfeoPriority(state.HighPriorityServer, null);
-                SystemIntegration.ConfigureWindowsDefenderExclusions(state.RootDir, true, null);
+                SystemIntegration.ConfigureWindowsDefenderExclusions(state.RootDir, state.UserDataDir, true, null);
                 SystemIntegration.SetLogonWarmupTask(Assembly.GetExecutingAssembly().Location, state.WarmupCache || state.HighPriorityServer, null);
                 SystemIntegration.ManageNativeImage(Assembly.GetExecutingAssembly().Location, true, null);
                 try { JsonHelper.SaveState(statePath, state); } catch { }
                 return 0;
+            }
+            if (arg0 == "--migrate-userdata" && args.Length >= 3)
+            {
+                string targetDir = (args[1] ?? "").Trim().Trim('"');
+                string modeTok = (args[2] ?? "").Trim().ToLowerInvariant();
+                bool deleteOld = (modeTok != "keep");
+                string repFile = args.Length >= 4 ? (args[3] ?? "").Trim().Trim('"') : "";
+                if (!SystemIntegration.IsAdministrator())
+                {
+                    string elevArgs = "--migrate-userdata \"" + targetDir + "\" " + (deleteOld ? "delete" : "keep");
+                    if (!string.IsNullOrEmpty(repFile)) elevArgs += " \"" + repFile + "\"";
+                    return RelaunchElevated(elevArgs);
+                }
+                return PerformMigrateUserDataElevated(state, statePath, targetDir, deleteOld, repFile);
             }
             if (arg0 == "--upgrade-weasel" && args.Length > 1)
             {

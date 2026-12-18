@@ -121,6 +121,15 @@ namespace RimeWeaselSuite
         private Label _lblWeeklyTitle;
         private Label _lblWeeklySub;
         private ModernToggle _chkWeeklyAutoUpdate;
+        private Label _lblUpdateSchedCap;
+        private ModernSelect _cmbUpdateFreq;
+        private ModernSelect _cmbUpdateDay;
+        private ModernTimePicker _dtpUpdateTime;
+        private ModernButton _btnApplyUpdateSched;
+        private bool _updateSchedDirty = false;
+        private string _populatedUpdateDayKind = "";
+        private static readonly string[] UpdateFreqKeys = new string[] { "daily", "weekly", "monthly" };
+        private static readonly string[] WeekdayLabelsZh = new string[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
         private Panel _updateDiv1;
         private Label _lblMirrorTitle;
         private Label _lblMirrorSub;
@@ -145,6 +154,12 @@ namespace RimeWeaselSuite
 
         // Performance page (1)
         private ModernCard _cardPerfPresets;
+        private ModernCard _cardPerfGrammar;
+        private ModernButton _btnGrammarInstall;
+        private ModernButton _btnGrammarRemove;
+        private Label _lblGramCardTitle;
+        private Label _lblGramCardSub;
+        private ModernToggle _chkGrammarEnabled;
         private ModernCard _cardPerfAdv;
         private ModernButton _btnTogglePerfAdv;
         private Label _lblPerfAdvCollapsed;
@@ -168,9 +183,6 @@ namespace RimeWeaselSuite
         private ModernToggle _chkSuperAbbrev;
         private Label _lblSuperAbbrevTitle;
         private Label _lblSuperAbbrevSub;
-        private ModernToggle _chkGrammarEnabled;
-        private Label _lblGrammarTitle;
-        private Label _lblGrammarSub;
         private Label _lblContextualTitle;
         private Label _lblContextualSub;
         private ModernToggle _chkContextual;
@@ -312,11 +324,21 @@ namespace RimeWeaselSuite
         private bool _webDavDecryptFailed = false;
         private System.Windows.Forms.Timer _petSizeDebounceTimer;
         private Font _cachedSwatchFont;
+        private float _cachedSwatchFontPt = -1f;
         private ModernToggle _chkDailySync;
+        private Label _lblDailySyncTitle;
+        private Label _lblDailySyncSub;
+        private Label _lblSyncSchedCap;
+        private ModernSelect _cmbSyncFreq;
+        private ModernSelect _cmbSyncInterval;
+        private ModernSelect _cmbSyncWeekday;
         private ModernTimePicker _dtpSyncTime;
         private Label _lblSyncTimeTip;
+        private Panel _syncSchedDiv1;
         private Label _lblSyncStatus;
         private Label _lblSyncSummary;
+        private static readonly string[] SyncFreqKeys = new string[] { "hourly", "daily", "weekly" };
+        private static readonly int[] SyncIntervalHourValues = new int[] { 1, 2, 4, 6, 12 };
         private bool _suppressSyncEvents = false;
         private List<CloudTarget> _cloudTargets;
 
@@ -330,7 +352,9 @@ namespace RimeWeaselSuite
         private ModernButton _btnOpenUser;
         private ModernButton _btnOfficialSettings;
         private ModernButton _btnImportBackup;
+        private Panel _diagDiv;
         private Label _lblDiagRootNote;
+        private ModernButton _btnMigrateUserData;
         private ModernButton _btnUninstall;
 
         private static readonly string[] PerfProfileKeys = new string[] { "smooth", "extreme", "accuracy", "lite", "custom" };
@@ -1567,6 +1591,10 @@ namespace RimeWeaselSuite
                         ? ("当前启用「" + (skin == "3b" ? "拾光" : "白霜") + "」 · 拖近左右边缘半隐藏；全屏/锁屏默认自动隐身")
                         : "拖近屏幕左右边缘时自动缩进露出半身；全屏与锁屏默认自动隐身休眠";
                 }
+                if (_pageBuilt[6] && _activePageIndex == 6 && !_inLayout)
+                {
+                    LayoutActivePage();
+                }
             }
             finally
             {
@@ -1786,6 +1814,11 @@ namespace RimeWeaselSuite
                                 _chkWeeklyAutoUpdate.Checked = actualWeekly;
                                 _state.AutoUpdateWeekly = actualWeekly;
                             }
+                            if (_pageBuilt[0])
+                            {
+                                SyncOverviewUpdateControlsFromState();
+                                if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
+                            }
                             bool effectiveDaily = actualDaily && _state.IsSyncConfigured();
                             _state.AutoSyncDaily = effectiveDaily;
                             if (_pageBuilt[5] && _chkDailySync != null && _chkDailySync.Checked != effectiveDaily)
@@ -1858,6 +1891,11 @@ namespace RimeWeaselSuite
             if (_btnCheckUpdate != null) _btnCheckUpdate.Enabled = enabled;
             if (_btnUpgradeWeasel != null) _btnUpgradeWeasel.Enabled = enabled;
             if (_chkWeeklyAutoUpdate != null) _chkWeeklyAutoUpdate.Enabled = enabled;
+            bool updSchedOn = enabled && _chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked;
+            if (_cmbUpdateFreq != null) _cmbUpdateFreq.Enabled = updSchedOn;
+            if (_cmbUpdateDay != null) _cmbUpdateDay.Enabled = updSchedOn;
+            if (_dtpUpdateTime != null) _dtpUpdateTime.Enabled = updSchedOn;
+            if (_btnApplyUpdateSched != null) _btnApplyUpdateSched.Enabled = updSchedOn && _updateSchedDirty;
             if (_segMirrorMode != null) _segMirrorMode.Enabled = enabled;
             if (_txtCustomMirror != null) _txtCustomMirror.Enabled = enabled;
             if (_btnOverviewSync != null) _btnOverviewSync.Enabled = enabled;
@@ -1874,6 +1912,8 @@ namespace RimeWeaselSuite
             if (_chkTraditionalize != null) _chkTraditionalize.Enabled = enabled;
             if (_chkSuperAbbrev != null) _chkSuperAbbrev.Enabled = enabled;
             if (_chkGrammarEnabled != null) _chkGrammarEnabled.Enabled = enabled;
+            if (_btnGrammarInstall != null) _btnGrammarInstall.Enabled = enabled;
+            if (_btnGrammarRemove != null) _btnGrammarRemove.Enabled = enabled;
             if (_chkWarmupCache != null) _chkWarmupCache.Enabled = enabled;
             if (_chkHighPriority != null) _chkHighPriority.Enabled = enabled;
             if (_chkSlimFontChain != null) _chkSlimFontChain.Enabled = enabled;
@@ -1946,8 +1986,12 @@ namespace RimeWeaselSuite
             if (_btnWebDavTest != null) _btnWebDavTest.Enabled = enabled;
             if (_segSyncMode != null) _segSyncMode.Enabled = enabled;
             bool isLocal = GetSelectedSyncMode() == "local";
+            bool syncSchedOn = enabled && !isLocal && _chkDailySync != null && _chkDailySync.Checked;
             if (_chkDailySync != null) _chkDailySync.Enabled = enabled && !isLocal;
-            if (_dtpSyncTime != null) _dtpSyncTime.Enabled = enabled && !isLocal && _chkDailySync != null && _chkDailySync.Checked;
+            if (_cmbSyncFreq != null) _cmbSyncFreq.Enabled = syncSchedOn;
+            if (_cmbSyncInterval != null) _cmbSyncInterval.Enabled = syncSchedOn;
+            if (_cmbSyncWeekday != null) _cmbSyncWeekday.Enabled = syncSchedOn;
+            if (_dtpSyncTime != null) _dtpSyncTime.Enabled = syncSchedOn;
 
             if (_btnRestart != null) _btnRestart.Enabled = enabled;
             if (_btnFixAcl != null) _btnFixAcl.Enabled = enabled;
@@ -1955,6 +1999,7 @@ namespace RimeWeaselSuite
             if (_btnOpenUser != null) _btnOpenUser.Enabled = enabled;
             if (_btnOfficialSettings != null) _btnOfficialSettings.Enabled = enabled;
             if (_btnImportBackup != null) _btnImportBackup.Enabled = enabled;
+            if (_btnMigrateUserData != null) _btnMigrateUserData.Enabled = enabled;
             if (_btnUninstall != null) _btnUninstall.Enabled = enabled;
         }
 
@@ -1966,7 +2011,6 @@ namespace RimeWeaselSuite
             {
                 RefreshOverviewLabels();
                 SyncOverviewUpdateControlsFromState();
-                if (_chkWeeklyAutoUpdate != null) _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly;
                 if (_pageBuilt[1]) LoadPerfControlsFromState();
                 if (_pageBuilt[2]) { LoadStyleControlsFromState(); SyncCandidatePreviewFromControls(); }
                 if (_pageBuilt[3]) { LoadKeysControlsFromState(); SyncShiftTipPreviewFromControls(); }
@@ -1999,14 +2043,35 @@ namespace RimeWeaselSuite
             string ver = string.IsNullOrEmpty(_state.WeaselVersion) ? "未知" : _state.WeaselVersion;
             _lblWeaselVer.Text = "小狼毫引擎：" + ver + "  |  方案：" + InstalledState.GetPerfProfileDisplayName(_state.PerfProfile);
             _lblIceVer.Text = "雾凇拼音词库：" + (string.IsNullOrEmpty(_state.RimeIceSha) ? "内置快照" : _state.RimeIceSha + " (" + ShortDate(_state.RimeIceDate) + ")");
-            _lblGramVer.Text = _state.GrammarEnabled
-                ? "万象语义模型：" + (string.IsNullOrEmpty(_state.GramUpdatedAt) ? "LTS" : ShortDate(_state.GramUpdatedAt) + string.Format(" ({0:F0} MB)", _state.GramSize / 1048576.0))
-                : "万象语义模型：已关闭（轻量模式）";
+
+            bool gramFileOk = SystemIntegration.IsGrammarModelInstalled(_state.UserDataDir);
+            long gramBytes = gramFileOk ? (_state.GramSize > 0 ? _state.GramSize : SystemIntegration.GetGrammarModelFileSize(_state.UserDataDir)) : 0;
+            if (!gramFileOk)
+            {
+                _lblGramVer.Text = "万象语义模型：未安装（纯雾凇词库）";
+            }
+            else if (_state.GrammarEnabled)
+            {
+                _lblGramVer.Text = "万象语义模型：" + (string.IsNullOrEmpty(_state.GramUpdatedAt) ? "LTS" : ShortDate(_state.GramUpdatedAt)) + string.Format(" ({0:F0} MB · 已启用)", gramBytes / 1048576.0);
+            }
+            else
+            {
+                _lblGramVer.Text = string.Format("万象语义模型：已安装 · 已停用 ({0:F0} MB)", gramBytes / 1048576.0);
+            }
+
             _lblLastUpdate.Text = "最近检查时间：" + FormatLocalTime(_state.LastUpdateUtc);
-            _lblPaths.Text = string.Format("安装目录：{0}\r\n词库目录：{1}", _state.WeaselDir, _state.UserDataDir);
+            bool isSplitUser = SystemIntegration.IsCustomSplitUserData(_state.RootDir, _state.UserDataDir);
+            _lblPaths.Text = string.Format("安装目录：{0}\r\n{1}{2}",
+                _state.WeaselDir,
+                isSplitUser ? "词库目录 (独立)：" : "词库目录：",
+                _state.UserDataDir);
             if (_lblEngineProfile != null)
             {
                 _lblEngineProfile.Text = "方案：" + InstalledState.GetPerfProfileDisplayName(_state.PerfProfile);
+            }
+            if (_pageBuilt[7])
+            {
+                RefreshDiagRootNoteText();
             }
         }
 
