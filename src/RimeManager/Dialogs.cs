@@ -405,26 +405,7 @@ namespace RimeWeaselSuite
                 string picked;
                 if (ModernFolderPicker.TryPickFolder(this, "选择词库与模型迁移目标文件夹（可直接输入或粘贴隐藏目录路径）", _txtTargetDir.Text, out picked))
                 {
-                    string sel = picked.Trim();
-                    string trimmed = sel.TrimEnd('\\');
-                    string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                    if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
-                        !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (Directory.Exists(trimmed) && Directory.GetFileSystemEntries(trimmed).Length == 0)
-                        {
-                            sel = trimmed;
-                        }
-                        else
-                        {
-                            sel = Path.Combine(baseForCombine, "UserData");
-                        }
-                    }
-                    else
-                    {
-                        sel = trimmed;
-                    }
-                    _txtTargetDir.Text = sel;
+                    _txtTargetDir.Text = SystemIntegration.NormalizePickedUserDataDir(picked);
                 }
             };
 

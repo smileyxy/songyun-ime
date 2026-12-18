@@ -473,6 +473,82 @@ end
 
 return M
 ");
+
+            WriteLuaScriptUtf8Lf(Path.Combine(luaDir, "suite_emoji_demote.lua"),
+@"-- Managed by Rime Weasel OneClick Suite: smart page-tail demotion for simplifier@emoji candidates
+local M = {}
+
+function M.init(env)
+    local cfg = env.engine.schema.config
+    local ps = cfg:get_int(""menu/page_size"") or 5
+    if ps < 3 then ps = 3 end
+    env.page_size = ps
+end
+
+function M.tags_match(seg, env)
+    if not seg:has_tag(""abc"") then return false end
+    return env.engine.context:get_option(""emoji"") == true
+end
+
+function M.func(input, env)
+    local ps = env.page_size or 5
+    local slot_limit = ps - 1
+    if slot_limit < 2 then slot_limit = 2 end
+    local scan_budget = ps * 4
+
+    local full_emojis = {}
+    local partial_emojis = {}
+    local normal_count = 0
+    local first_end = -1
+    local in_full_group = true
+    local flushed_full = false
+    local scanned = 0
+
+    for cand in input:iter() do
+        scanned = scanned + 1
+        local is_emoji = (cand.type == ""simplified"")
+        if first_end < 0 and not is_emoji then
+            first_end = cand._end
+        end
+        if in_full_group and first_end >= 0 and cand._end < first_end then
+            in_full_group = false
+            flushed_full = true
+            for _, ec in ipairs(full_emojis) do
+                yield(ec)
+                normal_count = normal_count + 1
+            end
+            full_emojis = {}
+        end
+        if is_emoji then
+            if in_full_group then
+                table.insert(full_emojis, cand)
+            else
+                table.insert(partial_emojis, cand)
+            end
+        else
+            yield(cand)
+            normal_count = normal_count + 1
+            if normal_count >= slot_limit or scanned >= scan_budget then
+                break
+            end
+        end
+    end
+
+    if not flushed_full then
+        for _, ec in ipairs(full_emojis) do
+            yield(ec)
+        end
+    end
+    for _, ec in ipairs(partial_emojis) do
+        yield(ec)
+    end
+    for cand in input:iter() do
+        yield(cand)
+    end
+end
+
+return M
+");
         }
 
         private static void WriteLuaScriptUtf8Lf(string path, string content)

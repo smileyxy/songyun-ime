@@ -503,6 +503,7 @@ namespace RimeWeaselSuite
                 if (emojiEnabled)
                 {
                     sb.AppendLine("    - simplifier@emoji");
+                    sb.AppendLine("    - lua_filter@*suite_emoji_demote");
                 }
                 if (tradEnabled)
                 {

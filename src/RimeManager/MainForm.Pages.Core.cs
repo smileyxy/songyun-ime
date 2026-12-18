@@ -1345,7 +1345,7 @@ namespace RimeWeaselSuite
             };
             _lblEmojiTitle = MakeDualLineToggleRow(_cardStyleVisual, 16, 253,
                 "Emoji 表情候选",
-                "输入常见情绪或物品词时自动在候选中附带表情符号（Ctrl+Shift+4 可切简繁）",
+                "输入情绪或物品词时在候选栏靠后附带表情，不抢占高频汉字位（Ctrl+Shift+4 切简繁）",
                 _chkEmoji, 666, out _lblEmojiSub);
 
             _cardStyleVisual.Controls.AddRange(new Control[]

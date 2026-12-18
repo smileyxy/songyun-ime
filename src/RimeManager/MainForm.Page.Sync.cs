@@ -541,7 +541,7 @@ namespace RimeWeaselSuite
                 Location = new Point(16, 134),
                 Size = new Size(634, 22),
                 AutoEllipsis = true,
-                Text = string.IsNullOrEmpty(_state.LastSyncUtc) ? "尚未执行过同步" : "上次同步：" + FormatLocalTime(_state.LastSyncUtc),
+                Text = FormatSyncStatusDisplay(false),
                 BackColor = Color.Transparent
             };
             _toolTip.SetToolTip(_lblSyncStatus, _lblSyncStatus.Text);
@@ -607,11 +607,31 @@ namespace RimeWeaselSuite
                 UpdateWebDavPresetHint(preset);
                 UpdateWebDavPreviewAndSummary();
                 UpdateSyncModeUi();
+                if (_lblSyncStatus != null)
+                {
+                    _lblSyncStatus.Text = FormatSyncStatusDisplay(false);
+                    _toolTip.SetToolTip(_lblSyncStatus, _lblSyncStatus.Text);
+                }
             }
             finally
             {
                 _suppressSyncEvents = false;
             }
+        }
+
+        private string FormatSyncStatusDisplay(bool justSucceeded)
+        {
+            if (_state == null || string.IsNullOrEmpty(_state.LastSyncUtc))
+            {
+                return "尚未执行过同步";
+            }
+            string prefix = justSucceeded ? "同步成功：" : "上次同步：";
+            string baseText = prefix + FormatLocalTime(_state.LastSyncUtc);
+            if (!string.IsNullOrWhiteSpace(_state.LastSyncSummary))
+            {
+                return baseText + " · " + _state.LastSyncSummary.Trim();
+            }
+            return baseText;
         }
 
         private void GetSelectedSyncSchedule(out string freq, out int intervalHours, out int dayOfWeek, out string timeHHmm)

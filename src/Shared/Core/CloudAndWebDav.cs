@@ -328,6 +328,80 @@ namespace RimeWeaselSuite
                 if (log != null) log("设置云盘固定属性时跳过: " + ex.Message);
             }
         }
+
+        public static string BuildFolderSyncSummary(string syncDir, string installationId)
+        {
+            if (string.IsNullOrWhiteSpace(syncDir) || !Directory.Exists(syncDir))
+            {
+                return "本地云盘目录同步完成";
+            }
+
+            string safeId = (installationId ?? "").Trim();
+            int exportedFiles = 0;
+            int peerDevices = 0;
+
+            try
+            {
+                if (!string.IsNullOrEmpty(safeId))
+                {
+                    string localSub = Path.Combine(syncDir, safeId);
+                    if (Directory.Exists(localSub))
+                    {
+                        string[] files = Directory.GetFiles(localSub);
+                        for (int i = 0; i < files.Length; i++)
+                        {
+                            string fn = Path.GetFileName(files[i]);
+                            if (string.Equals(fn, ".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(fn, "Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(fn, "desktop.ini", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                            exportedFiles++;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                string[] subDirs = Directory.GetDirectories(syncDir);
+                for (int i = 0; i < subDirs.Length; i++)
+                {
+                    string dirName = Path.GetFileName(subDirs[i].TrimEnd('\\', '/'));
+                    if (string.IsNullOrEmpty(dirName) || dirName.StartsWith(".", StringComparison.Ordinal)) continue;
+                    if (!string.IsNullOrEmpty(safeId) && string.Equals(dirName, safeId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        string[] peerDbs = Directory.GetFiles(subDirs[i], "*.userdb.txt");
+                        if (peerDbs != null && peerDbs.Length > 0)
+                        {
+                            peerDevices++;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            if (exportedFiles > 0 && peerDevices > 0)
+            {
+                return string.Format("导出 {0} 个文件，合并 {1} 台他端设备", exportedFiles, peerDevices);
+            }
+            if (exportedFiles > 0)
+            {
+                return string.Format("导出 {0} 个文件，暂未发现他端设备", exportedFiles);
+            }
+            if (peerDevices > 0)
+            {
+                return string.Format("合并 {0} 台他端设备", peerDevices);
+            }
+            return "本地云盘目录同步完成";
+        }
     }
 
     public static class SecretStore
@@ -1320,7 +1394,14 @@ namespace RimeWeaselSuite
 
         public static bool ExecuteFullWebDavSync(InstalledState state, Action<string> log, out string summary)
         {
+            string unusedCompact;
+            return ExecuteFullWebDavSync(state, log, out summary, out unusedCompact);
+        }
+
+        public static bool ExecuteFullWebDavSync(InstalledState state, Action<string> log, out string summary, out string compactSummary)
+        {
             summary = "";
+            compactSummary = "";
             if (state == null)
             {
                 summary = "内部状态为空，无法执行 WebDAV 同步。";
@@ -1403,7 +1484,8 @@ namespace RimeWeaselSuite
                 return false;
             }
 
-            summary = string.Format("WebDAV 同步完成（拉取 {0} 个，未变跳过 {1} 个，上传本机 {2} 个）", pulled, skipped, pushed);
+            compactSummary = string.Format("拉取 {0} 个，跳过 {1} 个，上传 {2} 个文件", pulled, skipped, pushed);
+            summary = string.Format("WebDAV 同步完成（{0}）", compactSummary);
             if (log != null) log(summary);
             return true;
         }

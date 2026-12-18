@@ -57,6 +57,7 @@ namespace RimeWeaselSuite
         public long GramSize { get; set; }
         public string LastUpdateUtc { get; set; }
         public string LastSyncUtc { get; set; }
+        public string LastSyncSummary { get; set; }
         public string MirrorMode { get; set; }
         public string CustomMirrorPrefix { get; set; }
         public string PerfProfile { get; set; }
@@ -181,6 +182,7 @@ namespace RimeWeaselSuite
                 GramSize = 0,
                 LastUpdateUtc = DateTime.UtcNow.ToString("o"),
                 LastSyncUtc = "",
+                LastSyncSummary = "",
                 MirrorMode = "auto",
                 CustomMirrorPrefix = "",
                 PaddingPreset = "balanced",

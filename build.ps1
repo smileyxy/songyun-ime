@@ -279,8 +279,9 @@ if ($needOffline) {
 }
 
 Write-Step "2b/6 Validating pet manifest, syncing generated tables, and packing sprite atlases..."
+$global:LASTEXITCODE = 0
 & (Join-Path $RootDir "scripts\sync-pet-manifest.ps1")
-if ($LASTEXITCODE -ne 0) { throw "sync-pet-manifest.ps1 failed" }
+if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "sync-pet-manifest.ps1 failed (exit=$LASTEXITCODE)" }
 
 Write-Step "3/6 Compiling RimeManager.exe and SetupStub.exe (SongYun v$SuiteVersion, C# 5.0 / .NET 4.x)..."
 $sharedCsList = @(Get-ChildItem (Join-Path $RootDir "src\Shared") -Recurse -Filter "*.cs" | Sort-Object FullName | ForEach-Object { $_.FullName })

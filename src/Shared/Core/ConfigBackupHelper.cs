@@ -66,6 +66,7 @@ namespace RimeWeaselSuite
             clone.GramSize = 0;
             clone.LastUpdateUtc = "";
             clone.LastSyncUtc = "";
+            clone.LastSyncSummary = "";
             clone.InstallationId = "";
             clone.SyncMode = "local";
             clone.SyncDir = "";

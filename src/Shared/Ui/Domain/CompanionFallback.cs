@@ -602,12 +602,12 @@ namespace RimeWeaselSuite
             SetFeedback("正在执行多端词库同步...");
             var t = new Thread(delegate()
             {
-                string summary;
+                string summary, compactSummary = "";
                 bool ok = false;
                 string mode = InstalledState.SanitizeSyncMode(_state.SyncMode, _state.SyncDir);
                 if (mode == "webdav")
                 {
-                    ok = WebDavSyncClient.ExecuteFullWebDavSync(_state, null, out summary);
+                    ok = WebDavSyncClient.ExecuteFullWebDavSync(_state, null, out summary, out compactSummary);
                 }
                 else
                 {
@@ -616,11 +616,20 @@ namespace RimeWeaselSuite
                         CloudSyncDetector.PinCloudFolderLocally(_state.SyncDir, null);
                     }
                     ok = SystemIntegration.SyncWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, null);
-                    summary = ok ? "多端目录同步已完成" : "同步返回非零";
+                    if (ok)
+                    {
+                        compactSummary = CloudSyncDetector.BuildFolderSyncSummary(_state.SyncDir, _state.InstallationId);
+                        summary = "多端目录同步已完成（" + compactSummary + "）";
+                    }
+                    else
+                    {
+                        summary = "同步返回非零";
+                    }
                 }
                 if (ok)
                 {
                     _state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                    _state.LastSyncSummary = compactSummary ?? "";
                     if (!string.IsNullOrEmpty(_statePath))
                     {
                         try { JsonHelper.SaveState(_statePath, _state); } catch { }

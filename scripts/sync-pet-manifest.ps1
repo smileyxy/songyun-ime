@@ -983,3 +983,4 @@ if (-not $Force -and $allAtlasExist -and $prevFp -eq $totalFingerprint -and -not
 [System.IO.File]::WriteAllText($fpFile, $totalFingerprint, $Utf8NoBom)
 
 Write-Host ("    Pet pipeline synced: {0} strip frames/skin, {1} festivals, atlases packed to build\pet_atlas\" -f $stripFrameRefs3a.Count, $festivals.Count) -ForegroundColor Green
+exit 0

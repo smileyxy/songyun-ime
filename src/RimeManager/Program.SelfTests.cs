@@ -1408,10 +1408,86 @@ namespace RimeWeaselSuite
                     }
                 }
 
+                // 19. Emoji smart demotion Lua filter, LastSyncSummary persistence, and UserData picker normalization
+                InstalledState emojiState = InstalledState.CreateDefault(Path.Combine(tmpDir, "EmojiProbe"));
+                emojiState.EnginePipelineMode = "fast";
+                emojiState.EmojiEnabled = true;
+                ConfigGenerator.ApplyAllCustomConfigs(emojiState);
+                string emojiIceYaml = File.ReadAllText(Path.Combine(emojiState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                int idxSimplEmoji = emojiIceYaml.IndexOf("    - simplifier@emoji", StringComparison.Ordinal);
+                int idxEmojiDemote = emojiIceYaml.IndexOf("    - lua_filter@*suite_emoji_demote", StringComparison.Ordinal);
+                int idxTrad = emojiIceYaml.IndexOf("    - simplifier@traditionalize", StringComparison.Ordinal);
+                if (idxSimplEmoji < 0 || idxEmojiDemote <= idxSimplEmoji || idxTrad <= idxEmojiDemote)
+                    throw new InvalidOperationException("fast+emoji filter ordering invalid in rime_ice.custom.yaml");
+                string demoteLuaPath = Path.Combine(emojiState.UserDataDir, "lua", "suite_emoji_demote.lua");
+                if (!File.Exists(demoteLuaPath) || !File.ReadAllText(demoteLuaPath, Encoding.UTF8).Contains("cand.type == \"simplified\""))
+                    throw new InvalidOperationException("suite_emoji_demote.lua missing or malformed");
+
+                emojiState.EmojiEnabled = false;
+                ConfigGenerator.ApplyAllCustomConfigs(emojiState);
+                string emojiOffYaml = File.ReadAllText(Path.Combine(emojiState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (emojiOffYaml.Contains("suite_emoji_demote"))
+                    throw new InvalidOperationException("suite_emoji_demote must not emit when EmojiEnabled=false");
+
+                emojiState.EmojiEnabled = true;
+                emojiState.EnginePipelineMode = "cpp";
+                ConfigGenerator.ApplyAllCustomConfigs(emojiState);
+                string emojiCppYaml = File.ReadAllText(Path.Combine(emojiState.UserDataDir, "rime_ice.custom.yaml"), Encoding.UTF8);
+                if (emojiCppYaml.Contains("lua_filter@"))
+                    throw new InvalidOperationException("cpp pipeline must keep zero lua_filter entries");
+
+                string mockSyncRoot = Path.Combine(tmpDir, "MockSyncSummary");
+                string localSyncSub = Path.Combine(mockSyncRoot, "Win-Test");
+                Directory.CreateDirectory(localSyncSub);
+                File.WriteAllText(Path.Combine(localSyncSub, "rime_ice.userdb.txt"), "#db", Encoding.UTF8);
+                File.WriteAllText(Path.Combine(localSyncSub, "user.yaml"), "var: 1", Encoding.UTF8);
+                File.WriteAllText(Path.Combine(localSyncSub, ".DS_Store"), "junk", Encoding.UTF8);
+                string sum0 = CloudSyncDetector.BuildFolderSyncSummary(mockSyncRoot, "Win-Test");
+                if (sum0 != "导出 2 个文件，暂未发现他端设备")
+                    throw new InvalidOperationException("BuildFolderSyncSummary 0-peer mismatch: " + sum0);
+
+                string iosSyncSub = Path.Combine(mockSyncRoot, "iOS-Test");
+                Directory.CreateDirectory(iosSyncSub);
+                File.WriteAllText(Path.Combine(iosSyncSub, "rime_ice.userdb.txt"), "#peer", Encoding.UTF8);
+                string macSyncSub = Path.Combine(mockSyncRoot, "Mac-Test");
+                Directory.CreateDirectory(macSyncSub);
+                File.WriteAllText(Path.Combine(macSyncSub, "rime_ice.userdb.txt"), "#peer2", Encoding.UTF8);
+                string sum2 = CloudSyncDetector.BuildFolderSyncSummary(mockSyncRoot, "Win-Test");
+                if (sum2 != "导出 2 个文件，合并 2 台他端设备")
+                    throw new InvalidOperationException("BuildFolderSyncSummary 2-peer mismatch: " + sum2);
+
+                s.LastSyncSummary = sum2;
+                string sumStateFile = Path.Combine(tmpDir, "Manager", "sync_sum_state.json");
+                JsonHelper.SaveState(sumStateFile, s);
+                InstalledState loadedSum = JsonHelper.LoadState(sumStateFile);
+                if (loadedSum == null || loadedSum.LastSyncSummary != sum2)
+                    throw new InvalidOperationException("LastSyncSummary roundtrip failed");
+                InstalledState portableClone = ConfigBackupHelper.CreatePortableStateSnapshot(s);
+                if (!string.IsNullOrEmpty(portableClone.LastSyncSummary))
+                    throw new InvalidOperationException("CreatePortableStateSnapshot must reset LastSyncSummary");
+
+                string nonEmptyPick = Path.Combine(tmpDir, "NonEmptyPick");
+                Directory.CreateDirectory(nonEmptyPick);
+                File.WriteAllText(Path.Combine(nonEmptyPick, "marker.txt"), "1", Encoding.UTF8);
+                string emptyCustomPick = Path.Combine(tmpDir, "CustomEmptyTarget");
+                Directory.CreateDirectory(emptyCustomPick);
+                if (SystemIntegration.NormalizePickedUserDataDir(@"D:\") != @"D:\Rime\UserData")
+                    throw new InvalidOperationException("NormalizePickedUserDataDir drive root failed");
+                if (SystemIntegration.NormalizePickedUserDataDir(nonEmptyPick) != Path.Combine(nonEmptyPick, "Rime", "UserData"))
+                    throw new InvalidOperationException("NormalizePickedUserDataDir non-empty dir failed");
+                if (SystemIntegration.NormalizePickedUserDataDir(Path.Combine(tmpDir, "SomeParent", "Rime")) != Path.Combine(tmpDir, "SomeParent", "Rime", "UserData"))
+                    throw new InvalidOperationException("NormalizePickedUserDataDir \\Rime parent failed");
+                if (SystemIntegration.NormalizePickedUserDataDir(Path.Combine(tmpDir, "Already", "UserData")) != Path.Combine(tmpDir, "Already", "UserData"))
+                    throw new InvalidOperationException("NormalizePickedUserDataDir \\UserData passthrough failed");
+                if (SystemIntegration.NormalizePickedUserDataDir(Path.Combine(tmpDir, "Already", "RimeUserData")) != Path.Combine(tmpDir, "Already", "RimeUserData"))
+                    throw new InvalidOperationException("NormalizePickedUserDataDir \\RimeUserData passthrough failed");
+                if (SystemIntegration.NormalizePickedUserDataDir(emptyCustomPick) != emptyCustomPick)
+                    throw new InvalidOperationException("NormalizePickedUserDataDir existing empty folder passthrough failed");
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

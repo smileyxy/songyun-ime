@@ -116,7 +116,7 @@ namespace RimeWeaselSuite
             _detectedExisting = skipHostProbe ? overrideExisting : SystemIntegration.DetectExistingSongYunInstallation();
             SuspendLayout();
             Text = ProductIdentity.SetupTitleZh;
-            ClientSize = new Size(740, 600);
+            ClientSize = new Size(740, 628);
             MinimumSize = new Size(680, 560);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -326,22 +326,7 @@ namespace RimeWeaselSuite
                 string picked;
                 if (ModernFolderPicker.TryPickFolder(this, "选择独立词库与模型数据目录（可直接输入或粘贴隐藏目录路径）", _txtCustomUserData.Text, out picked))
                 {
-                    string sel = picked.Trim();
-                    string trimmed = sel.TrimEnd('\\');
-                    string baseForCombine = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                    bool isEmptyDir = false;
-                    try { isEmptyDir = Directory.Exists(baseForCombine) && Directory.GetFileSystemEntries(baseForCombine).Length == 0; } catch { }
-                    if (!trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) &&
-                        !trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase) &&
-                        !isEmptyDir)
-                    {
-                        sel = Path.Combine(baseForCombine, "UserData");
-                    }
-                    else
-                    {
-                        sel = (trimmed.Length == 2 && trimmed[1] == ':') ? (trimmed + "\\") : trimmed;
-                    }
-                    _txtCustomUserData.Text = sel;
+                    _txtCustomUserData.Text = SystemIntegration.NormalizePickedUserDataDir(picked);
                 }
             };
 

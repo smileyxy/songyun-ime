@@ -173,6 +173,38 @@ namespace RimeWeaselSuite
                    nb.StartsWith(na + "\\", StringComparison.OrdinalIgnoreCase);
         }
 
+        public static string NormalizePickedUserDataDir(string pickedPath)
+        {
+            string raw = ExpandUserPath(pickedPath);
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string trimmed = raw.TrimEnd('\\', '/');
+            if (trimmed.Length == 0) return "";
+            if (trimmed.Length == 2 && trimmed[1] == ':')
+            {
+                return Path.Combine(trimmed + "\\", "Rime", "UserData");
+            }
+            if (trimmed.EndsWith("\\UserData", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.EndsWith("\\RimeUserData", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+            if (trimmed.EndsWith("\\Rime", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.Combine(trimmed, "UserData");
+            }
+            bool isEmptyDir = false;
+            try
+            {
+                isEmptyDir = Directory.Exists(trimmed) && Directory.GetFileSystemEntries(trimmed).Length == 0;
+            }
+            catch { }
+            if (isEmptyDir)
+            {
+                return trimmed;
+            }
+            return Path.Combine(trimmed, "Rime", "UserData");
+        }
+
         public static bool IsCustomSplitUserData(string rootDir, string userDataDir)
         {
             string normUser = NormalizePathClean(userDataDir);
@@ -197,7 +229,7 @@ namespace RimeWeaselSuite
             }
             if (!Path.IsPathRooted(raw) || raw.Length < 3 || raw[1] != ':' || (raw[2] != '\\' && raw[2] != '/'))
             {
-                error = "词库数据目录必须是完整的绝对路径（例如 E:\\RimeData\\UserData）。";
+                error = "词库数据目录必须是完整的绝对路径（例如 E:\\Rime\\UserData）。";
                 return false;
             }
             string full;
@@ -212,7 +244,7 @@ namespace RimeWeaselSuite
             }
             if (full.Length <= 2)
             {
-                error = "不能直接将磁盘根目录设为词库数据目录，请选择或新建子文件夹（如 E:\\RimeData\\UserData）。";
+                error = "不能直接将磁盘根目录设为词库数据目录，请选择或新建子文件夹（如 E:\\Rime\\UserData）。";
                 return false;
             }
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\', '/');

@@ -1121,20 +1121,21 @@ namespace RimeWeaselSuite
                         return;
                     }
 
-                    string resultSummary;
-                    bool ok = ExecuteSyncNowOnWorker(out resultSummary);
+                    string resultSummary, compactSummary;
+                    bool ok = ExecuteSyncNowOnWorker(out resultSummary, out compactSummary);
 
                     if (ok)
                     {
                         _state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        _state.LastSyncSummary = compactSummary ?? "";
                         SaveStateSafe();
                     }
                     SafeUi(delegate
                     {
                         _lblSyncStatus.Text = ok
-                            ? "同步成功：" + FormatLocalTime(_state.LastSyncUtc)
+                            ? FormatSyncStatusDisplay(true)
                             : "同步未完成，请检查详情";
-                        _toolTip.SetToolTip(_lblSyncStatus, resultSummary);
+                        _toolTip.SetToolTip(_lblSyncStatus, ok ? _lblSyncStatus.Text : resultSummary);
                         SetFooterStatus(_lblSyncStatus.Text);
                         if (ok)
                         {
@@ -1278,18 +1279,27 @@ namespace RimeWeaselSuite
             t.Start();
         }
 
-        private bool ExecuteSyncNowOnWorker(out string resultSummary)
+        private bool ExecuteSyncNowOnWorker(out string resultSummary, out string compactSummary)
         {
             string mode = InstalledState.SanitizeSyncMode(_state.SyncMode, _state.SyncDir);
             if (mode == "webdav")
             {
-                return WebDavSyncClient.ExecuteFullWebDavSync(_state, AppendLog, out resultSummary);
+                return WebDavSyncClient.ExecuteFullWebDavSync(_state, AppendLog, out resultSummary, out compactSummary);
             }
             string effectiveSyncDir = _state.GetEffectiveSyncDir();
             CloudSyncDetector.PinCloudFolderLocally(effectiveSyncDir, AppendLog);
             ConfigGenerator.WriteInstallationYaml(_state.UserDataDir, _state.InstallationId, effectiveSyncDir, _state.WeaselVersion);
             bool ok = SystemIntegration.SyncWeasel(_state.WeaselDir, _state.RootDir, AppendLog);
-            resultSummary = ok ? "本地云盘目录双向同步成功" : "同步未完成，请检查日志";
+            if (ok)
+            {
+                compactSummary = CloudSyncDetector.BuildFolderSyncSummary(effectiveSyncDir, _state.InstallationId);
+                resultSummary = "本地云盘目录双向同步成功（" + compactSummary + "）";
+            }
+            else
+            {
+                compactSummary = "";
+                resultSummary = "同步未完成，请检查日志";
+            }
             return ok;
         }
 
@@ -1308,11 +1318,12 @@ namespace RimeWeaselSuite
             {
                 try
                 {
-                    string resultSummary;
-                    bool ok = ExecuteSyncNowOnWorker(out resultSummary);
+                    string resultSummary, compactSummary;
+                    bool ok = ExecuteSyncNowOnWorker(out resultSummary, out compactSummary);
                     if (ok)
                     {
                         _state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        _state.LastSyncSummary = compactSummary ?? "";
                         SaveStateSafe();
                     }
                     SafeUi(delegate
@@ -1320,11 +1331,11 @@ namespace RimeWeaselSuite
                         if (_pageBuilt[5] && _lblSyncStatus != null)
                         {
                             _lblSyncStatus.Text = ok
-                                ? "同步成功：" + FormatLocalTime(_state.LastSyncUtc)
+                                ? FormatSyncStatusDisplay(true)
                                 : "同步未完成，请检查详情";
-                            _toolTip.SetToolTip(_lblSyncStatus, resultSummary);
+                            _toolTip.SetToolTip(_lblSyncStatus, ok ? _lblSyncStatus.Text : resultSummary);
                         }
-                        SetFooterStatus(ok ? "词库同步完成：" + FormatLocalTime(_state.LastSyncUtc) : "同步未完成");
+                        SetFooterStatus(ok ? FormatSyncStatusDisplay(true) : "同步未完成");
                         if (ok) ShowToast(resultSummary, false);
                         else ShowMsg(resultSummary, "多端同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     });

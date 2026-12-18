@@ -635,6 +635,7 @@ namespace RimeWeaselSuite
                 state.AutoUpdateTime = InstalledState.SanitizeTimeHHmm(prev.AutoUpdateTime, "12:30");
                 state.AutoSyncDaily = prev.AutoSyncDaily;
                 state.LastSyncUtc = prev.LastSyncUtc;
+                state.LastSyncSummary = prev.LastSyncSummary ?? "";
                 state.AutoSyncFreq = InstalledState.SanitizeSyncFreq(prev.AutoSyncFreq);
                 state.AutoSyncIntervalHours = InstalledState.SanitizeSyncIntervalHours(prev.AutoSyncIntervalHours);
                 state.AutoSyncDayOfWeek = InstalledState.SanitizeDayOfWeek(prev.AutoSyncDayOfWeek);

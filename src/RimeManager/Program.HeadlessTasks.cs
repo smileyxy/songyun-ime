@@ -253,11 +253,12 @@ namespace RimeWeaselSuite
                         WriteLogFile(state, "auto-sync.log", sb.ToString());
                         return 0;
                     }
-                    string summary;
-                    bool okDav = WebDavSyncClient.ExecuteFullWebDavSync(state, log, out summary);
+                    string summary, compactSummary;
+                    bool okDav = WebDavSyncClient.ExecuteFullWebDavSync(state, log, out summary, out compactSummary);
                     if (okDav)
                     {
                         state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                        state.LastSyncSummary = compactSummary ?? "";
                         JsonHelper.SaveStatePreservingCompanion(statePath, state);
                     }
                     WriteLogFile(state, "auto-sync.log", sb.ToString());
@@ -276,6 +277,7 @@ namespace RimeWeaselSuite
                 if (ok)
                 {
                     state.LastSyncUtc = DateTime.UtcNow.ToString("o");
+                    state.LastSyncSummary = CloudSyncDetector.BuildFolderSyncSummary(state.SyncDir, state.InstallationId);
                     JsonHelper.SaveStatePreservingCompanion(statePath, state);
                 }
                 WriteLogFile(state, "auto-sync.log", sb.ToString());
