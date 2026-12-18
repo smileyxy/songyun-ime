@@ -113,11 +113,28 @@ namespace RimeWeaselSuite
 
             if (_btnUpgradeWeasel != null && _btnUpgradeWeasel.Visible)
             {
+                ModernButtonVariant wantWeaselVar = (_btnUpgradeSuite != null && _btnUpgradeSuite.Visible)
+                    ? ModernButtonVariant.Secondary
+                    : ModernButtonVariant.Primary;
+                if (_btnUpgradeWeasel.Variant != wantWeaselVar)
+                {
+                    _btnUpgradeWeasel.Variant = wantWeaselVar;
+                    _btnUpgradeWeasel.ApplyTheme(_palette);
+                }
                 Size upgSz = TextRenderer.MeasureText(_btnUpgradeWeasel.Text ?? "", _btnUpgradeWeasel.Font, new Size(400, hdrBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 int upgW = Math.Max((int)Math.Round(84f * s), upgSz.Width + (int)Math.Round(22f * s));
                 int upgX = rightBound - (int)Math.Round(8f * s) - upgW;
                 _btnUpgradeWeasel.Bounds = new Rectangle(upgX, hdrBtnY, upgW, hdrBtnH);
                 rightBound = upgX;
+            }
+
+            if (_btnUpgradeSuite != null && _btnUpgradeSuite.Visible)
+            {
+                Size suiteSz = TextRenderer.MeasureText(_btnUpgradeSuite.Text ?? "", _btnUpgradeSuite.Font, new Size(400, hdrBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                int suiteW = Math.Max((int)Math.Round(88f * s), suiteSz.Width + (int)Math.Round(22f * s));
+                int suiteX = rightBound - (int)Math.Round(8f * s) - suiteW;
+                _btnUpgradeSuite.Bounds = new Rectangle(suiteX, hdrBtnY, suiteW, hdrBtnH);
+                rightBound = suiteX;
             }
 
             if (_pnlUpdateStatusPill != null)

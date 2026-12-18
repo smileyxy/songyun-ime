@@ -134,9 +134,19 @@ namespace RimeWeaselSuite
                 long newerWeaselSize;
                 UpdateDictsAndModel(state, statePath, false, null, log, out changed, out newerWeaselVersion, out newerWeaselUrl, out newerWeaselSize);
 
-                if (!string.IsNullOrEmpty(newerWeaselVersion))
+                SuiteReleaseInfo suiteInfo = UpstreamClient.CheckSuiteLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
+                string newerSuiteVersion = (suiteInfo.Checked && !string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
+                    SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0)
+                    ? suiteInfo.LatestVersion
+                    : "";
+                if (!string.IsNullOrEmpty(newerSuiteVersion))
                 {
-                    ShowWeaselUpdateBalloon(state, newerWeaselVersion);
+                    log("发现" + ProductIdentity.SuiteNameZh + "新版本 v" + newerSuiteVersion + "（当前 v" + ProductIdentity.SuiteVersion + "）。");
+                }
+
+                if (!string.IsNullOrEmpty(newerSuiteVersion) || !string.IsNullOrEmpty(newerWeaselVersion))
+                {
+                    ShowUpdateAvailableBalloon(state, newerSuiteVersion, newerWeaselVersion);
                 }
 
                 WriteLogFile(state, "auto-update.log", sb.ToString());
@@ -150,11 +160,34 @@ namespace RimeWeaselSuite
             }
         }
 
-        private static void ShowWeaselUpdateBalloon(InstalledState state, string newVersion)
+        private static void ShowUpdateAvailableBalloon(InstalledState state, string newerSuiteVersion, string newerWeaselVersion)
         {
             Icon appIcon = null;
             try
             {
+                bool hasSuite = !string.IsNullOrEmpty(newerSuiteVersion);
+                bool hasWeasel = !string.IsNullOrEmpty(newerWeaselVersion);
+                if (!hasSuite && !hasWeasel) return;
+
+                string title;
+                string body;
+                if (hasSuite && hasWeasel)
+                {
+                    title = ProductIdentity.SuiteShortZh + "套件与小狼毫发现新版本";
+                    body = string.Format("发现{0} v{1} 与小狼毫 {2}，点击打开「{3}」一键升级。",
+                        ProductIdentity.SuiteNameZh, newerSuiteVersion, newerWeaselVersion, ProductIdentity.ManagerTitleZh);
+                }
+                else if (hasSuite)
+                {
+                    title = ProductIdentity.SuiteNameZh + "发现新版本 v" + newerSuiteVersion;
+                    body = "点击此处打开「" + ProductIdentity.ManagerTitleZh + "」一键原地升级，当前不打断输入。";
+                }
+                else
+                {
+                    title = "小狼毫引擎发现新版本 " + newerWeaselVersion;
+                    body = "点击此处打开「" + ProductIdentity.ManagerTitleZh + "」一键升级到 " + newerWeaselVersion + "，当前不打断输入。";
+                }
+
                 appIcon = SystemIntegration.LoadOwnSmallAppIcon();
                 using (var ni = new NotifyIcon())
                 {
@@ -162,15 +195,20 @@ namespace RimeWeaselSuite
                     ni.Icon = appIcon ?? SystemIcons.Information;
                     ni.Text = ProductIdentity.ManagerTitleZh;
                     ni.Visible = true;
-                    ni.BalloonTipTitle = "小狼毫引擎发现新版本 " + newVersion;
-                    ni.BalloonTipText = "点击此处打开「" + ProductIdentity.ManagerTitleZh + "」一键升级到 " + newVersion + "，当前不打断输入。";
+                    ni.BalloonTipTitle = title;
+                    ni.BalloonTipText = body;
                     ni.BalloonTipClicked += delegate
                     {
                         done = true;
                         try
                         {
                             string exe = Assembly.GetExecutingAssembly().Location;
-                            Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = exe,
+                                Arguments = "--check-update",
+                                UseShellExecute = true
+                            });
                         }
                         catch { }
                     };

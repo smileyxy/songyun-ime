@@ -366,6 +366,90 @@ namespace RimeWeaselSuite
             }
         }
 
+        public static bool ValidateSongYunSuiteStub(
+            string exePath,
+            string expectedMinVersion,
+            out string packageVersion,
+            out string error)
+        {
+            packageVersion = "";
+            error = "";
+            if (!ValidatePeExecutable(exePath))
+            {
+                error = "安装包不是有效的 Windows 可执行文件 (PE)。";
+                return false;
+            }
+            try
+            {
+                long offset, length;
+                if (!TryReadTrailer(exePath, out offset, out length))
+                {
+                    error = "安装包缺少有效的 RIMEPAK1 内嵌载荷标记。";
+                    return false;
+                }
+                using (ZipArchive zip = OpenEmbeddedZip(exePath))
+                {
+                    PackageManifest manifest = ReadManifest(zip);
+                    if (manifest == null || string.IsNullOrWhiteSpace(manifest.PackageVersion))
+                    {
+                        error = "安装包清单缺少有效的套件版本号。";
+                        return false;
+                    }
+                    packageVersion = manifest.PackageVersion.Trim();
+                    if (!string.IsNullOrEmpty(expectedMinVersion) &&
+                        SystemIntegration.CompareVersions(packageVersion, expectedMinVersion) < 0)
+                    {
+                        error = string.Format("下载的安装包版本 (v{0}) 低于目标版本 (v{1})。", packageVersion, expectedMinVersion);
+                        return false;
+                    }
+
+                    string[] requiredEntries = new string[]
+                    {
+                        "manifest.json",
+                        "RimeManager.exe",
+                        "RimeCompanion.exe",
+                        "LICENSE",
+                        "THIRD_PARTY_NOTICES.md"
+                    };
+                    for (int i = 0; i < requiredEntries.Length; i++)
+                    {
+                        string entryName = requiredEntries[i];
+                        ZipArchiveEntry entry = zip.GetEntry(entryName);
+                        if (entry == null || entry.Length <= 0)
+                        {
+                            error = "安装包缺少必要组件：" + entryName;
+                            return false;
+                        }
+                        if (entryName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (entry.Length < 65536)
+                            {
+                                error = "内嵌程序体积异常：" + entryName;
+                                return false;
+                            }
+                            using (Stream es = entry.Open())
+                            {
+                                int b0 = es.ReadByte();
+                                int b1 = es.ReadByte();
+                                if (b0 != 0x4D || b1 != 0x5A)
+                                {
+                                    error = "内嵌程序不是有效的 PE 可执行文件：" + entryName;
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                packageVersion = "";
+                error = "校验安装包载荷失败：" + ex.Message;
+                return false;
+            }
+        }
+
         public static int ExtractRimeIceZipProtected(string zipPath, string userDataDir, Action<string> log)
         {
             if (!Directory.Exists(userDataDir)) Directory.CreateDirectory(userDataDir);

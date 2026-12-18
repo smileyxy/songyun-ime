@@ -113,6 +113,7 @@ namespace RimeWeaselSuite
         private Label _lblPaths;
         private ModernButton _btnCheckUpdate;
         private ModernButton _btnUpgradeWeasel;
+        private ModernButton _btnUpgradeSuite;
         private Panel _pnlUpdateStatusPill;
         private string _updateStatusText = "已是最新";
         private int _updateStatusTone = 0;
@@ -146,6 +147,10 @@ namespace RimeWeaselSuite
         private string _pendingWeaselVersion = "";
         private long _pendingWeaselSize = 0;
         private string _pendingWeaselSha256 = "";
+        private SuiteReleaseInfo _pendingSuiteRelease;
+        private readonly string _upgradedFromVersion;
+        private readonly bool _autoCheckOnShown;
+        private volatile bool _allowCloseWhileBusy = false;
         private int _busyFlag = 0;
         private bool _suppressTaskEvents = false;
         private bool _suppressPresetEvents = false;
@@ -383,9 +388,16 @@ namespace RimeWeaselSuite
         }
 
         public MainForm(InstalledState state, string statePath)
+            : this(state, statePath, "", false)
+        {
+        }
+
+        public MainForm(InstalledState state, string statePath, string upgradedFromVersion, bool autoCheckOnShown)
         {
             _state = state;
             _statePath = statePath;
+            _upgradedFromVersion = (upgradedFromVersion ?? "").Trim();
+            _autoCheckOnShown = autoCheckOnShown;
             _palette = ThemePalette.Resolve(_state.UiThemeMode);
 
             SuspendLayout();
@@ -446,6 +458,18 @@ namespace RimeWeaselSuite
                 UpdateSidebarEngineStatusAsync();
                 if (_engineStatusTimer != null) _engineStatusTimer.Start();
                 StartSingleInstanceWakeupListener();
+                if (!string.IsNullOrEmpty(_upgradedFromVersion))
+                {
+                    SetUpdateStatusPill(
+                        "已升级 v" + ProductIdentity.SuiteVersion,
+                        "已从 v" + _upgradedFromVersion + " 原地升级至 v" + ProductIdentity.SuiteVersion + " 并自动重新部署",
+                        0);
+                    ShowToast("已成功升级至" + ProductIdentity.SuiteNameZh + " v" + ProductIdentity.SuiteVersion + "，新配置已生效", false);
+                }
+                else if (_autoCheckOnShown)
+                {
+                    BeginInvoke((MethodInvoker)delegate { OnCheckAndUpdateClick(this, EventArgs.Empty); });
+                }
             };
 
             Activated += delegate
@@ -491,7 +515,7 @@ namespace RimeWeaselSuite
 
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
-                if (Thread.VolatileRead(ref _busyFlag) != 0)
+                if (!_allowCloseWhileBusy && Thread.VolatileRead(ref _busyFlag) != 0)
                 {
                     DialogResult dr = ShowMsg(
                         "当前有更新、部署或同步任务正在后台执行，强行关闭可能导致本次操作未完成。\r\n确定仍要关闭" + ProductIdentity.ManagerTitleZh + "吗？",
@@ -1915,6 +1939,7 @@ namespace RimeWeaselSuite
             }
             if (_btnCheckUpdate != null) _btnCheckUpdate.Enabled = enabled;
             if (_btnUpgradeWeasel != null) _btnUpgradeWeasel.Enabled = enabled;
+            if (_btnUpgradeSuite != null) _btnUpgradeSuite.Enabled = enabled;
             if (_chkWeeklyAutoUpdate != null) _chkWeeklyAutoUpdate.Enabled = enabled;
             bool updSchedOn = enabled && _chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked;
             if (_cmbUpdateFreq != null) _cmbUpdateFreq.Enabled = updSchedOn;
@@ -2166,6 +2191,8 @@ namespace RimeWeaselSuite
                      text.IndexOf("词库", StringComparison.Ordinal) >= 0 ||
                      text.IndexOf("模型", StringComparison.Ordinal) >= 0 ||
                      text.IndexOf("小狼毫新", StringComparison.Ordinal) >= 0 ||
+                     text.IndexOf("套件", StringComparison.Ordinal) >= 0 ||
+                     text.IndexOf("升级包", StringComparison.Ordinal) >= 0 ||
                      text.IndexOf("下载", StringComparison.Ordinal) >= 0);
                 if (isUpdateMsg)
                 {

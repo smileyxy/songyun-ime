@@ -788,9 +788,18 @@ namespace RimeWeaselSuite
         private readonly ThemePalette _palette;
         private readonly Label _lblUpdateStatus;
         private readonly ModernButton _btnCheckSuite;
+        private readonly ModernButton _btnClose;
+        private SuiteReleaseInfo _foundSuiteRelease;
         private bool _checkingSuite = false;
 
+        public SuiteReleaseInfo RequestedSuiteUpgrade { get; private set; }
+
         public AboutLicenseDialog(InstalledState state, ThemePalette palette)
+            : this(state, palette, null)
+        {
+        }
+
+        public AboutLicenseDialog(InstalledState state, ThemePalette palette, SuiteReleaseInfo cachedRelease)
         {
             _state = state;
             _palette = palette ?? ThemePalette.Resolve(state != null ? state.UiThemeMode : "auto");
@@ -934,7 +943,7 @@ namespace RimeWeaselSuite
             _btnCheckSuite.ApplyTheme(_palette);
             _btnCheckSuite.Click += OnCheckSuiteClick;
 
-            var btnClose = new ModernButton
+            _btnClose = new ModernButton
             {
                 Text = "关闭",
                 Variant = ModernButtonVariant.Primary,
@@ -942,24 +951,44 @@ namespace RimeWeaselSuite
                 Size = new Size(90, 34),
                 DialogResult = DialogResult.OK
             };
-            btnClose.ApplyTheme(_palette);
+            _btnClose.ApplyTheme(_palette);
 
             Controls.AddRange(new Control[]
             {
                 pnlBrand, lblTitle, lblSub, lnkRepo,
                 cardUpstream, _lblUpdateStatus, footerDivider,
-                btnOpenLicense, btnOpenNotices, _btnCheckSuite, btnClose
+                btnOpenLicense, btnOpenNotices, _btnCheckSuite, _btnClose
             });
-            AcceptButton = btnClose;
-            CancelButton = btnClose;
+            AcceptButton = _btnClose;
+            CancelButton = _btnClose;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+
+            if (cachedRelease != null && cachedRelease.Checked)
+            {
+                ApplySuiteReleaseResult(cachedRelease);
+            }
         }
 
         private void OnCheckSuiteClick(object sender, EventArgs e)
         {
+            if (_foundSuiteRelease != null)
+            {
+                if (!string.IsNullOrEmpty(_foundSuiteRelease.OnlineSetupUrl))
+                {
+                    RequestedSuiteUpgrade = _foundSuiteRelease;
+                    DialogResult = DialogResult.Retry;
+                    Close();
+                }
+                else
+                {
+                    OpenUrlSafe(_foundSuiteRelease.ReleaseUrl);
+                }
+                return;
+            }
+
             if (_checkingSuite) return;
             _checkingSuite = true;
             _btnCheckSuite.Enabled = false;
@@ -980,32 +1009,7 @@ namespace RimeWeaselSuite
                             if (IsDisposed) return;
                             _checkingSuite = false;
                             _btnCheckSuite.Enabled = true;
-                            if (info.Checked && !string.IsNullOrEmpty(info.LatestVersion))
-                            {
-                                int cmp = SystemIntegration.CompareVersions(info.LatestVersion, ProductIdentity.SuiteVersion);
-                                if (cmp > 0)
-                                {
-                                    _lblUpdateStatus.ForeColor = _palette.AccentInk;
-                                    _lblUpdateStatus.Text = string.Format("发现新版 {0}（当前 v{1}），可前往发布页下载更新：\r\n{2}",
-                                        info.LatestVersion, ProductIdentity.SuiteVersion, info.ReleaseUrl);
-                                }
-                                else
-                                {
-                                    _lblUpdateStatus.ForeColor = _palette.StatusGreen;
-                                    _lblUpdateStatus.Text = string.Format("当前已是最新发行版 v{0}（远端：{1}）。",
-                                        ProductIdentity.SuiteVersion, info.LatestVersion);
-                                }
-                            }
-                            else if (info.NotPublishedYet)
-                            {
-                                _lblUpdateStatus.ForeColor = _palette.Muted;
-                                _lblUpdateStatus.Text = "当前为 v" + ProductIdentity.SuiteVersion + "，远端尚未发布新 Release tag。";
-                            }
-                            else
-                            {
-                                _lblUpdateStatus.ForeColor = _palette.Danger;
-                                _lblUpdateStatus.Text = "检查失败：" + (string.IsNullOrEmpty(info.Error) ? "网络超时或 API 受限" : info.Error);
-                            }
+                            ApplySuiteReleaseResult(info);
                         });
                     }
                 }
@@ -1013,6 +1017,63 @@ namespace RimeWeaselSuite
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        private void ApplySuiteReleaseResult(SuiteReleaseInfo info)
+        {
+            if (info == null) return;
+            if (info.Checked && !string.IsNullOrEmpty(info.LatestVersion))
+            {
+                int cmp = SystemIntegration.CompareVersions(info.LatestVersion, ProductIdentity.SuiteVersion);
+                if (cmp > 0)
+                {
+                    _foundSuiteRelease = info;
+                    if (!string.IsNullOrEmpty(info.OnlineSetupUrl))
+                    {
+                        double sizeMb = info.OnlineSetupSize > 0 ? (info.OnlineSetupSize / 1048576.0) : 15.0;
+                        _lblUpdateStatus.ForeColor = _palette.AccentInk;
+                        _lblUpdateStatus.Text = string.Format("发现松韵套件新版 v{0}（当前 v{1}，约 {2:F1} MB），点击下方按钮即可一键原地升级。",
+                            info.LatestVersion, ProductIdentity.SuiteVersion, sizeMb);
+                        _btnCheckSuite.Text = "一键升级 v" + info.LatestVersion;
+                        _btnCheckSuite.Size = new Size(152, 34);
+                        _btnCheckSuite.Variant = ModernButtonVariant.Primary;
+                        _btnClose.Variant = ModernButtonVariant.Secondary;
+                        _btnCheckSuite.ApplyTheme(_palette);
+                        _btnClose.ApplyTheme(_palette);
+                    }
+                    else
+                    {
+                        _lblUpdateStatus.ForeColor = _palette.AccentInk;
+                        _lblUpdateStatus.Text = string.Format("发现新版 v{0}（当前 v{1}），可点击下方按钮前往 GitHub 发布页下载更新。",
+                            info.LatestVersion, ProductIdentity.SuiteVersion);
+                        _btnCheckSuite.Text = "前往发布页";
+                        _btnCheckSuite.Size = new Size(122, 34);
+                        _btnCheckSuite.Variant = ModernButtonVariant.Primary;
+                        _btnClose.Variant = ModernButtonVariant.Secondary;
+                        _btnCheckSuite.ApplyTheme(_palette);
+                        _btnClose.ApplyTheme(_palette);
+                    }
+                }
+                else
+                {
+                    _foundSuiteRelease = null;
+                    _lblUpdateStatus.ForeColor = _palette.StatusGreen;
+                    _lblUpdateStatus.Text = string.Format("当前已是最新发行版 v{0}（远端：{1}）。",
+                        ProductIdentity.SuiteVersion, info.LatestVersion);
+                }
+            }
+            else if (info.NotPublishedYet)
+            {
+                _foundSuiteRelease = null;
+                _lblUpdateStatus.ForeColor = _palette.Muted;
+                _lblUpdateStatus.Text = "当前为 v" + ProductIdentity.SuiteVersion + "，远端尚未发布新 Release tag。";
+            }
+            else
+            {
+                _foundSuiteRelease = null;
+                _lblUpdateStatus.ForeColor = _palette.Danger;
+                _lblUpdateStatus.Text = "检查失败：" + (string.IsNullOrEmpty(info.Error) ? "网络超时或 API 受限" : info.Error);
+            }
         }
 
         private void OpenDocOrUrl(string fileName, string fallbackUrl)
@@ -1047,6 +1108,150 @@ namespace RimeWeaselSuite
                 Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
             }
             catch { }
+        }
+    }
+
+    internal sealed class SuiteUpgradeConfirmDialog : Form
+    {
+        private readonly ThemePalette _palette;
+
+        public SuiteUpgradeConfirmDialog(SuiteReleaseInfo info, ThemePalette palette)
+        {
+            _palette = palette ?? ThemePalette.Light;
+            string latestVer = (info != null && !string.IsNullOrEmpty(info.LatestVersion)) ? info.LatestVersion : "新版";
+            double sizeMb = (info != null && info.OnlineSetupSize > 0) ? (info.OnlineSetupSize / 1048576.0) : 15.0;
+            string releaseUrl = (info != null && !string.IsNullOrEmpty(info.ReleaseUrl)) ? info.ReleaseUrl : ProductIdentity.ReleasesPageUrl;
+            string dateRight = "v" + latestVer;
+            if (info != null && !string.IsNullOrEmpty(info.PublishedAt) && info.PublishedAt.Length >= 10)
+            {
+                dateRight = "发布于 " + info.PublishedAt.Substring(0, 10);
+            }
+
+            SuspendLayout();
+            Text = "升级" + ProductIdentity.SuiteNameZh + " · v" + latestVer;
+            ClientSize = new Size(560, 466);
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            BackColor = _palette.WindowBg;
+            ForeColor = _palette.Ink;
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            AppIconHelper.Attach(this);
+            HandleCreated += delegate { DwmHelper.ApplyDarkTitleBar(this, _palette.IsDark); };
+
+            var pnlBrand = new Panel
+            {
+                Location = new Point(20, 18),
+                Size = new Size(44, 44),
+                BackColor = Color.Transparent
+            };
+            pnlBrand.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                UiDraw.PaintAppMark(pe.Graphics, pnlBrand.ClientRectangle, _palette, Font);
+            };
+
+            var lblTitle = new Label
+            {
+                Text = "发现" + ProductIdentity.SuiteNameZh + "新版本 v" + latestVer,
+                Font = new Font("Microsoft YaHei UI", 11.6f, FontStyle.Bold),
+                ForeColor = _palette.Ink,
+                Location = new Point(74, 16),
+                Size = new Size(466, 24),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent
+            };
+
+            var lblSub = new Label
+            {
+                Text = string.Format("当前版本 v{0}  ·  极速升级包约 {1:F1} MB（不重下词库与语法模型）",
+                    ProductIdentity.SuiteVersion, sizeMb),
+                Font = new Font("Microsoft YaHei UI", 8.7f),
+                ForeColor = _palette.Muted,
+                Location = new Point(74, 42),
+                Size = new Size(466, 20),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent
+            };
+
+            var cardNotes = new ModernCard
+            {
+                HeaderTitle = "版本更新说明",
+                HeaderRightText = dateRight,
+                Location = new Point(20, 74),
+                Size = new Size(520, 274)
+            };
+
+            var lblNotes = new Label
+            {
+                Text = UpstreamClient.FormatReleaseNotesSummary(info != null ? info.ReleaseNotes : "", 14, 720),
+                Font = new Font("Microsoft YaHei UI", 8.8f),
+                ForeColor = _palette.Ink
+            };
+            DialogCardScroll.AttachScrollableLabel(this, cardNotes, lblNotes, new Rectangle(16, 44, 488, 218), _palette.Surface, _palette.IsDark);
+            cardNotes.ApplyTheme(_palette);
+
+            var lblSafe = new Label
+            {
+                Text = "安全保障：下载后自动校验 SHA-256 与内嵌签名结构；原地替换程序并自动迁移配置重新部署，完整保留个人词库、自造词与万象模型。",
+                Font = new Font("Microsoft YaHei UI", 8.4f),
+                ForeColor = _palette.Muted,
+                Location = new Point(20, 358),
+                Size = new Size(520, 40),
+                BackColor = Color.Transparent
+            };
+
+            var footerDivider = new Panel
+            {
+                Location = new Point(0, 408),
+                Size = new Size(560, 1),
+                BackColor = _palette.Hairline
+            };
+
+            var btnReleasePage = new ModernButton
+            {
+                Text = "查看发布页",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(20, 420),
+                Size = new Size(108, 34)
+            };
+            btnReleasePage.ApplyTheme(_palette);
+            btnReleasePage.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo { FileName = releaseUrl, UseShellExecute = true }); } catch { }
+            };
+
+            var btnLater = new ModernButton
+            {
+                Text = "稍后再说",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(312, 420),
+                Size = new Size(92, 34),
+                DialogResult = DialogResult.Cancel
+            };
+            btnLater.ApplyTheme(_palette);
+
+            var btnUpgrade = new ModernButton
+            {
+                Text = "立即下载并升级",
+                Variant = ModernButtonVariant.Primary,
+                Location = new Point(412, 420),
+                Size = new Size(128, 34),
+                DialogResult = DialogResult.OK
+            };
+            btnUpgrade.ApplyTheme(_palette);
+
+            Controls.AddRange(new Control[]
+            {
+                pnlBrand, lblTitle, lblSub, cardNotes, lblSafe, footerDivider,
+                btnReleasePage, btnLater, btnUpgrade
+            });
+            AcceptButton = btnUpgrade;
+            CancelButton = btnLater;
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
         }
     }
 }

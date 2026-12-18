@@ -196,9 +196,15 @@ namespace RimeWeaselSuite
 
         private void ShowAboutLicenseDialog()
         {
-            using (var dlg = new AboutLicenseDialog(_state, _palette))
+            SuiteReleaseInfo requestedUpgrade = null;
+            using (var dlg = new AboutLicenseDialog(_state, _palette, _pendingSuiteRelease))
             {
                 dlg.ShowDialog(this);
+                requestedUpgrade = dlg.RequestedSuiteUpgrade;
+            }
+            if (requestedUpgrade != null)
+            {
+                StartSuiteUpgradeFlow(requestedUpgrade);
             }
         }
     }

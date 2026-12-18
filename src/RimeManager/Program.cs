@@ -285,6 +285,29 @@ namespace RimeWeaselSuite
                 return 0;
             }
 
+            string upgradedFrom = "";
+            bool autoCheckUpdate = false;
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string a = (args[i] ?? "").Trim();
+                    string al = a.ToLowerInvariant();
+                    if (al == "--check-update")
+                    {
+                        autoCheckUpdate = true;
+                    }
+                    else if (al.StartsWith("--upgraded-from=", StringComparison.Ordinal))
+                    {
+                        upgradedFrom = a.Substring("--upgraded-from=".Length).Trim().Trim('"');
+                    }
+                    else if (al == "--upgraded-from" && i + 1 < args.Length)
+                    {
+                        upgradedFrom = (args[++i] ?? "").Trim().Trim('"');
+                    }
+                }
+            }
+
             bool createdGui = false;
             Mutex guiMutex = null;
             try
@@ -303,7 +326,7 @@ namespace RimeWeaselSuite
                     SystemIntegration.SignalNamedEvent(SystemIntegration.ManagerShowEventName);
                     return 0;
                 }
-                Application.Run(new MainForm(state, statePath));
+                Application.Run(new MainForm(state, statePath, upgradedFrom, autoCheckUpdate));
                 return 0;
             }
         }

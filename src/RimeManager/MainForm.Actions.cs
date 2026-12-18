@@ -20,8 +20,12 @@ namespace RimeWeaselSuite
             _state.CustomMirrorPrefix = _txtCustomMirror.Text.Trim();
             try { SaveStateSafe(); } catch { }
 
+            _btnUpgradeSuite.Visible = false;
+            _pendingSuiteRelease = null;
             _btnUpgradeWeasel.Visible = false;
-            SetUpdateStatusPill("检查中...", "正在并发检查小狼毫、雾凇词库与万象语法模型...", 1);
+            _pendingWeaselUrl = "";
+            _pendingWeaselVersion = "";
+            SetUpdateStatusPill("检查中...", "正在并发检查小狼毫、雾凇词库、万象模型与套件新版...", 1);
             _txtLog.Clear();
             SetLogDrawerVisible(true);
             SetProgress(2, "开始检查更新...");
@@ -45,25 +49,63 @@ namespace RimeWeaselSuite
                         out newSize,
                         out newSha256);
 
-                    SuiteReleaseInfo suiteInfo = UpstreamClient.CheckSuiteLatest(_state.MirrorMode, _state.CustomMirrorPrefix, null);
-                    if (suiteInfo.Checked && !string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
-                        SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0)
+                    SuiteReleaseInfo suiteInfo = UpstreamClient.CheckSuiteLatest(_state.MirrorMode, _state.CustomMirrorPrefix, AppendLog);
+                    bool hasSuiteUpdate = suiteInfo.Checked &&
+                        !string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
+                        SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0;
+                    if (hasSuiteUpdate)
                     {
-                        AppendLog(string.Format("提示：发现{0}新版本 v{1}（当前 v{2}），可前往发布页下载更新：{3}",
-                            ProductIdentity.SuiteNameZh, suiteInfo.LatestVersion, ProductIdentity.SuiteVersion, suiteInfo.ReleaseUrl));
+                        if (!string.IsNullOrEmpty(suiteInfo.OnlineSetupUrl))
+                        {
+                            AppendLog(string.Format("发现{0}新版本 v{1}（当前 v{2}），可点击顶部「升级套件 {1}」按钮一键原地升级。",
+                                ProductIdentity.SuiteNameZh, suiteInfo.LatestVersion, ProductIdentity.SuiteVersion));
+                        }
+                        else
+                        {
+                            AppendLog(string.Format("发现{0}新版本 v{1}（当前 v{2}），可前往发布页下载更新：{3}",
+                                ProductIdentity.SuiteNameZh, suiteInfo.LatestVersion, ProductIdentity.SuiteVersion, suiteInfo.ReleaseUrl));
+                        }
                     }
+
+                    bool hasWeaselUpdate = !string.IsNullOrEmpty(newVer) && !string.IsNullOrEmpty(newUrl);
 
                     SafeUi(delegate
                     {
                         RefreshOverviewLabels();
-                        if (!string.IsNullOrEmpty(newVer) && !string.IsNullOrEmpty(newUrl))
+                        if (hasSuiteUpdate)
+                        {
+                            _pendingSuiteRelease = suiteInfo;
+                            _btnUpgradeSuite.Text = !string.IsNullOrEmpty(suiteInfo.OnlineSetupUrl)
+                                ? ("升级套件 " + suiteInfo.LatestVersion)
+                                : ("新版 v" + suiteInfo.LatestVersion);
+                            _btnUpgradeSuite.Variant = ModernButtonVariant.Primary;
+                            _btnUpgradeSuite.ApplyTheme(_palette);
+                            _btnUpgradeSuite.Visible = true;
+                        }
+                        if (hasWeaselUpdate)
                         {
                             _pendingWeaselVersion = newVer;
                             _pendingWeaselUrl = newUrl;
                             _pendingWeaselSize = newSize;
                             _pendingWeaselSha256 = newSha256 ?? "";
-                            _btnUpgradeWeasel.Text = "升级 " + newVer;
+                            _btnUpgradeWeasel.Text = (hasSuiteUpdate ? "升级引擎 " : "升级 ") + newVer;
+                            _btnUpgradeWeasel.Variant = hasSuiteUpdate ? ModernButtonVariant.Secondary : ModernButtonVariant.Primary;
+                            _btnUpgradeWeasel.ApplyTheme(_palette);
                             _btnUpgradeWeasel.Visible = true;
+                        }
+
+                        if (hasSuiteUpdate && hasWeaselUpdate)
+                        {
+                            SetUpdateStatusPill("发现新版本", "检测到套件 v" + suiteInfo.LatestVersion + " 与小狼毫 " + newVer + " 可升级", 2);
+                            ShowToast("发现套件 v" + suiteInfo.LatestVersion + " 与小狼毫 " + newVer + " 新版", false);
+                        }
+                        else if (hasSuiteUpdate)
+                        {
+                            SetUpdateStatusPill("发现套件 v" + suiteInfo.LatestVersion, "检测到" + ProductIdentity.SuiteNameZh + "可升级至 v" + suiteInfo.LatestVersion, 2);
+                            ShowToast("发现" + ProductIdentity.SuiteNameZh + "新版 v" + suiteInfo.LatestVersion, false);
+                        }
+                        else if (hasWeaselUpdate)
+                        {
                             SetUpdateStatusPill("发现新版 " + newVer, "检测到小狼毫本体可升级至 " + newVer, 2);
                             ShowToast("发现新版小狼毫 " + newVer, false);
                         }
@@ -74,8 +116,8 @@ namespace RimeWeaselSuite
                         }
                         else
                         {
-                            SetUpdateStatusPill("已是最新", "当前词库与语法模型均为最新", 0);
-                            ShowToast("当前已是最新词库与模型", false);
+                            SetUpdateStatusPill("已是最新", "当前套件、词库与语法模型均为最新", 0);
+                            ShowToast("当前已是最新套件、词库与模型", false);
                         }
                     });
                 }
@@ -173,6 +215,202 @@ namespace RimeWeaselSuite
                 {
                     try { if (File.Exists(tmpInstaller)) File.Delete(tmpInstaller); } catch { }
                     EndBusy();
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnUpgradeSuiteClick(object sender, EventArgs e)
+        {
+            StartSuiteUpgradeFlow(_pendingSuiteRelease);
+        }
+
+        private void StartSuiteUpgradeFlow(SuiteReleaseInfo info)
+        {
+            if (info == null || string.IsNullOrEmpty(info.LatestVersion)) return;
+            if (string.IsNullOrEmpty(info.OnlineSetupUrl))
+            {
+                string releaseUrl = !string.IsNullOrEmpty(info.ReleaseUrl) ? info.ReleaseUrl : ProductIdentity.ReleasesPageUrl;
+                try { Process.Start(new ProcessStartInfo { FileName = releaseUrl, UseShellExecute = true }); } catch { }
+                ShowToast("未检测到在线安装包资产，已为您打开发布页", false);
+                return;
+            }
+
+            if (_hasUnsavedConfig)
+            {
+                DialogResult discard = ShowMsg(
+                    "检测到您有尚未保存部署的配置修改。\r\n继续升级套件将关闭当前配置中心窗口，未保存的修改不会生效。\r\n\r\n确定放弃未保存修改并继续升级吗？",
+                    ProductIdentity.ManagerTitleZh,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2,
+                    false);
+                if (discard != DialogResult.Yes) return;
+            }
+
+            using (var confirmDlg = new SuiteUpgradeConfirmDialog(info, _palette))
+            {
+                if (confirmDlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+
+            if (_activePageIndex != 0)
+            {
+                SelectPage(0);
+            }
+            if (!TryBeginBusy()) return;
+
+            _state.CustomMirrorPrefix = _txtCustomMirror.Text.Trim();
+            try { SaveStateSafe(); } catch { }
+            SetLogDrawerVisible(true);
+            SetProgress(5, "正在准备下载" + ProductIdentity.SuiteNameZh + " v" + info.LatestVersion + " 升级包...");
+
+            var t = new Thread(delegate()
+            {
+                string safeVer = System.Text.RegularExpressions.Regex.Replace(info.LatestVersion ?? "latest", @"[^A-Za-z0-9._\-]", "");
+                if (string.IsNullOrEmpty(safeVer)) safeVer = "latest";
+                string tmpSetup = Path.Combine(Path.GetTempPath(), "SongYun-SuiteUpgrade-v" + safeVer + "-" + Guid.NewGuid().ToString("N") + ".exe");
+                bool launchedInstaller = false;
+                try
+                {
+                    string expectedSha256 = UpstreamClient.ParseSha256Digest(info.OnlineSetupSha256);
+                    if (string.IsNullOrEmpty(expectedSha256) && !string.IsNullOrEmpty(info.Sha256SumsUrl))
+                    {
+                        SetProgress(8, "正在获取套件 SHA-256 完整性校验摘要...");
+                        expectedSha256 = UpstreamClient.ResolveAssetSha256FromSums(
+                            info.Sha256SumsUrl,
+                            info.OnlineSetupAssetName,
+                            _state.MirrorMode,
+                            _state.CustomMirrorPrefix,
+                            AppendLog);
+                    }
+                    if (string.IsNullOrEmpty(expectedSha256))
+                    {
+                        AppendLog("安全校验失败：未能获取远端升级包的 SHA-256 摘要，已取消自动升级。请前往发布页手动验证下载。");
+                        SetProgress(0, "缺少 SHA-256 校验摘要，已终止升级");
+                        SafeUi(delegate
+                        {
+                            SetUpdateStatusPill("校验失败", "未能获取远端升级包的 SHA-256 摘要", 3);
+                            ShowToast("未获取到升级包 SHA-256 摘要，已取消升级", true);
+                        });
+                        return;
+                    }
+
+                    string stubValidationErr = "";
+                    bool ok = UpstreamClient.DownloadFileWithFallback(
+                        info.OnlineSetupUrl,
+                        tmpSetup,
+                        info.OnlineSetupSize,
+                        _state.MirrorMode,
+                        _state.CustomMirrorPrefix,
+                        delegate(long r, long tot)
+                        {
+                            if (tot > 0)
+                            {
+                                int pct = 10 + (int)(74.0 * r / tot);
+                                SetProgress(Math.Min(84, pct), string.Format("正在下载套件升级包... {0:F1}/{1:F1} MB", r / 1048576.0, tot / 1048576.0));
+                            }
+                            else
+                            {
+                                SetProgress(35, string.Format("正在下载套件升级包... {0:F1} MB", r / 1048576.0));
+                            }
+                        },
+                        AppendLog,
+                        delegate(string path)
+                        {
+                            string pkgVer;
+                            string err;
+                            bool valid = PayloadArchive.ValidateSongYunSuiteStub(path, info.LatestVersion, out pkgVer, out err);
+                            if (!valid)
+                            {
+                                stubValidationErr = err;
+                                AppendLog("安装包校验未通过: " + err);
+                            }
+                            return valid;
+                        },
+                        expectedSha256);
+
+                    if (!ok)
+                    {
+                        string failMsg = string.IsNullOrEmpty(stubValidationErr)
+                            ? "套件升级包下载或 SHA-256 校验失败。"
+                            : ("套件升级包校验失败：" + stubValidationErr);
+                        AppendLog(failMsg);
+                        SetProgress(0, "套件升级包下载或校验失败");
+                        SafeUi(delegate
+                        {
+                            SetUpdateStatusPill("升级失败", failMsg, 3);
+                            ShowToast("套件升级包下载或校验失败", true);
+                        });
+                        return;
+                    }
+
+                    SetProgress(88, "SHA-256 与载荷校验通过，请在 UAC 弹窗中允许管理员权限完成升级...");
+                    string cleanRoot = (_state != null && !string.IsNullOrEmpty(_state.RootDir)) ? _state.RootDir.Trim().TrimEnd('\\') : "";
+                    var sbArgs = new StringBuilder();
+                    sbArgs.Append("--upgrade-suite --wait-pid=").Append(Process.GetCurrentProcess().Id);
+                    sbArgs.Append(" \"--from-version=").Append(ProductIdentity.SuiteVersion.Replace("\"", "")).Append("\"");
+                    if (!string.IsNullOrEmpty(cleanRoot))
+                    {
+                        sbArgs.Append(" \"--root=").Append(cleanRoot.Replace("\"", "")).Append("\"");
+                    }
+                    sbArgs.Append(" --relaunch-manager");
+
+                    try
+                    {
+                        Process p = Process.Start(new ProcessStartInfo
+                        {
+                            FileName = tmpSetup,
+                            Arguments = sbArgs.ToString(),
+                            UseShellExecute = true,
+                            Verb = "runas"
+                        });
+                        if (p == null)
+                        {
+                            AppendLog("未能启动套件升级程序。");
+                            SetProgress(0, "未能启动套件升级程序");
+                            SafeUi(delegate { ShowToast("未能启动套件升级程序", true); });
+                            return;
+                        }
+                    }
+                    catch (System.ComponentModel.Win32Exception wex)
+                    {
+                        if (wex.NativeErrorCode == 1223)
+                        {
+                            AppendLog("您已取消管理员权限授权，套件升级已中止。");
+                            SetProgress(0, "已取消套件升级");
+                            SafeUi(delegate
+                            {
+                                SetUpdateStatusPill("发现套件 v" + info.LatestVersion, "已取消本次升级，可随时重新点击升级", 2);
+                                ShowToast("已取消套件升级", false);
+                            });
+                            return;
+                        }
+                        throw;
+                    }
+
+                    launchedInstaller = true;
+                    AppendLog("已启动新版升级程序，配置中心即将退出以释放文件锁定...");
+                    SafeUi(delegate
+                    {
+                        _allowCloseWhileBusy = true;
+                        Interlocked.Exchange(ref _busyFlag, 0);
+                        Close();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("套件升级异常: " + ex.Message);
+                    SetProgress(0, "套件升级异常");
+                    SafeUi(delegate { ShowToast("套件升级异常：" + ex.Message, true); });
+                }
+                finally
+                {
+                    if (!launchedInstaller)
+                    {
+                        try { if (File.Exists(tmpSetup)) File.Delete(tmpSetup); } catch { }
+                        EndBusy();
+                    }
                 }
             });
             t.IsBackground = true;

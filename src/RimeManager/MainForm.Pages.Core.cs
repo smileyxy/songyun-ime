@@ -126,6 +126,17 @@ namespace RimeWeaselSuite
             };
             _toolTip.SetToolTip(_pnlUpdateStatusPill, "就绪 · 上次检查后可随时在线检查最新词库与语法模型");
 
+            _btnUpgradeSuite = new ModernButton
+            {
+                Text = "升级套件",
+                Variant = ModernButtonVariant.Primary,
+                CornerRadius = 6,
+                Location = new Point(360, 5),
+                Size = new Size(102, 25),
+                Visible = false
+            };
+            _btnUpgradeSuite.Click += OnUpgradeSuiteClick;
+
             _btnUpgradeWeasel = new ModernButton
             {
                 Text = "升级引擎",
@@ -157,7 +168,7 @@ namespace RimeWeaselSuite
             };
             _lblWeeklySub = new Label
             {
-                Text = "自动拉取最新词库与模型，发现新版小狼毫仅气泡提示，不打断输入",
+                Text = "自动拉取最新词库与模型，发现引擎或套件新版仅气泡提示，不打断输入",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,
@@ -291,7 +302,7 @@ namespace RimeWeaselSuite
 
             _cardUpdate.Controls.AddRange(new Control[]
             {
-                _pnlUpdateStatusPill, _btnUpgradeWeasel, _btnCheckUpdate,
+                _pnlUpdateStatusPill, _btnUpgradeSuite, _btnUpgradeWeasel, _btnCheckUpdate,
                 _lblWeeklyTitle, _lblWeeklySub, _chkWeeklyAutoUpdate,
                 _lblUpdateSchedCap, _cmbUpdateFreq, _cmbUpdateDay, _dtpUpdateTime, _btnApplyUpdateSched,
                 _updateDiv1,
