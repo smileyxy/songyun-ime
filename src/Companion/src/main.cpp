@@ -280,7 +280,12 @@ int RunSelfTest() {
         rime::PetWindow::MatchesWeaselPanelSignature(WS_POPUP | WS_VISIBLE, 0x08080088, L"ATL:00007FFE9C2A3C50", 4) ||
         rime::PetWindow::MatchesWeaselPanelSignature(WS_POPUP | WS_VISIBLE, 0x08080080, L"ATL:00007FFE9C2A3C50", 0) ||
         rime::PetWindow::MatchesWeaselPanelSignature(WS_POPUP | WS_VISIBLE, 0x08080008, L"ATL:00007FFE9C2A3C50", 0) ||
-        rime::PetWindow::MatchesWeaselPanelSignature(WS_CHILD | WS_VISIBLE, 0x08080088, L"ATL:00007FFE9C2A3C50", 0)) {
+        rime::PetWindow::MatchesWeaselPanelSignature(WS_CHILD | WS_VISIBLE, 0x08080088, L"ATL:00007FFE9C2A3C50", 0) ||
+        !rime::PetWindow::MatchesWeaselPanelSignature(WS_POPUP | WS_CLIPSIBLINGS | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | 0x00200000L, L"WeaselPanel", 11) ||
+        !rime::PetWindow::MatchesWeaselPanelSignature(WS_POPUP | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | 0x00200000L, L"WeaselPanel", 0) ||
+        !rime::PetWindow::MatchesGenericCandidatePopupSignature(WS_POPUP | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | 0x00200000L, L"FutureWeaselCand", 0) ||
+        rime::PetWindow::MatchesGenericCandidatePopupSignature(WS_POPUP | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | 0x00200000L, L"tooltips_class32", 0) ||
+        rime::PetWindow::MatchesGenericCandidatePopupSignature(WS_POPUP | WS_VISIBLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | 0x00200000L, L"RimeCompanionPetWindow", 0)) {
         WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: TSF/Weasel candidate window signature check\n");
         return 1;
     }

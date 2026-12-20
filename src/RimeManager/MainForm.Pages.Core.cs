@@ -125,6 +125,13 @@ namespace RimeWeaselSuite
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             };
             _toolTip.SetToolTip(_pnlUpdateStatusPill, "就绪 · 上次检查后可随时在线检查最新词库与语法模型");
+            _pnlUpdateStatusPill.Click += delegate
+            {
+                if (_weaselReloadPillActive && Thread.VolatileRead(ref _busyFlag) == 0)
+                {
+                    OpenWeaselReloadDialog();
+                }
+            };
 
             _btnUpgradeSuite = new ModernButton
             {
@@ -1213,8 +1220,8 @@ namespace RimeWeaselSuite
                 SyncCandidatePreviewFromControls();
                 MarkConfigDirty();
             };
-            _toolTip.SetToolTip(_segHoverType, "柔光悬停（semi_hilite）为默认配置；小狼毫 0.17.4 稳定版存在上游分层窗口重绘限制（官方 0.17.5+ 将自动生效），如需当前版本立即可见悬停跟随，可切换为「实色高亮」。");
-            _toolTip.SetToolTip(_lblHoverType, "柔光悬停（semi_hilite）为默认配置；小狼毫 0.17.4 稳定版存在上游分层窗口重绘限制（官方 0.17.5+ 将自动生效）。");
+            _toolTip.SetToolTip(_segHoverType, "柔光悬停（semi_hilite）为默认配置：鼠标经过候选项时呈现半透明柔光高亮，不改变当前键盘选中项（小狼毫 0.18.0+ 已修复重绘生效；若仍停留在旧版 0.17.4，可切换为「实色高亮」或升级引擎）。");
+            _toolTip.SetToolTip(_lblHoverType, "控制鼠标悬停在候选栏时的反馈方式：柔光悬停（默认，需小狼毫 0.18.0+）、实色高亮或关闭。");
 
             _lblOrient = MakeCaptionLabel("排列", 16, 82, 44, 26);
             _segHorizontal = new ModernSegmented

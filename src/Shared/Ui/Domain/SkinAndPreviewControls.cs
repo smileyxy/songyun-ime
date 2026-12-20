@@ -568,7 +568,7 @@ namespace RimeWeaselSuite
                         }
                         else if (isSemiHover)
                         {
-                            // Match Weasel 0.17.4 WeaselPanel.cpp (L802, L862): HALF_ALPHA_COLOR(hilited_candidate_back_color) + active text colors, no extra dark outline
+                            // Match Weasel 0.18.0 DirectComposition _DrawCandidates: HALF_ALPHA_COLOR(hilited_candidate_back_color) pill + normal candidate/label text colors
                             RectangleF hoverPill = new RectangleF(itemX - px, itemY - py, textW + px * 2, lineH + py * 2);
                             int semiA = Math.Max(1, (hlBg.A > 0 ? hlBg.A : 255) / 2);
                             Color hoverFill = Color.FromArgb(semiA, hlBg.R, hlBg.G, hlBg.B);
@@ -579,7 +579,7 @@ namespace RimeWeaselSuite
                             }
                         }
 
-                        bool useActiveText = isActive || isSemiHover;
+                        bool useActiveText = isActive;
                         Color cLbl = useActiveText ? hlLabelText : labelText;
                         Color cFg = useActiveText ? hlText : winText;
                         string lStr = (i + 1) + labelSep;

@@ -59,6 +59,40 @@ bool HasSavedPetPosition(int x, int y) {
     return !(x == -1 && y == -1);
 }
 
+constexpr LONG kExNoRedirectionBitmap = 0x00200000L;
+
+wchar_t FoldAsciiLower(wchar_t ch) {
+    return (ch >= L'A' && ch <= L'Z') ? static_cast<wchar_t>(ch + (L'a' - L'A')) : ch;
+}
+
+bool EqualsIgnoreCase(const wchar_t* a, const wchar_t* b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (FoldAsciiLower(*a) != FoldAsciiLower(*b)) return false;
+        ++a;
+        ++b;
+    }
+    return *a == L'\0' && *b == L'\0';
+}
+
+bool StartsWithIgnoreCase(const wchar_t* s, const wchar_t* prefix) {
+    if (!s || !prefix) return false;
+    while (*prefix) {
+        if (*s == L'\0' || FoldAsciiLower(*s) != FoldAsciiLower(*prefix)) return false;
+        ++s;
+        ++prefix;
+    }
+    return true;
+}
+
+bool ContainsIgnoreCase(const wchar_t* hay, const wchar_t* needle) {
+    if (!hay || !needle || needle[0] == L'\0') return false;
+    for (const wchar_t* p = hay; *p != L'\0'; ++p) {
+        if (StartsWithIgnoreCase(p, needle)) return true;
+    }
+    return false;
+}
+
 bool RegisterPetClass() {
     static bool registered = false;
     if (registered) return true;
@@ -92,9 +126,48 @@ bool PetWindow::MatchesWeaselPanelSignature(LONG style, LONG exStyle, const wcha
     if ((style & WS_POPUP) == 0) return false;
     constexpr LONG kReqEx = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
     if ((exStyle & kReqEx) != kReqEx) return false;
-    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0) return false;
-    if (titleLen != 0 || !className) return false;
-    return className[0] == L'A' && className[1] == L'T' && className[2] == L'L' && className[3] == L':';
+    if (!className || className[0] == L'\0') return false;
+
+    // Branch A: Weasel 0.18.0+ DirectComposition panel (WeaselPanel + WS_EX_NOREDIRECTIONBITMAP)
+    if (EqualsIgnoreCase(className, L"WeaselPanel") ||
+        (ContainsIgnoreCase(className, L"weasel") && !StartsWithIgnoreCase(className, L"RimeCompanion"))) {
+        if ((exStyle & (kExNoRedirectionBitmap | WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0) return false;
+        return titleLen >= 0 && titleLen <= 64;
+    }
+
+    // Branch B: Weasel <= 0.17.x ATL layered candidate window
+    if (className[0] == L'A' && className[1] == L'T' && className[2] == L'L' && className[3] == L':') {
+        if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0) return false;
+        return titleLen == 0;
+    }
+
+    return false;
+}
+
+bool PetWindow::MatchesGenericCandidatePopupSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen) {
+    if ((style & WS_POPUP) == 0) return false;
+    constexpr LONG kReqEx = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+    if ((exStyle & kReqEx) != kReqEx) return false;
+    if ((exStyle & (kExNoRedirectionBitmap | WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0) return false;
+    if (!className || className[0] == L'\0') return false;
+    if (titleLen < 0 || titleLen > 64) return false;
+
+    if (StartsWithIgnoreCase(className, L"RimeCompanion") ||
+        EqualsIgnoreCase(className, L"tooltips_class32") ||
+        EqualsIgnoreCase(className, L"CiceroUIWndFrame") ||
+        EqualsIgnoreCase(className, L"#32768") ||
+        EqualsIgnoreCase(className, L"SysShadow") ||
+        EqualsIgnoreCase(className, L"MSCTFIME UI") ||
+        EqualsIgnoreCase(className, L"IME") ||
+        EqualsIgnoreCase(className, L"NotifyIconOverflowWindow") ||
+        EqualsIgnoreCase(className, L"Shell_TrayWnd") ||
+        EqualsIgnoreCase(className, L"TaskListThumbnailWnd") ||
+        EqualsIgnoreCase(className, L"Xaml_WindowedPopupClass") ||
+        EqualsIgnoreCase(className, L"Windows.UI.Core.CoreWindow")) {
+        return false;
+    }
+
+    return true;
 }
 
 DWORD PetWindow::EffectiveDoubleClickMaxMs() const {
@@ -529,6 +602,7 @@ void PetWindow::StopAndDestroy() {
         ReleaseD2DSurface();
     }
     _curIntervalMs = 0;
+    CloseWeaselProcHandle();
     _weaselIpcHwnd = nullptr;
     _weaselPid = 0;
     _lastWeaselProbeMs = 0;
@@ -680,8 +754,48 @@ void PetWindow::ReevaluateActivityState() {
     }
 }
 
+void PetWindow::CloseWeaselProcHandle() {
+    if (_weaselProcHandle) {
+        CloseHandle(_weaselProcHandle);
+        _weaselProcHandle = nullptr;
+    }
+    _weaselProcHandlePid = 0;
+    _lastWeaselIoOps = 0;
+    _hasWeaselIoBaseline = false;
+    _lastWeaselIoActiveMs = 0;
+}
+
+bool PetWindow::PollWeaselServerIoActive(DWORD nowMs) {
+    if (_weaselPid == 0) {
+        CloseWeaselProcHandle();
+        return false;
+    }
+    if (!_weaselProcHandle || _weaselProcHandlePid != _weaselPid) {
+        CloseWeaselProcHandle();
+        _weaselProcHandle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, _weaselPid);
+        _weaselProcHandlePid = _weaselPid;
+    }
+    if (_weaselProcHandle) {
+        IO_COUNTERS ioc{};
+        if (GetProcessIoCounters(_weaselProcHandle, &ioc)) {
+            ULONGLONG ops = ioc.ReadOperationCount + ioc.WriteOperationCount;
+            if (!_hasWeaselIoBaseline) {
+                _lastWeaselIoOps = ops;
+                _hasWeaselIoBaseline = true;
+                return false;
+            }
+            if (ops > _lastWeaselIoOps) {
+                _lastWeaselIoOps = ops;
+                _lastWeaselIoActiveMs = nowMs;
+            }
+        }
+    }
+    return _lastWeaselIoActiveMs != 0 && (nowMs - _lastWeaselIoActiveMs) <= 650u;
+}
+
 bool PetWindow::ProbeWeaselCandidateVisible(DWORD nowMs) {
     if (!_weaselIpcHwnd || !IsWindow(_weaselIpcHwnd)) {
+        CloseWeaselProcHandle();
         _weaselIpcHwnd = nullptr;
         _weaselPid = 0;
         if (_lastWeaselProbeMs != 0 && (nowMs - _lastWeaselProbeMs) < 5000u) {
@@ -694,6 +808,8 @@ bool PetWindow::ProbeWeaselCandidateVisible(DWORD nowMs) {
         }
         if (!_weaselIpcHwnd || _weaselPid == 0) return false;
     }
+
+    const bool weaselIoActive = PollWeaselServerIoActive(nowMs);
 
     DWORD fgPid = 0;
     DWORD focusPid = 0;
@@ -714,7 +830,6 @@ bool PetWindow::ProbeWeaselCandidateVisible(DWORD nowMs) {
         LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
         if ((ex & WS_EX_TOPMOST) == 0) break;
         if ((ex & kReqEx) != kReqEx) continue;
-        if ((ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0) continue;
         if (!IsWindowVisible(h)) continue;
         LONG st = GetWindowLongW(h, GWL_STYLE);
         if ((st & WS_POPUP) == 0) continue;
@@ -733,10 +848,12 @@ bool PetWindow::ProbeWeaselCandidateVisible(DWORD nowMs) {
         if (!pidMatch) continue;
 
         int titleLen = GetWindowTextLengthW(h);
-        if (titleLen != 0) continue;
-        wchar_t cls[16]{};
+        wchar_t cls[64]{};
         GetClassNameW(h, cls, ARRAYSIZE(cls));
-        if (!MatchesWeaselPanelSignature(st, ex, cls, titleLen)) continue;
+        bool matched = MatchesWeaselPanelSignature(st, ex, cls, titleLen) ||
+            (pid == _weaselPid && MatchesGenericCandidatePopupSignature(st, ex, cls, titleLen)) ||
+            (weaselIoActive && MatchesGenericCandidatePopupSignature(st, ex, cls, titleLen));
+        if (!matched) continue;
 
         RECT rc{};
         if (!GetWindowRect(h, &rc)) continue;

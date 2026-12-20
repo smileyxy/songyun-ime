@@ -1646,10 +1646,97 @@ namespace RimeWeaselSuite
                         throw new InvalidOperationException("Expected 2 custom dialog buttons, found " + foundCustomBtns);
                 }
 
+                // 22. 0-UAC suite updater extraction/safety, Restart Manager holder grouping & WeaselDllReloadDialog / SuiteUpgradeDialog
+                string writeProbeDir = Path.Combine(tmpDir, "WriteProbe");
+                Directory.CreateDirectory(writeProbeDir);
+                if (!SuiteUpgradeEngine.CanWriteDirectoryNoElevation(writeProbeDir))
+                    throw new InvalidOperationException("SuiteUpgradeEngine.CanWriteDirectoryNoElevation failed on writable temp dir");
+                if (SuiteUpgradeEngine.CanWriteDirectoryNoElevation(Path.Combine(tmpDir, "MissingWriteProbe")))
+                    throw new InvalidOperationException("SuiteUpgradeEngine.CanWriteDirectoryNoElevation should return false for missing dir");
+
+                string extractedUpdater = Path.Combine(tmpDir, "extracted-updater.exe");
+                if (!SuiteUpgradeEngine.ExtractSelfUpdaterFromPackage(validStubPath, extractedUpdater) ||
+                    !PayloadArchive.ValidatePeExecutable(extractedUpdater))
+                    throw new InvalidOperationException("SuiteUpgradeEngine.ExtractSelfUpdaterFromPackage failed on valid stub");
+                string badExtractedUpdater = Path.Combine(tmpDir, "bad-updater.exe");
+                if (SuiteUpgradeEngine.ExtractSelfUpdaterFromPackage(corruptStubPath, badExtractedUpdater) ||
+                    File.Exists(badExtractedUpdater))
+                    throw new InvalidOperationException("SuiteUpgradeEngine.ExtractSelfUpdaterFromPackage should fail and clean up on corrupt stub");
+
+                string tempRootPath = Path.GetTempPath();
+                if (!SuiteUpgradeEngine.IsSafeTempUpgradeArtifact(Path.Combine(tempRootPath, "SongYun-SuiteUpdater-v1.4.2.exe")) ||
+                    !SuiteUpgradeEngine.IsSafeTempUpgradeArtifact(Path.Combine(tempRootPath, "SongYun-SuiteUpgrade-v1.4.2.exe")) ||
+                    SuiteUpgradeEngine.IsSafeTempUpgradeArtifact(@"D:\Program Files\Rime\Manager\RimeManager.exe") ||
+                    SuiteUpgradeEngine.IsSafeTempUpgradeArtifact(Path.Combine(tempRootPath, "other.exe")) ||
+                    SuiteUpgradeEngine.IsSafeTempUpgradeArtifact(Path.Combine(tempRootPath, "sub", "SongYun-SuiteUpdater-v1.4.2.exe")))
+                {
+                    throw new InvalidOperationException("SuiteUpgradeEngine.IsSafeTempUpgradeArtifact boundary check failed");
+                }
+
+                var mockRawHolders = new List<WeaselDllHolderItem>
+                {
+                    new WeaselDllHolderItem { Pid = 101, ProcessName = "chrome", DisplayName = "Google Chrome", RmAppType = 1, HasMainWindow = true },
+                    new WeaselDllHolderItem { Pid = 102, ProcessName = "chrome", DisplayName = "Google Chrome", RmAppType = 1, HasMainWindow = true },
+                    new WeaselDllHolderItem { Pid = 201, ProcessName = "explorer", DisplayName = "Windows 资源管理器", RmAppType = 4, HasMainWindow = true },
+                    new WeaselDllHolderItem { Pid = 202, ProcessName = "TextInputHost", DisplayName = "Windows 输入体验", RmAppType = 2, HasMainWindow = false },
+                    new WeaselDllHolderItem { Pid = 301, ProcessName = "msedgewebview2", DisplayName = "Microsoft Edge WebView2", RmAppType = 2, HasMainWindow = false },
+                    new WeaselDllHolderItem { Pid = 302, ProcessName = "msedgewebview2", DisplayName = "Microsoft Edge WebView2", RmAppType = 2, HasMainWindow = false },
+                    new WeaselDllHolderItem { Pid = 303, ProcessName = "msedgewebview2", DisplayName = "Microsoft Edge WebView2", RmAppType = 2, HasMainWindow = false }
+                };
+                WeaselDllReloadReport groupedMock = SystemIntegration.ClassifyAndGroupWeaselHolders(
+                    mockRawHolders,
+                    new List<string> { @"C:\Windows\System32\weasel.dll.old.0" });
+                if (groupedMock.ForegroundApps.Count != 1 || groupedMock.ForegroundApps[0].InstanceCount != 2 ||
+                    groupedMock.ShellProcesses.Count != 2 || !groupedMock.HasExplorer ||
+                    groupedMock.BackgroundApps.Count != 1 || groupedMock.BackgroundApps[0].InstanceCount != 3 ||
+                    !groupedMock.NeedsUserAttention)
+                {
+                    throw new InvalidOperationException("ClassifyAndGroupWeaselHolders grouping assertion failed");
+                }
+
+                WeaselDllReloadReport liveProbe = SystemIntegration.QueryWeaselDllHolders(true);
+                if (liveProbe == null)
+                    throw new InvalidOperationException("QueryWeaselDllHolders(true) returned null");
+
+                WeaselDllReloadReport[] mockReports = new WeaselDllReloadReport[] { groupedMock, new WeaselDllReloadReport() };
+                for (int pi = 0; pi < testPals.Length; pi++)
+                {
+                    using (var upgPreview = new SuiteUpgradeDialog(testPals[pi].IsDark ? "dark" : "light", "1.4.1", "1.4.2", true, null))
+                    {
+                        if (upgPreview.ClientSize.Width != 520)
+                            throw new InvalidOperationException("SuiteUpgradeDialog unexpected width");
+                    }
+                    for (int ri = 0; ri < mockReports.Length; ri++)
+                    {
+                        using (var rDlg = new WeaselDllReloadDialog("0.18.0", testPals[pi], mockReports[ri], false))
+                        {
+                            if (rDlg.AcceptButton == null)
+                                throw new InvalidOperationException("WeaselDllReloadDialog missing AcceptButton");
+                            foreach (Control rc in rDlg.Controls)
+                            {
+                                string txt = rc.Text ?? "";
+                                if (txt.IndexOf("推荐", StringComparison.Ordinal) >= 0 ||
+                                    txt.IndexOf("3A", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    txt.IndexOf("3B", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    throw new InvalidOperationException("WeaselDllReloadDialog contains forbidden text: " + txt);
+                                }
+                                ModernButton mb = rc as ModernButton;
+                                if (mb != null)
+                                {
+                                    Size mbSz = TextRenderer.MeasureText(mb.Text, mb.Font, new Size(400, 40), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                                    if (mb.Width < mbSz.Width + 14)
+                                        throw new InvalidOperationException("WeaselDllReloadDialog button text clipped: " + mb.Text);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, hotkeys-v10, weasel-upgrade-v141, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, hotkeys-v10, weasel-upgrade-v141, zero-uac-and-dll-reload-v142, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

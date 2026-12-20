@@ -1174,7 +1174,7 @@ namespace RimeWeaselSuite
 
             var lblSafe = new Label
             {
-                Text = "安全保障：下载后自动校验 SHA-256 与内嵌签名结构；原地替换程序并自动迁移配置重新部署，完整保留个人词库、自造词与万象模型。",
+                Text = "安全保障：下载后自动校验 SHA-256 与内嵌签名结构；支持标准用户免 UAC 原地替换程序并自动迁移配置重新部署，完整保留个人词库、自造词与万象模型。",
                 Font = new Font("Microsoft YaHei UI", 8.4f),
                 ForeColor = _palette.Muted,
                 Location = new Point(20, 358),
@@ -1233,6 +1233,399 @@ namespace RimeWeaselSuite
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+        }
+    }
+
+    internal sealed class WeaselDllReloadDialog : Form
+    {
+        private readonly string _weaselVersion;
+        private readonly ThemePalette _palette;
+        private readonly bool _enableAutoRefresh;
+
+        private readonly Label _lblTitle;
+        private readonly Label _lblSub;
+        private readonly Label _lblSummary;
+        private readonly ModernCard _cardList;
+        private readonly ModernListBox _listHolders;
+        private readonly ModernButton _btnRestartShell;
+        private readonly ModernButton _btnLogoff;
+        private readonly ModernButton _btnRefresh;
+        private readonly ModernButton _btnClose;
+
+        private System.Windows.Forms.Timer _refreshTimer;
+        private int _scanningFlag = 0;
+        private bool _restartingShell = false;
+        private string _lastSnapshotKey = null;
+
+        public WeaselDllReloadDialog(string weaselVersion, ThemePalette palette)
+            : this(weaselVersion, palette, null, true)
+        {
+        }
+
+        public WeaselDllReloadDialog(
+            string weaselVersion,
+            ThemePalette palette,
+            WeaselDllReloadReport initialReport,
+            bool enableAutoRefresh)
+        {
+            _weaselVersion = weaselVersion ?? "";
+            _palette = palette ?? ThemePalette.Light;
+            _enableAutoRefresh = enableAutoRefresh;
+
+            SuspendLayout();
+            Text = "输入法模块刷新引导";
+            ClientSize = new Size(580, 504);
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            BackColor = _palette.WindowBg;
+            ForeColor = _palette.Ink;
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            AppIconHelper.Attach(this);
+            HandleCreated += delegate { DwmHelper.ApplyDarkTitleBar(this, _palette.IsDark); };
+
+            _lblTitle = new Label
+            {
+                Text = "正在检测旧版输入法模块占用...",
+                Font = new Font("Microsoft YaHei UI", 11.2f, FontStyle.Bold),
+                ForeColor = _palette.Ink,
+                Location = new Point(20, 16),
+                Size = new Size(540, 24),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent
+            };
+
+            _lblSub = new Label
+            {
+                Text = "新打开的软件已可立即正常使用；只需刷新桌面外壳并重开下方旧软件即可消除 IPC 报错，无需重启电脑或注销。",
+                Font = new Font("Microsoft YaHei UI", 8.7f),
+                ForeColor = _palette.Muted,
+                Location = new Point(20, 44),
+                Size = new Size(540, 34),
+                BackColor = Color.Transparent
+            };
+
+            _lblSummary = new Label
+            {
+                Text = "常用软件：0 个  ·  桌面外壳：0 个  ·  后台组件：0 个（每 2 秒自动检测）",
+                Font = new Font("Microsoft YaHei UI", 8.6f),
+                ForeColor = _palette.Muted,
+                Location = new Point(20, 82),
+                Size = new Size(540, 20),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent
+            };
+
+            _cardList = new ModernCard
+            {
+                HeaderTitle = "仍在占用旧版输入法模块的程序",
+                HeaderRightText = "检测中",
+                Location = new Point(20, 108),
+                Size = new Size(540, 326)
+            };
+
+            _listHolders = new ModernListBox
+            {
+                Location = new Point(12, 46),
+                Size = new Size(516, 268),
+                ItemHeight = 36,
+                PrimaryColumnWidth = 196,
+                EmptyText = "常用软件与桌面外壳已全部切换至新版输入法模块。"
+            };
+            _listHolders.ApplyTheme(_palette);
+            _cardList.Controls.Add(_listHolders);
+            _cardList.ApplyTheme(_palette);
+
+            var footerDivider = new Panel
+            {
+                Location = new Point(0, 446),
+                Size = new Size(580, 1),
+                BackColor = _palette.Hairline
+            };
+
+            _btnRestartShell = new ModernButton
+            {
+                Text = "刷新桌面外壳",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(20, 458),
+                Size = new Size(122, 34),
+                Enabled = false
+            };
+            _btnRestartShell.ApplyTheme(_palette);
+            _btnRestartShell.Click += OnRestartShellClick;
+
+            _btnLogoff = new ModernButton
+            {
+                Text = "注销重登",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(150, 458),
+                Size = new Size(96, 34)
+            };
+            _btnLogoff.ApplyTheme(_palette);
+            _btnLogoff.Click += OnLogoffClick;
+
+            _btnRefresh = new ModernButton
+            {
+                Text = "立即刷新",
+                Variant = ModernButtonVariant.Secondary,
+                Location = new Point(358, 458),
+                Size = new Size(96, 34)
+            };
+            _btnRefresh.ApplyTheme(_palette);
+            _btnRefresh.Click += delegate { TriggerScanAsync(); };
+
+            _btnClose = new ModernButton
+            {
+                Text = "稍后处理",
+                Variant = ModernButtonVariant.Primary,
+                Location = new Point(464, 458),
+                Size = new Size(96, 34),
+                DialogResult = DialogResult.OK
+            };
+            _btnClose.ApplyTheme(_palette);
+
+            Controls.AddRange(new Control[]
+            {
+                _lblTitle, _lblSub, _lblSummary, _cardList, footerDivider,
+                _btnRestartShell, _btnLogoff, _btnRefresh, _btnClose
+            });
+            AcceptButton = _btnClose;
+            CancelButton = _btnClose;
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
+
+            if (initialReport != null)
+            {
+                ApplyReport(initialReport);
+            }
+
+            if (_enableAutoRefresh)
+            {
+                _refreshTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+                _refreshTimer.Tick += delegate { TriggerScanAsync(); };
+                Shown += delegate
+                {
+                    if (initialReport == null) TriggerScanAsync();
+                    if (_refreshTimer != null && !IsDisposed) _refreshTimer.Start();
+                };
+            }
+
+            FormClosing += delegate { StopRefreshTimer(); };
+            Disposed += delegate { StopRefreshTimer(); };
+        }
+
+        private void StopRefreshTimer()
+        {
+            if (_refreshTimer != null)
+            {
+                try { _refreshTimer.Stop(); _refreshTimer.Dispose(); } catch { }
+                _refreshTimer = null;
+            }
+        }
+
+        private void TriggerScanAsync()
+        {
+            if (_restartingShell || IsDisposed) return;
+            if (Interlocked.CompareExchange(ref _scanningFlag, 1, 0) != 0) return;
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    WeaselDllReloadReport report = SystemIntegration.QueryWeaselDllHolders(true);
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (!IsDisposed) ApplyReport(report);
+                            });
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _scanningFlag, 0);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnRestartShellClick(object sender, EventArgs e)
+        {
+            if (_restartingShell) return;
+            _restartingShell = true;
+            _btnRestartShell.Enabled = false;
+            _btnRefresh.Enabled = false;
+            _lblSummary.Text = "正在刷新 Windows 桌面外壳与任务栏（约 2 秒恢复，不会关闭您的软件）...";
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    SystemIntegration.RestartWindowsShellSmoothly(null);
+                }
+                catch { }
+                WeaselDllReloadReport report = null;
+                try
+                {
+                    report = SystemIntegration.QueryWeaselDllHolders(true);
+                }
+                catch { }
+
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            if (IsDisposed) return;
+                            _restartingShell = false;
+                            _btnRefresh.Enabled = true;
+                            if (report != null) ApplyReport(report);
+                        });
+                    }
+                    catch { }
+                }
+                else
+                {
+                    _restartingShell = false;
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OnLogoffClick(object sender, EventArgs e)
+        {
+            DialogResult confirm = ModernMessageBox.Show(
+                this,
+                _palette,
+                "立即注销将关闭当前所有已打开的应用程序。\r\n请确认重要文档已保存，确定现在注销 Windows 会话吗？",
+                "确认立即注销",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2,
+                true);
+            if (confirm == DialogResult.Yes)
+            {
+                if (!SystemIntegration.LogoffCurrentSession())
+                {
+                    ModernMessageBox.Show(
+                        this,
+                        _palette,
+                        "发起系统注销失败，请通过开始菜单手动注销或重启。",
+                        "输入法模块刷新引导",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button1,
+                        false);
+                }
+            }
+        }
+
+        private static string BuildSnapshotKey(WeaselDllReloadReport report)
+        {
+            if (report == null) return "EMPTY";
+            var sb = new StringBuilder();
+            AppendBucketKey(sb, "F", report.ForegroundApps);
+            AppendBucketKey(sb, "S", report.ShellProcesses);
+            AppendBucketKey(sb, "B", report.BackgroundApps);
+            return sb.ToString();
+        }
+
+        private static void AppendBucketKey(StringBuilder sb, string tag, List<WeaselDllHolderItem> list)
+        {
+            sb.Append(tag).Append(':').Append(list.Count).Append('|');
+            for (int i = 0; i < list.Count; i++)
+            {
+                sb.Append(list[i].DisplayName).Append('#').Append(list[i].InstanceCount).Append(';');
+            }
+        }
+
+        private void ApplyReport(WeaselDllReloadReport report)
+        {
+            if (report == null) report = new WeaselDllReloadReport();
+            string key = BuildSnapshotKey(report);
+            if (string.Equals(key, _lastSnapshotKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _lastSnapshotKey = key;
+
+            int fgCount = report.ForegroundApps.Count;
+            int shCount = report.ShellProcesses.Count;
+            int bgCount = report.BackgroundApps.Count;
+            bool needsAction = (fgCount > 0 || shCount > 0);
+            string verSuffix = string.IsNullOrEmpty(_weaselVersion) ? "" : (" " + _weaselVersion);
+
+            if (needsAction)
+            {
+                _lblTitle.Text = "小狼毫" + verSuffix + " 已安装，尚有旧软件待刷新";
+                _lblSub.Text = "新打开的软件已可立即正常使用；只需刷新桌面外壳并重开下方旧软件即可消除 IPC 报错，无需重启电脑或注销。";
+                _cardList.HeaderTitle = "仍在占用旧版输入法模块的程序";
+                _cardList.HeaderRightText = (fgCount + shCount) + " 项待处理";
+                _btnClose.Text = "稍后处理";
+            }
+            else
+            {
+                _lblTitle.Text = "常用软件已全部切换至新版输入法";
+                _lblSub.Text = "当前无需重启电脑或注销重登，可安心继续使用。";
+                _cardList.HeaderTitle = "已全部就绪";
+                _cardList.HeaderRightText = "0 项待处理";
+                _btnClose.Text = "完成";
+            }
+
+            _lblSummary.Text = string.Format("常用软件：{0} 个  ·  桌面外壳：{1} 个  ·  后台组件：{2} 个（每 2 秒自动检测）",
+                fgCount, shCount, bgCount);
+            _btnRestartShell.Enabled = !_restartingShell && (shCount > 0);
+
+            var listItems = new List<ModernListItem>(fgCount + shCount + bgCount);
+            for (int i = 0; i < fgCount; i++)
+            {
+                WeaselDllHolderItem it = report.ForegroundApps[i];
+                listItems.Add(new ModernListItem
+                {
+                    PrimaryText = it.DisplayName + (it.InstanceCount > 1 ? (" (" + it.InstanceCount + ")") : ""),
+                    SecondaryText = "[需重开] 常用软件 · 保存工作后关闭重开即可切换新版",
+                    PrimaryMonospace = false,
+                    Tag = it
+                });
+            }
+            for (int i = 0; i < shCount; i++)
+            {
+                WeaselDllHolderItem it = report.ShellProcesses[i];
+                listItems.Add(new ModernListItem
+                {
+                    PrimaryText = it.DisplayName + (it.InstanceCount > 1 ? (" (" + it.InstanceCount + ")") : ""),
+                    SecondaryText = "[桌面外壳] Windows 桌面与任务栏 · 点「刷新桌面外壳」约 2 秒恢复",
+                    PrimaryMonospace = false,
+                    Tag = it
+                });
+            }
+            for (int i = 0; i < bgCount; i++)
+            {
+                WeaselDllHolderItem it = report.BackgroundApps[i];
+                listItems.Add(new ModernListItem
+                {
+                    PrimaryText = it.DisplayName + (it.InstanceCount > 1 ? (" (" + it.InstanceCount + ")") : ""),
+                    SecondaryText = "[后台组件] 后台/托盘组件 · 日常打字一般不受影响",
+                    PrimaryMonospace = false,
+                    Tag = it
+                });
+            }
+
+            int prevScroll = _listHolders.ScrollY;
+            _listHolders.SetItems(listItems);
+            _listHolders.ScrollY = prevScroll;
+            _cardList.Invalidate();
         }
     }
 }

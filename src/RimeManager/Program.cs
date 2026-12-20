@@ -43,6 +43,88 @@ namespace RimeWeaselSuite
                 return RunSelfTest(outFile);
             }
 
+            if (arg0 == "--apply-suite-upgrade")
+            {
+                string packagePath = "";
+                string upgRoot = "";
+                bool upgRootExplicit = false;
+                int upgWaitPid = 0;
+                string upgFromVer = "";
+                bool upgRelaunch = false;
+                bool upgSilent = false;
+                for (int i = 1; i < args.Length; i++)
+                {
+                    string a = (args[i] ?? "").Trim();
+                    string al = a.ToLowerInvariant();
+                    if (al == "/s" || al == "--silent")
+                    {
+                        upgSilent = true;
+                    }
+                    else if (al == "--relaunch-manager")
+                    {
+                        upgRelaunch = true;
+                    }
+                    else if (al.StartsWith("--package=", StringComparison.Ordinal))
+                    {
+                        packagePath = a.Substring("--package=".Length).Trim().Trim('"');
+                    }
+                    else if (al == "--package" && i + 1 < args.Length)
+                    {
+                        packagePath = (args[++i] ?? "").Trim().Trim('"');
+                    }
+                    else if (al.StartsWith("--root=", StringComparison.Ordinal))
+                    {
+                        string rv = a.Substring("--root=".Length).Trim().Trim('"');
+                        if (!string.IsNullOrEmpty(rv))
+                        {
+                            upgRoot = rv;
+                            upgRootExplicit = true;
+                        }
+                    }
+                    else if (al == "--root" && i + 1 < args.Length)
+                    {
+                        string rv = (args[++i] ?? "").Trim().Trim('"');
+                        if (!string.IsNullOrEmpty(rv))
+                        {
+                            upgRoot = rv;
+                            upgRootExplicit = true;
+                        }
+                    }
+                    else if (al.StartsWith("--wait-pid=", StringComparison.Ordinal))
+                    {
+                        int parsedPid;
+                        if (int.TryParse(a.Substring("--wait-pid=".Length).Trim().Trim('"'), out parsedPid) && parsedPid > 0)
+                        {
+                            upgWaitPid = parsedPid;
+                        }
+                    }
+                    else if (al == "--wait-pid" && i + 1 < args.Length)
+                    {
+                        int parsedPid;
+                        if (int.TryParse((args[++i] ?? "").Trim().Trim('"'), out parsedPid) && parsedPid > 0)
+                        {
+                            upgWaitPid = parsedPid;
+                        }
+                    }
+                    else if (al.StartsWith("--from-version=", StringComparison.Ordinal))
+                    {
+                        upgFromVer = a.Substring("--from-version=".Length).Trim().Trim('"');
+                    }
+                    else if (al == "--from-version" && i + 1 < args.Length)
+                    {
+                        upgFromVer = (args[++i] ?? "").Trim().Trim('"');
+                    }
+                }
+                if (string.IsNullOrEmpty(packagePath) || !File.Exists(packagePath))
+                {
+                    return 2;
+                }
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                return upgSilent
+                    ? SuiteUpgradeEngine.RunSilentUpgrade(packagePath, upgRoot, upgRootExplicit, upgWaitPid, upgFromVer, upgRelaunch, selfExe)
+                    : SuiteUpgradeEngine.RunInteractiveUpgrade(packagePath, upgRoot, upgRootExplicit, upgWaitPid, upgFromVer, upgRelaunch, selfExe);
+            }
+
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppDomain.CurrentDomain.BaseDirectory;
             string statePath = Path.Combine(exeDir, "state.json");
             InstalledState state = JsonHelper.LoadState(statePath);

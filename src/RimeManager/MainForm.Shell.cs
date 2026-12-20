@@ -153,6 +153,9 @@ namespace RimeWeaselSuite
         private long _pendingWeaselSize = 0;
         private string _pendingWeaselSha256 = "";
         private SuiteReleaseInfo _pendingSuiteRelease;
+        private bool _weaselReloadPillActive = false;
+        private int _weaselReloadChecking = 0;
+        private DateTime _lastWeaselReloadCheckUtc = DateTime.MinValue;
         private readonly string _upgradedFromVersion;
         private readonly bool _autoCheckOnShown;
         private volatile bool _allowCloseWhileBusy = false;
@@ -506,11 +509,19 @@ namespace RimeWeaselSuite
                 {
                     BeginInvoke((MethodInvoker)delegate { OnCheckAndUpdateClick(this, EventArgs.Empty); });
                 }
+                else
+                {
+                    RefreshWeaselReloadStatusAsync(true, true);
+                }
             };
 
             Activated += delegate
             {
                 UpdateSidebarEngineStatusAsync();
+                if (_weaselReloadPillActive)
+                {
+                    RefreshWeaselReloadStatusAsync(false, true);
+                }
             };
 
             Disposed += delegate
@@ -2246,10 +2257,79 @@ namespace RimeWeaselSuite
                 _toolTip.SetToolTip(_pnlUpdateStatusPill, string.IsNullOrEmpty(fullTooltip) ? _updateStatusText : fullTooltip);
                 _pnlUpdateStatusPill.Invalidate();
             }
-            if (_activePageIndex == 0 && _pageBuilt[0])
+            if (_activePageIndex == 0 && _pageBuilt[0] && !_inLayout)
             {
                 LayoutActivePage();
             }
+        }
+
+        private void ApplyWeaselReloadPillState(WeaselDllReloadReport report, bool allowOverrideIdleOnly)
+        {
+            bool needsAction = report != null && (report.HasForegroundApps || report.HasShellProcesses);
+            if (needsAction)
+            {
+                _weaselReloadPillActive = true;
+                if (_pnlUpdateStatusPill != null)
+                {
+                    _pnlUpdateStatusPill.Cursor = Cursors.Hand;
+                }
+                bool canOverride = !allowOverrideIdleOnly ||
+                    (_updateStatusTone == 0 && _pendingSuiteRelease == null && string.IsNullOrEmpty(_pendingWeaselVersion));
+                if (canOverride)
+                {
+                    string pillText = report.HasForegroundApps
+                        ? ("待刷新 " + report.ForegroundApps.Count + " 个软件")
+                        : "建议刷新桌面";
+                    SetUpdateStatusPill(
+                        pillText,
+                        "点击打开实时占用面板：刷新桌面外壳或重开旧软件即可消除 IPC 报错，无需重启或注销。",
+                        2);
+                }
+            }
+            else if (_weaselReloadPillActive)
+            {
+                _weaselReloadPillActive = false;
+                if (_pnlUpdateStatusPill != null)
+                {
+                    _pnlUpdateStatusPill.Cursor = Cursors.Default;
+                }
+                if (_pendingSuiteRelease == null && string.IsNullOrEmpty(_pendingWeaselVersion))
+                {
+                    SetUpdateStatusPill("已是最新", "全部软件已切换至新版输入法模块，无需重启或注销", 0);
+                }
+            }
+        }
+
+        private void RefreshWeaselReloadStatusAsync(bool forceCheck, bool allowOverrideIdleOnly)
+        {
+            if (!forceCheck && (DateTime.UtcNow - _lastWeaselReloadCheckUtc).TotalSeconds < 3.0)
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _weaselReloadChecking, 1, 0) != 0)
+            {
+                return;
+            }
+            _lastWeaselReloadCheckUtc = DateTime.UtcNow;
+
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    WeaselDllReloadReport report = SystemIntegration.QueryWeaselDllHolders(true);
+                    SafeUi(delegate
+                    {
+                        ApplyWeaselReloadPillState(report, allowOverrideIdleOnly);
+                    });
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _weaselReloadChecking, 0);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void SetProgress(int pct, string text)

@@ -63,6 +63,7 @@ public:
     static constexpr int kDoubleClickMaxDistPx = 6;
     static bool IsStrictDoubleClick(DWORD firstDownMs, DWORD secondDownMs, POINT firstPt, POINT secondPt, DWORD maxIntervalMs);
     static bool MatchesWeaselPanelSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen);
+    static bool MatchesGenericCandidatePopupSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen);
 
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static void CALLBACK WinEventProcStatic(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD idThread, DWORD dwmsEventTime);
@@ -84,6 +85,8 @@ private:
     void ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wantPeek);
     void ReevaluateActivityState();
     bool ProbeWeaselCandidateVisible(DWORD nowMs);
+    bool PollWeaselServerIoActive(DWORD nowMs);
+    void CloseWeaselProcHandle();
     void OnAnimTick();
     void FlushPendingSizeSave();
     void RenderAtCurrentLocation(int dockSide);
@@ -185,6 +188,11 @@ private:
     HWND _weaselIpcHwnd = nullptr;
     DWORD _weaselPid = 0;
     DWORD _lastWeaselProbeMs = 0;
+    HANDLE _weaselProcHandle = nullptr;
+    DWORD _weaselProcHandlePid = 0;
+    ULONGLONG _lastWeaselIoOps = 0;
+    bool _hasWeaselIoBaseline = false;
+    DWORD _lastWeaselIoActiveMs = 0;
 
     ThemedMenuHelper _menuHelper;
 
