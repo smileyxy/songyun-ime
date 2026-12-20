@@ -1582,10 +1582,74 @@ namespace RimeWeaselSuite
                         throw new InvalidOperationException("ModernHotkeyBox BackSpace clear failed");
                 }
 
+                // 21. Weasel engine upgrade helpers: PendingFileRenameOperations, obsolete cleanup, progress stream, custom dialog
+                List<string> pendingMatched;
+                if (SystemIntegration.ContainsPendingWeaselDllEntries(new string[] { @"\??\C:\Windows\Temp\other.old", "" }, out pendingMatched))
+                    throw new InvalidOperationException("ContainsPendingWeaselDllEntries matched unrelated files");
+                if (!SystemIntegration.ContainsPendingWeaselDllEntries(
+                        new string[] { @"\??\C:\WINDOWS\system32\weasel.dll.old.0", "", @"\??\C:\WINDOWS\SysWOW64\weasel.dll.old.0", "" },
+                        out pendingMatched) ||
+                    pendingMatched.Count != 2)
+                {
+                    throw new InvalidOperationException("ContainsPendingWeaselDllEntries failed to detect weasel DLL entries");
+                }
+
+                string fakeUpgRoot = Path.Combine(tmpDir, "FakeWeaselClean");
+                string dir17 = Path.Combine(fakeUpgRoot, "Weasel", "weasel-0.17.4");
+                string dir18 = Path.Combine(fakeUpgRoot, "Weasel", "weasel-0.18.0");
+                string dir19 = Path.Combine(fakeUpgRoot, "Weasel", "weasel-0.19.0");
+                Directory.CreateDirectory(dir17);
+                Directory.CreateDirectory(dir18);
+                Directory.CreateDirectory(dir19);
+                File.WriteAllText(Path.Combine(dir17, "dummy.txt"), "old");
+                int cleanedCount = SystemIntegration.CleanupObsoleteWeaselVersions(fakeUpgRoot, dir18, null);
+                if (cleanedCount != 1 || Directory.Exists(dir17) || !Directory.Exists(dir18) || !Directory.Exists(dir19))
+                    throw new InvalidOperationException("CleanupObsoleteWeaselVersions failed");
+
+                int pVal;
+                string pTxt;
+                bool pLog;
+                if (!ManagerProgram.ParseProgressLine("PCT|89|安装中", out pVal, out pTxt, out pLog) || pLog || pVal != 89 || pTxt != "安装中")
+                    throw new InvalidOperationException("ParseProgressLine PCT failed");
+                if (!ManagerProgram.ParseProgressLine("PCT|150|超限", out pVal, out pTxt, out pLog) || pVal != 100)
+                    throw new InvalidOperationException("ParseProgressLine clamp failed");
+                if (!ManagerProgram.ParseProgressLine("LOG|测试日志", out pVal, out pTxt, out pLog) || !pLog || pTxt != "测试日志")
+                    throw new InvalidOperationException("ParseProgressLine LOG failed");
+                if (ManagerProgram.ParseProgressLine("BAD|123", out pVal, out pTxt, out pLog))
+                    throw new InvalidOperationException("ParseProgressLine accepted malformed record");
+
+                using (Form custDlg = ModernMessageBox.CreateCustomDialog(
+                    ThemePalette.Light,
+                    "测试升级完成引导文本",
+                    "小狼毫引擎升级完成",
+                    "稍后自行处理",
+                    "立即注销重登",
+                    MessageBoxIcon.Information,
+                    false))
+                {
+                    ModernButton btnAccept = custDlg.AcceptButton as ModernButton;
+                    if (btnAccept == null || btnAccept.Text != "稍后自行处理")
+                        throw new InvalidOperationException("Custom dialog AcceptButton mismatch");
+                    int foundCustomBtns = 0;
+                    foreach (Control child in custDlg.Controls)
+                    {
+                        ModernButton mb = child as ModernButton;
+                        if (mb != null && (mb.Text == "稍后自行处理" || mb.Text == "立即注销重登"))
+                        {
+                            Size textSz = TextRenderer.MeasureText(mb.Text, mb.Font, new Size(400, 40), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                            if (mb.Width < textSz.Width + 16)
+                                throw new InvalidOperationException("Custom dialog button clipped: " + mb.Text);
+                            foundCustomBtns++;
+                        }
+                    }
+                    if (foundCustomBtns != 2)
+                        throw new InvalidOperationException("Expected 2 custom dialog buttons, found " + foundCustomBtns);
+                }
+
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");
                 sb.AppendLine(yamlReport);
-                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, hotkeys-v10, theme-tokens)");
+                sb.AppendLine("Core unit assertions: OK (versions, weasel-sort, json-recovery, path-validation, hidden-env-paths, native-folder-picker, existing-install-probe, modern-dropdown, modern-tooltip, modern-listbox, modern-messagebox, dark-scrollbars, split-userdata, grammar-lifecycle, safe-replace, mirrors, icon, presets, v1/v2->v3-migration, schedule-time, dpapi, webdav-mock, suite-self-upgrade, emoji-demote, sync-summary, userdata-suffix, hotkeys-v10, weasel-upgrade-v141, theme-tokens)");
                 sb.AppendLine("Detected cloud providers: " + clouds.Count);
                 foreach (CloudTarget c in clouds)
                 {

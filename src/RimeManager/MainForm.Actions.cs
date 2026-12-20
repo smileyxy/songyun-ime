@@ -154,6 +154,22 @@ namespace RimeWeaselSuite
         private void OnUpgradeWeaselClick(object sender, EventArgs e)
         {
             if (string.IsNullOrEmpty(_pendingWeaselUrl)) return;
+            string curVerLabel = string.IsNullOrEmpty(_state.WeaselVersion) ? "当前版本" : _state.WeaselVersion;
+            string confirmMsg =
+                "即将把小狼毫引擎从 " + curVerLabel + " 升级至 " + _pendingWeaselVersion + "。\r\n\r\n" +
+                "• 个人自造词库、自定义短语与松韵外观/快捷键配置将完整保留。\r\n" +
+                "• Windows 输入法模块更换期间，升级前已打开的软件可能需重启（或注销重登）后才会加载新版模块。";
+            DialogResult preConfirm = ModernMessageBox.ShowCustom(
+                this,
+                _palette,
+                confirmMsg,
+                "确认升级小狼毫引擎",
+                "开始升级",
+                "取消",
+                MessageBoxIcon.Information,
+                false);
+            if (preConfirm != DialogResult.OK) return;
+
             if (!TryBeginBusy()) return;
             _state.CustomMirrorPrefix = _txtCustomMirror.Text.Trim();
             SetLogDrawerVisible(true);
@@ -164,6 +180,7 @@ namespace RimeWeaselSuite
                 string safeVer = System.Text.RegularExpressions.Regex.Replace(_pendingWeaselVersion ?? "latest", @"[^A-Za-z0-9._\-]", "");
                 if (string.IsNullOrEmpty(safeVer)) safeVer = "latest";
                 string tmpInstaller = Path.Combine(Path.GetTempPath(), "weasel-upgrade-" + safeVer + "-" + Guid.NewGuid().ToString("N") + ".exe");
+                string progFile = Path.Combine(Path.GetTempPath(), "songyun-weasel-prog-" + Guid.NewGuid().ToString("N") + ".log");
                 try
                 {
                     bool ok = UpstreamClient.DownloadFileWithFallback(
@@ -188,8 +205,25 @@ namespace RimeWeaselSuite
                         return;
                     }
 
-                    SetProgress(85, "请在 UAC 弹窗中允许管理员权限以完成小狼毫升级...");
-                    int code = ManagerProgram.RelaunchElevated("--upgrade-weasel \"" + tmpInstaller + "\" \"" + _pendingWeaselVersion + "\"");
+                    int code;
+                    if (SystemIntegration.IsAdministrator())
+                    {
+                        AppendLog("当前已具备管理员权限，正在执行引擎原地升级...");
+                        code = ManagerProgram.RunWeaselUpgrade(_state, _statePath, tmpInstaller, _pendingWeaselVersion, SetProgress, AppendLog);
+                    }
+                    else
+                    {
+                        SetProgress(85, "请在 UAC 弹窗中允许管理员权限以继续升级...");
+                        AppendLog("正在请求管理员权限执行小狼毫升级，请留意系统 UAC 弹窗...");
+                        code = ManagerProgram.RelaunchElevatedWithProgress(
+                            "--upgrade-weasel \"" + tmpInstaller + "\" \"" + _pendingWeaselVersion + "\" --progress-file \"" + progFile + "\"",
+                            progFile,
+                            SetProgress,
+                            AppendLog);
+                    }
+
+                    List<string> pendingDlls = null;
+                    bool needsRestartNotice = (code == 0) && SystemIntegration.HasPendingWeaselDllReplacement(out pendingDlls);
                     SafeUi(delegate
                     {
                         if (code == 0)
@@ -207,11 +241,58 @@ namespace RimeWeaselSuite
                             SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
                             RefreshOverviewLabels();
                             _btnUpgradeWeasel.Visible = false;
-                            SetUpdateStatusPill("已是最新", "小狼毫已升级到 " + _pendingWeaselVersion, 0);
-                            SetProgress(100, "小狼毫本体已升级到 " + _pendingWeaselVersion);
                             AppendLog("小狼毫本体升级完成并已保留全部配置与词库。");
-                            ShowToast("小狼毫本体已升级到 " + _pendingWeaselVersion, false);
                             UpdateSidebarEngineStatusAsync();
+
+                            if (needsRestartNotice)
+                            {
+                                SetUpdateStatusPill("建议重启/注销", "新版引擎已安装；旧版输入法模块仍被已打开程序占用，重启相关软件或注销重登后可消除 IPC 报错", 2);
+                                SetProgress(100, "小狼毫已升级到 " + _pendingWeaselVersion + "（建议重启已打开应用或注销重登）");
+                                AppendLog("提示：检测到系统待替换的旧版输入法模块 (" + string.Join(", ", pendingDlls.ToArray()) + ")。新打开的程序可立即正常使用；若升级前已打开的软件打字出现 IPC 异常弹窗，重启该软件或注销重登即可解决。");
+                                string noticeMsg =
+                                    "小狼毫已成功升级至 " + _pendingWeaselVersion + "，个人词库与配置均已保留。\r\n\r\n" +
+                                    "检测到系统中此前已打开的软件仍驻留着旧版输入法模块，若直接打字可能弹出 IPC 通信异常。\r\n\r\n" +
+                                    "• 新打开的软件可立即正常使用。\r\n" +
+                                    "• 已打开的软件只需关闭重开，或注销 Windows 重新登录即可恢复正常。";
+                                DialogResult restartChoice = ModernMessageBox.ShowCustom(
+                                    this,
+                                    _palette,
+                                    noticeMsg,
+                                    "小狼毫引擎升级完成",
+                                    "稍后自行处理",
+                                    "立即注销重登",
+                                    MessageBoxIcon.Information,
+                                    false);
+                                if (restartChoice == DialogResult.No)
+                                {
+                                    DialogResult logoffConfirm = ShowMsg(
+                                        "立即注销将关闭当前所有已打开的应用程序。\r\n请确认重要文档已保存，确定现在注销 Windows 会话吗？",
+                                        "确认立即注销",
+                                        MessageBoxButtons.YesNo,
+                                        MessageBoxIcon.Warning,
+                                        MessageBoxDefaultButton.Button2,
+                                        true);
+                                    if (logoffConfirm == DialogResult.Yes)
+                                    {
+                                        if (!SystemIntegration.LogoffCurrentSession())
+                                        {
+                                            ShowToast("发起系统注销失败，请通过开始菜单手动注销或重启", true);
+                                        }
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                SetUpdateStatusPill("已是最新", "小狼毫已升级到 " + _pendingWeaselVersion, 0);
+                                SetProgress(100, "小狼毫本体已升级到 " + _pendingWeaselVersion);
+                                ShowToast("小狼毫本体已升级到 " + _pendingWeaselVersion, false);
+                            }
+                        }
+                        else if (code == 1223)
+                        {
+                            SetProgress(0, "已取消小狼毫升级");
+                            AppendLog("您已取消管理员权限授权，小狼毫升级已中止。");
+                            ShowToast("已取消小狼毫升级", false);
                         }
                         else
                         {
@@ -230,6 +311,7 @@ namespace RimeWeaselSuite
                 finally
                 {
                     try { if (File.Exists(tmpInstaller)) File.Delete(tmpInstaller); } catch { }
+                    try { if (File.Exists(progFile)) File.Delete(progFile); } catch { }
                     EndBusy();
                 }
             });
@@ -361,7 +443,10 @@ namespace RimeWeaselSuite
                         return;
                     }
 
-                    SetProgress(88, "SHA-256 与载荷校验通过，请在 UAC 弹窗中允许管理员权限完成升级...");
+                    bool alreadyAdmin = SystemIntegration.IsAdministrator();
+                    SetProgress(88, alreadyAdmin
+                        ? "SHA-256 与载荷校验通过，正在启动新版升级程序..."
+                        : "SHA-256 与载荷校验通过，请在 UAC 弹窗中允许管理员权限完成升级...");
                     string cleanRoot = (_state != null && !string.IsNullOrEmpty(_state.RootDir)) ? _state.RootDir.Trim().TrimEnd('\\') : "";
                     var sbArgs = new StringBuilder();
                     sbArgs.Append("--upgrade-suite --wait-pid=").Append(Process.GetCurrentProcess().Id);
@@ -374,13 +459,17 @@ namespace RimeWeaselSuite
 
                     try
                     {
-                        Process p = Process.Start(new ProcessStartInfo
+                        var psiUpg = new ProcessStartInfo
                         {
                             FileName = tmpSetup,
                             Arguments = sbArgs.ToString(),
-                            UseShellExecute = true,
-                            Verb = "runas"
-                        });
+                            UseShellExecute = true
+                        };
+                        if (!alreadyAdmin)
+                        {
+                            psiUpg.Verb = "runas";
+                        }
+                        Process p = Process.Start(psiUpg);
                         if (p == null)
                         {
                             AppendLog("未能启动套件升级程序。");

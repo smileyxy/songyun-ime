@@ -570,6 +570,107 @@ namespace RimeWeaselSuite
             return configuredDir ?? "";
         }
 
+        public static bool ContainsPendingWeaselDllEntries(string[] rawOperations, out List<string> matched)
+        {
+            matched = new List<string>();
+            if (rawOperations == null || rawOperations.Length == 0) return false;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < rawOperations.Length; i++)
+            {
+                string raw = rawOperations[i];
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string trimmed = raw.Trim();
+                if (trimmed.IndexOf("weasel", StringComparison.OrdinalIgnoreCase) < 0 ||
+                    trimmed.IndexOf(".old", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+                string display = trimmed;
+                if (display.StartsWith(@"\??\", StringComparison.Ordinal))
+                {
+                    display = display.Substring(4);
+                }
+                if (display.IndexOf(@"\System32\", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    display = @"System32\" + Path.GetFileName(display);
+                }
+                else if (display.IndexOf(@"\SysWOW64\", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    display = @"SysWOW64\" + Path.GetFileName(display);
+                }
+                else
+                {
+                    try { display = Path.GetFileName(display); } catch { }
+                }
+                if (!string.IsNullOrEmpty(display) && seen.Add(display))
+                {
+                    matched.Add(display);
+                }
+            }
+            return matched.Count > 0;
+        }
+
+        public static bool HasPendingWeaselDllReplacement(out List<string> matched)
+        {
+            matched = new List<string>();
+            RegistryView[] views = new RegistryView[] { RegistryView.Registry64, RegistryView.Registry32 };
+            foreach (RegistryView view in views)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                    using (RegistryKey sm = baseKey.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager", false))
+                    {
+                        if (sm != null)
+                        {
+                            string[] ops = sm.GetValue("PendingFileRenameOperations") as string[];
+                            if (ContainsPendingWeaselDllEntries(ops, out matched))
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        public static int CleanupObsoleteWeaselVersions(string rootDir, string activeWeaselDir, Action<string> log)
+        {
+            int removed = 0;
+            if (string.IsNullOrWhiteSpace(rootDir) || string.IsNullOrWhiteSpace(activeWeaselDir)) return 0;
+            try
+            {
+                string weaselBase = Path.Combine(rootDir.Trim().TrimEnd('\\'), "Weasel");
+                if (!Directory.Exists(weaselBase)) return 0;
+                string activeNorm = Path.GetFullPath(activeWeaselDir.Trim()).TrimEnd('\\');
+                string activeName = Path.GetFileName(activeNorm);
+                if (string.IsNullOrEmpty(activeName) || !activeName.StartsWith("weasel-", StringComparison.OrdinalIgnoreCase))
+                {
+                    return 0;
+                }
+
+                string[] subs = Directory.GetDirectories(weaselBase, "weasel-*");
+                for (int i = 0; i < subs.Length; i++)
+                {
+                    try
+                    {
+                        string subNorm = Path.GetFullPath(subs[i]).TrimEnd('\\');
+                        if (string.Equals(subNorm, activeNorm, StringComparison.OrdinalIgnoreCase)) continue;
+                        string subName = Path.GetFileName(subNorm);
+                        if (CompareVersions(subName, activeName) >= 0) continue;
+                        Directory.Delete(subNorm, true);
+                        removed++;
+                        if (log != null) log("已清理旧版引擎残留目录: " + subName);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return removed;
+        }
+
         private static string ReadRegistryWeaselRoot()
         {
             RegistryView[] views = new RegistryView[] { RegistryView.Registry32, RegistryView.Registry64 };

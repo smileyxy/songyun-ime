@@ -587,22 +587,34 @@ namespace RimeWeaselSuite
             }
         }
 
-        private static int PerformWeaselUpgradeElevated(InstalledState state, string statePath, string installerPath, string newVer)
+        internal static int RunWeaselUpgrade(
+            InstalledState state,
+            string statePath,
+            string installerPath,
+            string newVer,
+            Action<int, string> onProgress,
+            Action<string> onLog)
         {
             bool stoppedWeasel = false;
             try
             {
                 if (!File.Exists(installerPath)) return 2;
-                SystemIntegration.StopWeasel(state.WeaselDir, null);
+                string verLabel = string.IsNullOrEmpty(newVer) ? "" : (newVer + " ");
+
+                if (onProgress != null) onProgress(86, "正在停止旧版小狼毫后台服务...");
+                SystemIntegration.StopWeasel(state.WeaselDir, onLog);
                 stoppedWeasel = true;
 
                 string weaselBaseDir = Path.Combine(state.RootDir, "Weasel");
                 SystemIntegration.PrepareWeaselInstallDirRegistry(weaselBaseDir);
 
+                if (onProgress != null) onProgress(89, "正在静默安装小狼毫 " + verLabel + "（约 20–40 秒，请稍候）...");
+                if (onLog != null) onLog("正在运行官方小狼毫安装程序...");
                 // NSIS /D= MUST be last parameter without quotes
                 int code = SystemIntegration.RunCommandHidden(installerPath, "/S /D=" + weaselBaseDir, 150000);
                 if (code == 0)
                 {
+                    if (onProgress != null) onProgress(94, "安装完成，正在锁定词库目录与写权限...");
                     state.WeaselDir = SystemIntegration.ResolveWeaselDir(weaselBaseDir, state.RootDir);
                     string setupExe = Path.Combine(state.WeaselDir, "WeaselSetup.exe");
                     if (File.Exists(setupExe))
@@ -614,26 +626,33 @@ namespace RimeWeaselSuite
                     SystemIntegration.SetRimeUserDirRegistry(state.UserDataDir);
                     SystemIntegration.GrantUserWritePermissions(state.UserDataDir, null);
                     SystemIntegration.GrantUserWritePermissions(state.ManagerDir, null);
+
+                    if (onProgress != null) onProgress(96, "正在刷新快捷方式并清理旧版引擎残留...");
                     if (!string.IsNullOrEmpty(newVer)) state.WeaselVersion = newVer;
                     SystemIntegration.SetupStartMenuShortcuts(state);
                     SystemIntegration.RegisterCleanUninstall(state);
+                    SystemIntegration.CleanupObsoleteWeaselVersions(state.RootDir, state.WeaselDir, onLog);
                     JsonHelper.SaveStatePreservingCompanion(statePath, state);
-                    SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, null);
+
+                    if (onProgress != null) onProgress(97, "正在重新部署词库并启动新版小狼毫服务...");
+                    SystemIntegration.DeployWeasel(state.WeaselDir, state.RootDir, state.HighPriorityServer, onLog);
+                    if (onProgress != null) onProgress(99, "新版小狼毫引擎升级与部署完成");
                     stoppedWeasel = false;
                 }
                 else if (stoppedWeasel)
                 {
-                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null); } catch { }
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, onLog); } catch { }
                     stoppedWeasel = false;
                 }
                 try { File.Delete(installerPath); } catch { }
                 return code;
             }
-            catch
+            catch (Exception ex)
             {
+                if (onLog != null) onLog("小狼毫升级执行异常: " + ex.Message);
                 if (stoppedWeasel)
                 {
-                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, null); } catch { }
+                    try { SystemIntegration.RestartWeaselServer(state.WeaselDir, state.RootDir, state.HighPriorityServer, onLog); } catch { }
                 }
                 return 1;
             }

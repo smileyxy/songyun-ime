@@ -1,6 +1,7 @@
 // Entry point, single-instance wakeup, and UAC elevation helpers for SongYun Manager.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -243,12 +244,47 @@ namespace RimeWeaselSuite
             if (arg0 == "--upgrade-weasel" && args.Length > 1)
             {
                 string installerPath = args[1];
-                string verArg = args.Length > 2 ? args[2] : "";
+                string verArg = "";
+                string progressFile = "";
+                for (int ai = 2; ai < args.Length; ai++)
+                {
+                    string a = args[ai] ?? "";
+                    if (string.Equals(a, "--progress-file", StringComparison.OrdinalIgnoreCase) && ai + 1 < args.Length)
+                    {
+                        progressFile = args[++ai] ?? "";
+                    }
+                    else if (string.IsNullOrEmpty(verArg))
+                    {
+                        verArg = a;
+                    }
+                }
                 if (!SystemIntegration.IsAdministrator())
                 {
-                    return RelaunchElevated("--upgrade-weasel \"" + installerPath + "\" \"" + verArg + "\"");
+                    string relArgs = "--upgrade-weasel \"" + installerPath + "\" \"" + verArg + "\"";
+                    if (!string.IsNullOrEmpty(progressFile))
+                    {
+                        relArgs += " --progress-file \"" + progressFile + "\"";
+                    }
+                    return RelaunchElevated(relArgs);
                 }
-                return PerformWeaselUpgradeElevated(state, statePath, installerPath, verArg);
+                object progLock = new object();
+                Action<int, string> progCb = null;
+                Action<string> logCb = null;
+                if (!string.IsNullOrEmpty(progressFile))
+                {
+                    progCb = delegate(int pct, string msg)
+                    {
+                        AppendUpgradeStreamRecord(progressFile, progLock, "PCT|" + pct + "|" + SanitizeStreamText(msg));
+                    };
+                    logCb = delegate(string msg)
+                    {
+                        if (!string.IsNullOrWhiteSpace(msg))
+                        {
+                            AppendUpgradeStreamRecord(progressFile, progLock, "LOG|" + SanitizeStreamText(msg));
+                        }
+                    };
+                }
+                return RunWeaselUpgrade(state, statePath, installerPath, verArg, progCb, logCb);
             }
             if (arg0 == "--quiet-uninstall")
             {
@@ -332,6 +368,139 @@ namespace RimeWeaselSuite
                 }
                 Application.Run(new MainForm(state, statePath, upgradedFrom, autoCheckUpdate));
                 return 0;
+            }
+        }
+
+        public static bool ParseProgressLine(string line, out int pct, out string text, out bool isLog)
+        {
+            pct = 0;
+            text = "";
+            isLog = false;
+            if (string.IsNullOrEmpty(line)) return false;
+            if (line.StartsWith("LOG|", StringComparison.Ordinal))
+            {
+                isLog = true;
+                text = line.Substring(4);
+                return !string.IsNullOrEmpty(text);
+            }
+            if (line.StartsWith("PCT|", StringComparison.Ordinal))
+            {
+                int secondSep = line.IndexOf('|', 4);
+                if (secondSep <= 4) return false;
+                string numStr = line.Substring(4, secondSep - 4);
+                int parsed;
+                if (!int.TryParse(numStr, out parsed)) return false;
+                if (parsed < 0) parsed = 0;
+                if (parsed > 100) parsed = 100;
+                pct = parsed;
+                text = line.Substring(secondSep + 1);
+                return true;
+            }
+            return false;
+        }
+
+        private static string SanitizeStreamText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            return text.Replace("\r", " ").Replace("\n", " ").Trim();
+        }
+
+        private static void AppendUpgradeStreamRecord(string progressFilePath, object syncRoot, string record)
+        {
+            if (string.IsNullOrEmpty(progressFilePath) || string.IsNullOrEmpty(record)) return;
+            try
+            {
+                lock (syncRoot)
+                {
+                    using (var fs = new FileStream(progressFilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                    using (var sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                    {
+                        sw.WriteLine(record);
+                        sw.Flush();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void DrainProgressStreamFile(
+            string progressFilePath,
+            ref int processedLines,
+            Action<int, string> onProgress,
+            Action<string> onLog)
+        {
+            if (string.IsNullOrEmpty(progressFilePath) || !File.Exists(progressFilePath)) return;
+            try
+            {
+                var lines = new List<string>();
+                using (var fs = new FileStream(progressFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var sr = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string ln;
+                    while ((ln = sr.ReadLine()) != null)
+                    {
+                        lines.Add(ln);
+                    }
+                }
+                while (processedLines < lines.Count)
+                {
+                    string line = lines[processedLines];
+                    processedLines++;
+                    int pct;
+                    string txt;
+                    bool isLog;
+                    if (ParseProgressLine(line, out pct, out txt, out isLog))
+                    {
+                        if (isLog)
+                        {
+                            if (onLog != null) onLog(txt);
+                        }
+                        else
+                        {
+                            if (onProgress != null) onProgress(pct, txt);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static int RelaunchElevatedWithProgress(
+            string arguments,
+            string progressFilePath,
+            Action<int, string> onProgress,
+            Action<string> onLog)
+        {
+            int processedLines = 0;
+            try
+            {
+                string exePath = Assembly.GetExecutingAssembly().Location;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = arguments,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                Process p = Process.Start(psi);
+                if (p == null) return 1;
+                while (!p.HasExited)
+                {
+                    DrainProgressStreamFile(progressFilePath, ref processedLines, onProgress, onLog);
+                    Thread.Sleep(220);
+                }
+                p.WaitForExit();
+                DrainProgressStreamFile(progressFilePath, ref processedLines, onProgress, onLog);
+                return p.ExitCode;
+            }
+            catch (Win32Exception wex)
+            {
+                if (wex.NativeErrorCode == 1223) return 1223;
+                return 1;
+            }
+            catch
+            {
+                return 1;
             }
         }
 

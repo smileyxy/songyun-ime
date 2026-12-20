@@ -74,6 +74,9 @@ namespace RimeWeaselSuite
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
+
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, uint dwFlags);
 
@@ -177,6 +180,18 @@ namespace RimeWeaselSuite
                 if (hSmall != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, IntPtr.Zero, hSmall);
             }
             catch { }
+        }
+
+        public static bool LogoffCurrentSession()
+        {
+            try
+            {
+                return ExitWindowsEx(0x00000000u, 0u);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static void DestroyIconHandle(IntPtr hIcon)

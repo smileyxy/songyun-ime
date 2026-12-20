@@ -73,6 +73,25 @@ namespace RimeWeaselSuite
             }
         }
 
+        public static DialogResult ShowCustom(
+            IWin32Window owner,
+            ThemePalette palette,
+            string text,
+            string caption,
+            string primaryButtonText,
+            string secondaryButtonText,
+            MessageBoxIcon icon,
+            bool destructivePrimary)
+        {
+            ThemePalette resolved = ResolvePalette(owner, palette);
+            using (var dlg = new ModernMessageBoxForm(
+                owner, resolved, text, caption, MessageBoxButtons.OKCancel, icon,
+                MessageBoxDefaultButton.Button1, destructivePrimary, primaryButtonText, secondaryButtonText))
+            {
+                return owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            }
+        }
+
         internal static Form CreateDialog(
             ThemePalette palette,
             string text,
@@ -84,6 +103,21 @@ namespace RimeWeaselSuite
         {
             ThemePalette resolved = palette ?? (ThemePalette.IsSystemDarkMode() ? ThemePalette.Dark : ThemePalette.Light);
             return new ModernMessageBoxForm(null, resolved, text, caption, buttons, icon, defaultButton, destructivePrimary);
+        }
+
+        internal static Form CreateCustomDialog(
+            ThemePalette palette,
+            string text,
+            string caption,
+            string primaryButtonText,
+            string secondaryButtonText,
+            MessageBoxIcon icon,
+            bool destructivePrimary)
+        {
+            ThemePalette resolved = palette ?? (ThemePalette.IsSystemDarkMode() ? ThemePalette.Dark : ThemePalette.Light);
+            return new ModernMessageBoxForm(
+                null, resolved, text, caption, MessageBoxButtons.OKCancel, icon,
+                MessageBoxDefaultButton.Button1, destructivePrimary, primaryButtonText, secondaryButtonText);
         }
 
         private static ThemePalette ResolvePalette(IWin32Window owner, ThemePalette explicitPalette)
@@ -232,6 +266,21 @@ namespace RimeWeaselSuite
             MessageBoxIcon icon,
             MessageBoxDefaultButton defaultButton,
             bool destructivePrimary)
+            : this(owner, palette, text, caption, buttons, icon, defaultButton, destructivePrimary, null, null)
+        {
+        }
+
+        public ModernMessageBoxForm(
+            IWin32Window owner,
+            ThemePalette palette,
+            string text,
+            string caption,
+            MessageBoxButtons buttons,
+            MessageBoxIcon icon,
+            MessageBoxDefaultButton defaultButton,
+            bool destructivePrimary,
+            string customPrimaryText,
+            string customSecondaryText)
         {
             _palette = palette ?? ThemePalette.Light;
             _buttons = buttons;
@@ -292,7 +341,9 @@ namespace RimeWeaselSuite
                 TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
 
             // Compute button strip width first so footer never crowds copy hint
-            List<ModernButton> footerBtns = BuildButtons(buttons, defaultButton, destructivePrimary, out _defaultBtn, out _dismissResult);
+            List<ModernButton> footerBtns = BuildButtons(
+                buttons, defaultButton, destructivePrimary, customPrimaryText, customSecondaryText,
+                out _defaultBtn, out _dismissResult);
             int btnGap = (int)Math.Round(8f * _scale);
             int btnH = (int)Math.Round(32f * _scale);
             int totalBtnsW = 0;
@@ -455,11 +506,34 @@ namespace RimeWeaselSuite
             MessageBoxButtons buttons,
             MessageBoxDefaultButton defaultButton,
             bool destructivePrimary,
+            string customPrimaryText,
+            string customSecondaryText,
             out ModernButton acceptBtn,
             out DialogResult dismissResult)
         {
             var list = new List<ModernButton>();
             ModernButtonVariant primaryVar = destructivePrimary ? ModernButtonVariant.Danger : ModernButtonVariant.Primary;
+
+            if (!string.IsNullOrEmpty(customPrimaryText))
+            {
+                if (!string.IsNullOrEmpty(customSecondaryText))
+                {
+                    ModernButton btnSec = MakeButton(customSecondaryText, DialogResult.No, ModernButtonVariant.Secondary);
+                    ModernButton btnPri = MakeButton(customPrimaryText, DialogResult.OK, primaryVar);
+                    list.Add(btnSec);
+                    list.Add(btnPri);
+                    acceptBtn = btnPri;
+                    dismissResult = DialogResult.Cancel;
+                }
+                else
+                {
+                    ModernButton btnPri = MakeButton(customPrimaryText, DialogResult.OK, primaryVar);
+                    list.Add(btnPri);
+                    acceptBtn = btnPri;
+                    dismissResult = DialogResult.OK;
+                }
+                return list;
+            }
 
             if (buttons == MessageBoxButtons.OKCancel)
             {

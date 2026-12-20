@@ -8,7 +8,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-0F7A52.svg)](LICENSE)
 [![Platform: Windows 10 / 11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-007AFF.svg)](https://github.com/smileyxy/songyun-ime/releases)
-[![Release: v1.4.0](https://img.shields.io/badge/Release-v1.4.0-191C1A.svg)](https://github.com/smileyxy/songyun-ime/releases/tag/v1.4.0)
+[![Release: v1.4.1](https://img.shields.io/badge/Release-v1.4.1-191C1A.svg)](https://github.com/smileyxy/songyun-ime/releases/tag/v1.4.1)
 [![Telemetry: Zero](https://img.shields.io/badge/Telemetry-Zero-16A36A.svg)](#隐私与网络透明声明)
 
 [下载安装包](https://github.com/smileyxy/songyun-ime/releases) · [功能亮点](#核心特性) · [安全校验](#下载安装与完整性校验) · [源码构建](#从源码构建与自动化自检) · [开源协议与致谢](#开源协议与上游致谢)
@@ -104,15 +104,15 @@
 
 | 安装包文件名 | 适用场景 | 体积 | 说明 |
 | --- | --- | --- | --- |
-| `SongYun-Setup-Online-v1.4.0.exe` | 常规联网环境 / 覆盖升级（默认） | ~15 MB | 轻量化安装器，支持全新/覆盖安装及配置中心内一键原地升级 |
-| `SongYun-Setup-Offline-v1.4.0.exe` | 离线/内网/快速重复部署 | ~408 MB | 内置完整小狼毫、裁剪后雾凇运行时与万象 LTS 模型，断网即可完成部署 |
-| `SongYun-Package-v1.4.0.zip` | 归档与源码复用 | ~414 MB | 包含离线安装包、校验清单、使用说明、协议文件、构建脚本与完整源码 |
+| `SongYun-Setup-Online-v1.4.1.exe` | 常规联网环境 / 覆盖升级（默认） | ~15 MB | 轻量化安装器，支持全新/覆盖安装及配置中心内一键原地升级 |
+| `SongYun-Setup-Offline-v1.4.1.exe` | 离线/内网/快速重复部署 | ~408 MB | 内置完整小狼毫、裁剪后雾凇运行时与万象 LTS 模型，断网即可完成部署 |
+| `SongYun-Package-v1.4.1.zip` | 归档与源码复用 | ~414 MB | 包含离线安装包、校验清单、使用说明、协议文件、构建脚本与完整源码 |
 
 ### 静默安装参数
 
 ```powershell
 # 静默安装到指定目录（/D= 必须为最后一个参数且路径不要带引号）
-.\SongYun-Setup-Offline-v1.4.0.exe /S /D=D:\Program Files\Rime
+.\SongYun-Setup-Offline-v1.4.1.exe /S /D=D:\Program Files\Rime
 ```
 
 ### 关于 Windows SmartScreen 与哈希校验
@@ -120,7 +120,7 @@
 由于本开源项目暂未使用付费商业 EV 代码签名证书，首次运行可执行文件时 Windows Defender SmartScreen 可能弹出「未知发布者」提示。建议在运行前通过 PowerShell 核对发行页发布的 `SHA256SUMS.txt`：
 
 ```powershell
-Get-FileHash .\SongYun-Setup-Online-v1.4.0.exe -Algorithm SHA256
+Get-FileHash .\SongYun-Setup-Online-v1.4.1.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -181,8 +181,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-release-version.ps1
 .\build\RimeManager.exe --self-test selftest.txt
 
 # 4. 安装包内嵌 Payload 与 YAML 生成校验（零系统修改）
-.\dist\SongYun-Setup-Online-v1.4.0.exe --verify-payload verify-online.txt
-.\dist\SongYun-Setup-Offline-v1.4.0.exe --verify-payload verify-offline.txt
+.\dist\SongYun-Setup-Online-v1.4.1.exe --verify-payload verify-online.txt
+.\dist\SongYun-Setup-Offline-v1.4.1.exe --verify-payload verify-offline.txt
 ```
 
 ---
