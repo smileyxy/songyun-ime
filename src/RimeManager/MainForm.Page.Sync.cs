@@ -28,35 +28,34 @@ namespace RimeWeaselSuite
                 Size = new Size(666, 128)
             };
 
-            var lblId = MakeCaptionLabel("本机设备标识：", 16, 46, 108, 26);
+            _lblSyncId = MakeCaptionLabel("本机设备标识：", 16, 46, 108, 26);
             _txtInstallId = new ModernInputBox
             {
                 Location = new Point(128, 44),
                 Size = new Size(220, 30),
                 Text = _state.InstallationId
             };
-            var lblIdTip = new Label
+            _lblSyncIdTip = new Label
             {
                 Text = "每台电脑或手机需不同名称，避免覆盖彼此自造词",
                 Tag = "muted",
                 Location = new Point(358, 48),
                 Size = new Size(292, 22),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                TextAlign = ContentAlignment.MiddleLeft,
                 BackColor = Color.Transparent
             };
 
-            var lblMode = MakeCaptionLabel("同步方式：", 16, 86, 82, 26);
+            _lblSyncMode = MakeCaptionLabel("同步方式：", 16, 86, 82, 26);
             _segSyncMode = new ModernSegmented
             {
                 Items = new string[] { "纯本地（不同步）", "本地云盘 (iCloud/多盘)", "WebDAV (坚果云/NAS)" },
                 Location = new Point(102, 84),
-                Size = new Size(548, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(548, 30)
             };
             _segSyncMode.SelectedIndexChanged += OnSyncModeChanged;
 
-            _cardSyncDevice.Controls.AddRange(new Control[] { lblId, _txtInstallId, lblIdTip, lblMode, _segSyncMode });
+            _cardSyncDevice.Controls.AddRange(new Control[] { _lblSyncId, _txtInstallId, _lblSyncIdTip, _lblSyncMode, _segSyncMode });
 
             // Card 2a: Local only
             _cardSyncLocal = new ModernCard
@@ -65,7 +64,7 @@ namespace RimeWeaselSuite
                 Location = new Point(20, 212),
                 Size = new Size(666, 244)
             };
-            var lblLocalDesc = new Label
+            _lblSyncLocalDesc = new Label
             {
                 Text = "当前处于「纯本地模式」：您的个人词频与自造词仅保存在本机，不会上传或读取任何网盘与远端服务器。\r\n\r\n" +
                        "如果您希望和 iPhone / iPad Rime（紫毫、仓、元书、iRime）、Mac 鼠须管或其他 Windows 电脑双向合并个人词库：\r\n" +
@@ -75,10 +74,9 @@ namespace RimeWeaselSuite
                 Tag = "muted",
                 Location = new Point(16, 46),
                 Size = new Size(634, 184),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
-            _cardSyncLocal.Controls.Add(lblLocalDesc);
+            _cardSyncLocal.Controls.Add(_lblSyncLocalDesc);
 
             // Card 2b: Local cloud folder
             _cardSyncFolder = new ModernCard
@@ -88,14 +86,13 @@ namespace RimeWeaselSuite
                 Size = new Size(666, 360)
             };
 
-            var lblDir = MakeCaptionLabel("同步目录：", 16, 46, 86, 26);
+            _lblSyncDir = MakeCaptionLabel("同步目录：", 16, 46, 86, 26);
             _txtSyncDir = new ModernInputBox
             {
                 Location = new Point(106, 44),
                 Size = new Size(444, 30),
                 Text = _state.SyncDir ?? "",
-                PlaceholderText = "可直接输入/粘贴同步路径（支持隐藏目录与 %AppData%），或点右侧「浏览...」",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                PlaceholderText = "可直接输入/粘贴同步路径（支持隐藏目录与 %AppData%），或点右侧「浏览...」"
             };
             _txtSyncDir.TextChanged += delegate { UpdateSyncSummaryLabel(); };
 
@@ -104,8 +101,7 @@ namespace RimeWeaselSuite
                 Text = "浏览...",
                 Variant = ModernButtonVariant.Secondary,
                 Location = new Point(558, 44),
-                Size = new Size(92, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(92, 30)
             };
             _btnBrowseSyncDir.Click += delegate
             {
@@ -116,22 +112,21 @@ namespace RimeWeaselSuite
                 }
             };
 
-            var lblCloudsTitle = new Label
+            _lblSyncCloudsTitle = new Label
             {
                 Text = "一键选择本机已安装的云盘目录：",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold),
                 Location = new Point(16, 86),
                 Size = new Size(634, 20),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
-            _cardSyncFolder.Controls.AddRange(new Control[] { lblDir, _txtSyncDir, _btnBrowseSyncDir, lblCloudsTitle });
+            _cardSyncFolder.Controls.AddRange(new Control[] { _lblSyncDir, _txtSyncDir, _btnBrowseSyncDir, _lblSyncCloudsTitle });
             _cardSyncFolder.AddDividerAfter(_txtSyncDir);
 
             int cy = 112;
-            Control lastCloudCtrl = lblCloudsTitle;
+            Control lastCloudCtrl = _lblSyncCloudsTitle;
             ModernDropdownPopup activeIcloudPopup = null;
             long lastIcloudClosedStamp = 0;
             bool suppressIcloudOpen = false;
@@ -153,7 +148,7 @@ namespace RimeWeaselSuite
                     Location = new Point(264, cy + 4),
                     Size = new Size(386, 22),
                     AutoEllipsis = true,
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    TextAlign = ContentAlignment.MiddleLeft,
                     BackColor = Color.Transparent
                 };
                 _toolTip.SetToolTip(lbl, captured.Note);
@@ -297,7 +292,6 @@ namespace RimeWeaselSuite
                 Tag = "muted",
                 Location = new Point(16, cy + 12),
                 Size = new Size(634, 108),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _cardSyncFolder.Controls.Add(_lblFolderGuide);
@@ -312,7 +306,7 @@ namespace RimeWeaselSuite
                 Size = new Size(666, 396)
             };
 
-            var lblPreset = MakeCaptionLabel("服务预设：", 16, 46, 86, 26);
+            _lblWebDavPreset = MakeCaptionLabel("服务预设：", 16, 46, 86, 26);
             _cmbWebDavPreset = new ModernSelect
             {
                 Location = new Point(106, 44),
@@ -332,22 +326,20 @@ namespace RimeWeaselSuite
                 Text = "测试连接",
                 Variant = ModernButtonVariant.Secondary,
                 Location = new Point(534, 44),
-                Size = new Size(116, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(116, 30)
             };
             _btnWebDavTest.Click += OnTestWebDavClick;
 
-            var lblUrl = MakeCaptionLabel("服务器地址：", 16, 84, 86, 26);
+            _lblWebDavUrl = MakeCaptionLabel("服务器地址：", 16, 84, 86, 26);
             _txtWebDavUrl = new ModernInputBox
             {
                 Location = new Point(106, 82),
                 Size = new Size(544, 30),
-                PlaceholderText = "https://dav.jianguoyun.com/dav/",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                PlaceholderText = "https://dav.jianguoyun.com/dav/"
             };
             _txtWebDavUrl.TextChanged += delegate { UpdateWebDavPreviewAndSummary(); };
 
-            var lblRemoteDir = MakeCaptionLabel("远端目录：", 16, 122, 86, 26);
+            _lblWebDavRemoteDir = MakeCaptionLabel("远端目录：", 16, 122, 86, 26);
             _txtWebDavRemoteDir = new ModernInputBox
             {
                 Location = new Point(106, 120),
@@ -362,11 +354,11 @@ namespace RimeWeaselSuite
                 Size = new Size(364, 22),
                 AutoEllipsis = true,
                 Tag = "info",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                TextAlign = ContentAlignment.MiddleLeft,
                 BackColor = Color.Transparent
             };
 
-            var lblUser = MakeCaptionLabel("用户名：", 16, 160, 86, 26);
+            _lblWebDavUser = MakeCaptionLabel("用户名：", 16, 160, 86, 26);
             _txtWebDavUser = new ModernInputBox
             {
                 Location = new Point(106, 158),
@@ -374,14 +366,13 @@ namespace RimeWeaselSuite
                 PlaceholderText = "账号或邮箱"
             };
 
-            var lblPass = MakeCaptionLabel("密码：", 286, 160, 48, 26);
+            _lblWebDavPass = MakeCaptionLabel("密码：", 286, 160, 48, 26);
             _txtWebDavPass = new ModernInputBox
             {
                 Location = new Point(338, 158),
                 Size = new Size(216, 30),
                 UseSystemPasswordChar = true,
-                PlaceholderText = "应用专用密码",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                PlaceholderText = "应用专用密码"
             };
             _txtWebDavPass.TextChanged += delegate
             {
@@ -391,14 +382,13 @@ namespace RimeWeaselSuite
             _chkShowWebDavPass = new ModernToggle
             {
                 Location = new Point(564, 162),
-                Size = new Size(40, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(40, 22)
             };
             _chkShowWebDavPass.CheckedChanged += delegate
             {
                 _txtWebDavPass.UseSystemPasswordChar = !_chkShowWebDavPass.Checked;
             };
-            var lblShowPass = new Label
+            _lblWebDavShowPass = new Label
             {
                 Text = "显示",
                 Tag = "muted",
@@ -406,32 +396,30 @@ namespace RimeWeaselSuite
                 Size = new Size(42, 22),
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
-            lblShowPass.Click += delegate { _chkShowWebDavPass.Checked = !_chkShowWebDavPass.Checked; };
+            _lblWebDavShowPass.Click += delegate { _chkShowWebDavPass.Checked = !_chkShowWebDavPass.Checked; };
 
             _chkWebDavInsecure = new ModernToggle();
-            MakeRightToggleRow(_cardSyncWebDav, 198, "允许自签名 HTTPS 证书（仅限局域网 NAS / Alist 内网测试，公网盘保持关闭）", _chkWebDavInsecure, 666);
+            _lblWebDavInsecure = MakeRightToggleRow(_cardSyncWebDav, 198, "允许自签名 HTTPS 证书（仅限局域网 NAS / Alist 内网测试，公网盘保持关闭）", _chkWebDavInsecure, 666);
 
             _lblWebDavHint = new Label
             {
                 Location = new Point(16, 234),
                 Size = new Size(634, 148),
                 Tag = "muted",
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
             _cardSyncWebDav.Controls.AddRange(new Control[]
             {
-                lblPreset, _cmbWebDavPreset, _btnWebDavTest,
-                lblUrl, _txtWebDavUrl,
-                lblRemoteDir, _txtWebDavRemoteDir, _lblWebDavPreview,
-                lblUser, _txtWebDavUser, lblPass, _txtWebDavPass, _chkShowWebDavPass, lblShowPass,
+                _lblWebDavPreset, _cmbWebDavPreset, _btnWebDavTest,
+                _lblWebDavUrl, _txtWebDavUrl,
+                _lblWebDavRemoteDir, _txtWebDavRemoteDir, _lblWebDavPreview,
+                _lblWebDavUser, _txtWebDavUser, _lblWebDavPass, _txtWebDavPass, _chkShowWebDavPass, _lblWebDavShowPass,
                 _lblWebDavHint
             });
-            _cardSyncWebDav.AddDividerAfter(_chkWebDavInsecure);
+            _cardSyncWebDav.AddDividerAfter(_lblWebDavInsecure);
 
             // Card 3: Schedule & status
             _cardSyncSchedule = new ModernCard
@@ -729,6 +717,10 @@ namespace RimeWeaselSuite
                        "3) 密码使用 Windows DPAPI（CurrentUser）加密存储在 state.json 中，不以明文落盘。";
             }
             _lblWebDavHint.Text = hint;
+            if (_activePageIndex == 5 && _pageBuilt[5] && !_inLayout)
+            {
+                LayoutActivePage();
+            }
         }
 
         private void OnSyncModeChanged(object sender, EventArgs e)

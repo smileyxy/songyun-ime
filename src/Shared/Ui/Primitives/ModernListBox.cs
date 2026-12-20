@@ -16,7 +16,7 @@ namespace RimeWeaselSuite
         public object Tag;
     }
 
-    public sealed class ModernListBox : Control, IThemeable
+    public sealed class ModernListBox : Control, IThemeable, IDpiScalable
     {
         private ThemePalette _palette = ThemePalette.Light;
         private readonly List<ModernListItem> _items = new List<ModernListItem>();
@@ -282,10 +282,22 @@ namespace RimeWeaselSuite
             base.Dispose(disposing);
         }
 
+        public void ResetDpiScale()
+        {
+            _cachedScale = 0f;
+            RebuildFonts();
+            ClampScroll();
+            Invalidate();
+        }
+
         private float GetCachedScale()
         {
+            if (!IsHandleCreated)
+            {
+                return Math.Max(1f, UiDraw.GetControlScale(this));
+            }
             if (_cachedScale > 0.5f) return _cachedScale;
-            _cachedScale = IsHandleCreated ? UiDraw.GetControlScale(this) : UiDraw.GetScale(null, Font);
+            _cachedScale = UiDraw.GetControlScale(this);
             return Math.Max(1f, _cachedScale);
         }
 

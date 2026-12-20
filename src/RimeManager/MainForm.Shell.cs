@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -38,15 +39,37 @@ namespace RimeWeaselSuite
         private bool _probedDailySync = false;
         private bool _probedWeeklyUpdate = false;
 
+        private const int WM_DPICHANGED = 0x02E0;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NATIVE_RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        private bool _inShellLayout = false;
+        private bool _inDpiChange = false;
+        private float _auditFontScale = 1f;
+
         // Sidebar widgets
         private Panel _brandMarkPanel;
         private Label _lblBrandTitle;
         private Label _lblBrandSub;
+        private Panel _navBottomDivider;
         private ModernCard _sidebarStatusCard;
         private Panel _dotEngine;
         private Label _lblEngineState;
         private Label _lblEnginePriority;
         private Label _lblEngineProfile;
+        private Label _lblThemeCaption;
         private bool _engineRunning = true;
         private System.Windows.Forms.Timer _engineStatusTimer;
         private int _engineStatusChecking = 0;
@@ -54,6 +77,9 @@ namespace RimeWeaselSuite
         private bool _suppressUiThemeEvent = false;
 
         // Footer & log drawer widgets
+        private Label _lblLogTitle;
+        private ModernButton _btnClearLog;
+        private ModernButton _btnHideLog;
         private ModernButton _btnToggleLog;
         private Label _lblFooterStatus;
         private ModernButton _btnFooterSecondary;
@@ -270,6 +296,11 @@ namespace RimeWeaselSuite
         private ModernHotkeyBox _hkFullShape;
         private ModernHotkeyBox _hkSwitcher;
         private Label _lblShortcutsFooter;
+        private Label _lblShiftL;
+        private Label _lblShiftR;
+        private Label _lblCaps;
+        private Label _lblTipStyle;
+        private Label _lblTipDur;
         private ModernSelect _cmbShiftL;
         private ModernSelect _cmbShiftR;
         private ModernSelect _cmbCapsLock;
@@ -335,6 +366,19 @@ namespace RimeWeaselSuite
         private ModernCard _cardSyncFolder;
         private ModernCard _cardSyncWebDav;
         private ModernCard _cardSyncSchedule;
+        private Label _lblSyncId;
+        private Label _lblSyncIdTip;
+        private Label _lblSyncMode;
+        private Label _lblSyncLocalDesc;
+        private Label _lblSyncDir;
+        private Label _lblSyncCloudsTitle;
+        private Label _lblWebDavPreset;
+        private Label _lblWebDavUrl;
+        private Label _lblWebDavRemoteDir;
+        private Label _lblWebDavUser;
+        private Label _lblWebDavPass;
+        private Label _lblWebDavShowPass;
+        private Label _lblWebDavInsecure;
         private ModernInputBox _txtInstallId;
         private ModernSegmented _segSyncMode;
         private ModernInputBox _txtSyncDir;
@@ -386,6 +430,7 @@ namespace RimeWeaselSuite
         private Panel _diagDiv;
         private Label _lblDiagRootNote;
         private ModernButton _btnMigrateUserData;
+        private Label _lblUninstDesc;
         private ModernButton _btnUninstall;
 
         private static readonly string[] PerfProfileKeys = new string[] { "smooth", "extreme", "accuracy", "lite", "custom" };
@@ -464,11 +509,8 @@ namespace RimeWeaselSuite
 
             Load += delegate
             {
-                float sc = UiDraw.GetControlScale(this);
-                int minW = Math.Min(Width, (int)Math.Round(860f * sc));
-                int minH = Math.Min(Height, (int)Math.Round(620f * sc));
-                MinimumSize = new Size(minW, minH);
-                LayoutFooterButtons();
+                UiDraw.ClampFormToWorkingArea(this, 820, 540);
+                LayoutShell();
                 LayoutActivePage();
             };
 
@@ -632,7 +674,9 @@ namespace RimeWeaselSuite
                 }
             };
 
-            var lblLogTitle = new Label
+            _logDrawer.SizeChanged += delegate { if (!_inShellLayout) LayoutShell(); };
+
+            _lblLogTitle = new Label
             {
                 Text = "运行日志与进度",
                 Font = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold),
@@ -644,8 +688,7 @@ namespace RimeWeaselSuite
             _progressBar = new ModernProgressBar
             {
                 Location = new Point(128, 12),
-                Size = new Size(280, 8),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(280, 8)
             };
 
             _lblProgressStatus = new Label
@@ -656,29 +699,26 @@ namespace RimeWeaselSuite
                 Location = new Point(418, 7),
                 Size = new Size(176, 20),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
-            var btnClearLog = new ModernButton
+            _btnClearLog = new ModernButton
             {
                 Text = "清空",
                 Variant = ModernButtonVariant.Ghost,
                 Location = new Point(602, 4),
-                Size = new Size(52, 24),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(52, 24)
             };
-            btnClearLog.Click += delegate { _txtLog.Clear(); };
+            _btnClearLog.Click += delegate { _txtLog.Clear(); };
 
-            var btnHideLog = new ModernButton
+            _btnHideLog = new ModernButton
             {
                 Text = "收起",
                 Variant = ModernButtonVariant.Ghost,
                 Location = new Point(658, 4),
-                Size = new Size(52, 24),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(52, 24)
             };
-            btnHideLog.Click += delegate { SetLogDrawerVisible(false); };
+            _btnHideLog.Click += delegate { SetLogDrawerVisible(false); };
 
             _txtLog = new TextBox
             {
@@ -689,13 +729,12 @@ namespace RimeWeaselSuite
                 BorderStyle = BorderStyle.None,
                 ScrollBars = ScrollBars.Vertical,
                 Tag = "log",
-                Font = UiDraw.CreateMonoFont(8.75f, FontStyle.Regular),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+                Font = UiDraw.CreateMonoFont(8.75f, FontStyle.Regular)
             };
 
             _logDrawer.Controls.AddRange(new Control[]
             {
-                lblLogTitle, _progressBar, _lblProgressStatus, btnClearLog, btnHideLog, _txtLog
+                _lblLogTitle, _progressBar, _lblProgressStatus, _btnClearLog, _btnHideLog, _txtLog
             });
 
             _footerBar = new Panel
@@ -777,6 +816,10 @@ namespace RimeWeaselSuite
                 Tag = "sidebar",
                 BackColor = _palette.SidebarBg
             };
+            _sidebar.SizeChanged += delegate
+            {
+                if (!_inShellLayout) LayoutSidebar(UiDraw.GetControlScale(this));
+            };
             _sidebar.Paint += delegate(object s, PaintEventArgs pe)
             {
                 using (var pen = new Pen(_palette.Hairline, 1f))
@@ -803,7 +846,6 @@ namespace RimeWeaselSuite
                 Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
                 Location = new Point(54, 15),
                 Size = new Size(130, 20),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Cursor = Cursors.Hand,
                 BackColor = Color.Transparent
             };
@@ -815,7 +857,6 @@ namespace RimeWeaselSuite
                 Font = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Regular),
                 Location = new Point(54, 35),
                 Size = new Size(130, 19),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Cursor = Cursors.Hand,
                 BackColor = Color.Transparent
             };
@@ -849,8 +890,7 @@ namespace RimeWeaselSuite
                     IconKind = topNavIcons[i],
                     Selected = (i == 0),
                     Location = new Point(10, navY),
-                    Size = new Size(176, 36),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                    Size = new Size(176, 36)
                 };
                 nb.Click += delegate { SelectPage(pageIdx); };
                 _navButtons.Add(nb);
@@ -858,15 +898,14 @@ namespace RimeWeaselSuite
                 navY += 40;
             }
 
-            var navBottomDivider = new Panel
+            _navBottomDivider = new Panel
             {
                 Location = new Point(12, 412),
                 Size = new Size(172, 1),
                 Tag = "hairline",
-                BackColor = _palette.Hairline,
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+                BackColor = _palette.Hairline
             };
-            _sidebar.Controls.Add(navBottomDivider);
+            _sidebar.Controls.Add(_navBottomDivider);
 
             var nbDiag = new ModernNavButton
             {
@@ -874,8 +913,7 @@ namespace RimeWeaselSuite
                 IconKind = ModernNavIcon.Diag,
                 Selected = false,
                 Location = new Point(10, 422),
-                Size = new Size(176, 38),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(176, 38)
             };
             nbDiag.Click += delegate { SelectPage(7); };
             _navButtons.Add(nbDiag);
@@ -885,8 +923,7 @@ namespace RimeWeaselSuite
             {
                 CornerRadius = 8,
                 Location = new Point(12, 472),
-                Size = new Size(172, 74),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(172, 74)
             };
 
             _dotEngine = new Panel
@@ -913,7 +950,6 @@ namespace RimeWeaselSuite
                 Location = new Point(26, 9),
                 Size = new Size(134, 18),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -925,7 +961,6 @@ namespace RimeWeaselSuite
                 Location = new Point(12, 30),
                 Size = new Size(148, 17),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -937,7 +972,6 @@ namespace RimeWeaselSuite
                 Location = new Point(12, 49),
                 Size = new Size(148, 17),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -959,14 +993,13 @@ namespace RimeWeaselSuite
                 }
             };
 
-            var lblThemeCaption = new Label
+            _lblThemeCaption = new Label
             {
                 Text = "界面主题",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.2f),
                 Location = new Point(12, 558),
                 Size = new Size(172, 18),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -974,8 +1007,7 @@ namespace RimeWeaselSuite
             {
                 Items = new string[] { "浅色", "深色", "自动" },
                 Location = new Point(12, 578),
-                Size = new Size(172, 30),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(172, 30)
             };
             _suppressUiThemeEvent = true;
             string savedTheme = InstalledState.SanitizeUiThemeMode(_state.UiThemeMode);
@@ -992,7 +1024,7 @@ namespace RimeWeaselSuite
             };
 
             _sidebar.Controls.Add(_sidebarStatusCard);
-            _sidebar.Controls.Add(lblThemeCaption);
+            _sidebar.Controls.Add(_lblThemeCaption);
             _sidebar.Controls.Add(_segUiTheme);
 
             Controls.Add(_rightHost);
@@ -1273,32 +1305,405 @@ namespace RimeWeaselSuite
             ShowToast("已撤销未保存的更改，恢复当前生效配置", false);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_DPICHANGED && !_inDpiChange && IsHandleCreated)
+            {
+                _inDpiChange = true;
+                try
+                {
+                    NATIVE_RECT suggested = (NATIVE_RECT)Marshal.PtrToStructure(m.LParam, typeof(NATIVE_RECT));
+                    Rectangle rawRect = Rectangle.FromLTRB(suggested.Left, suggested.Top, suggested.Right, suggested.Bottom);
+                    Rectangle work = Screen.FromRectangle(rawRect).WorkingArea;
+                    int nw = Math.Min(Math.Max(320, rawRect.Width), Math.Max(320, work.Width - 16));
+                    int nh = Math.Min(Math.Max(260, rawRect.Height), Math.Max(260, work.Height - 16));
+                    int nx = Math.Max(work.Left, Math.Min(rawRect.Left, work.Right - nw));
+                    int ny = Math.Max(work.Top, Math.Min(rawRect.Top, work.Bottom - nh));
+                    SetWindowPos(Handle, IntPtr.Zero, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+
+                    if (_cachedSwatchFont != null) { try { _cachedSwatchFont.Dispose(); } catch { } _cachedSwatchFont = null; _cachedSwatchFontPt = -1f; }
+                    if (_cachedUpdatePillFont != null) { try { _cachedUpdatePillFont.Dispose(); } catch { } _cachedUpdatePillFont = null; _cachedUpdatePillPt = -1f; }
+                    UiDraw.ResetDpiScaleTree(this);
+                    UiDraw.ClampFormToWorkingArea(this, 820, 540);
+                    LayoutShell();
+                    LayoutActivePage();
+                    if (_toast != null && _toast.Visible) _toast.Reposition();
+                    Invalidate(true);
+                }
+                catch { }
+                finally
+                {
+                    _inDpiChange = false;
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void ApplyAuditDpiScaleForTest(float scale, int clientW, int clientH)
+        {
+            if (scale < 0.99f) scale = 1f;
+            _auditFontScale = scale;
+            var origFonts = new Dictionary<Control, Font>();
+            CollectOriginalFonts(this, origFonts);
+
+            var scaledFontMap = new Dictionary<Font, Font>();
+            foreach (KeyValuePair<Control, Font> kv in origFonts)
+            {
+                Font f = kv.Value;
+                if (f != null && !scaledFontMap.ContainsKey(f))
+                {
+                    scaledFontMap[f] = new Font(f.FontFamily, f.Size * scale, f.Style, f.Unit);
+                }
+            }
+
+            SuspendLayout();
+            MinimumSize = Size.Empty;
+            MaximumSize = Size.Empty;
+            foreach (KeyValuePair<Control, Font> kv in origFonts)
+            {
+                Font nf;
+                if (scaledFontMap.TryGetValue(kv.Value, out nf))
+                {
+                    kv.Key.Font = nf;
+                }
+            }
+            ClientSize = new Size(clientW, clientH);
+            ResumeLayout(true);
+
+            if (_cachedSwatchFont != null) { try { _cachedSwatchFont.Dispose(); } catch { } _cachedSwatchFont = null; _cachedSwatchFontPt = -1f; }
+            if (_cachedUpdatePillFont != null) { try { _cachedUpdatePillFont.Dispose(); } catch { } _cachedUpdatePillFont = null; _cachedUpdatePillPt = -1f; }
+            UiDraw.ResetDpiScaleTree(this);
+            LayoutShell();
+            LayoutActivePage();
+            if (_toast != null && _toast.Visible) _toast.Reposition();
+            Invalidate(true);
+        }
+
+        private static void CollectOriginalFonts(Control ctrl, Dictionary<Control, Font> map)
+        {
+            if (ctrl == null || ctrl.IsDisposed) return;
+            if (ctrl.Parent == null || !object.ReferenceEquals(ctrl.Font, ctrl.Parent.Font))
+            {
+                map[ctrl] = ctrl.Font;
+            }
+            foreach (Control child in ctrl.Controls)
+            {
+                CollectOriginalFonts(child, map);
+            }
+        }
+
+        private static void ScaleExplicitFontsInTree(Control root, float scale)
+        {
+            if (root == null || root.IsDisposed || scale <= 1.01f) return;
+            var origFonts = new Dictionary<Control, Font>();
+            foreach (Control child in root.Controls)
+            {
+                CollectOriginalFonts(child, origFonts);
+            }
+            var scaledFontMap = new Dictionary<Font, Font>();
+            foreach (KeyValuePair<Control, Font> kv in origFonts)
+            {
+                Font f = kv.Value;
+                if (f != null && !scaledFontMap.ContainsKey(f))
+                {
+                    scaledFontMap[f] = new Font(f.FontFamily, f.Size * scale, f.Style, f.Unit);
+                }
+            }
+            foreach (KeyValuePair<Control, Font> kv in origFonts)
+            {
+                Font nf;
+                if (scaledFontMap.TryGetValue(kv.Value, out nf))
+                {
+                    kv.Key.Font = nf;
+                }
+            }
+        }
+
+        private void LayoutShell()
+        {
+            if (_inShellLayout || _sidebar == null || _footerBar == null || _logDrawer == null) return;
+            _inShellLayout = true;
+            try
+            {
+                float s = UiDraw.GetControlScale(this);
+                int sideW = (int)Math.Round(196f * s);
+                int footH = (int)Math.Round(54f * s);
+                int logH = (int)Math.Round(148f * s);
+
+                if (_sidebar.Width != sideW) _sidebar.Width = sideW;
+                if (_footerBar.Height != footH) _footerBar.Height = footH;
+                if (_logDrawer.Height != logH) _logDrawer.Height = logH;
+
+                int dw = _logDrawer.ClientSize.Width;
+                int dh = _logDrawer.ClientSize.Height;
+                int dPadX = (int)Math.Round(16f * s);
+                int dBtnH = Math.Max((int)Math.Round(24f * s), UiDraw.MeasureLineHeight(_btnHideLog, _btnHideLog != null ? _btnHideLog.Font : Font, 22) + (int)Math.Round(6f * s));
+                int dBarY = (int)Math.Round(5f * s);
+                int dBarH = Math.Max(dBtnH, (int)Math.Round(26f * s));
+                int dGap = (int)Math.Round(6f * s);
+
+                if (_btnHideLog != null)
+                {
+                    int hw = Math.Max((int)Math.Round(52f * s), UiDraw.MeasureTextForControl(_btnHideLog, _btnHideLog.Text ?? "", _btnHideLog.Font, new Size(200, dBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(18f * s));
+                    _btnHideLog.Bounds = new Rectangle(dw - dPadX - hw, dBarY + (dBarH - dBtnH) / 2, hw, dBtnH);
+                }
+                if (_btnClearLog != null)
+                {
+                    int cw = Math.Max((int)Math.Round(52f * s), UiDraw.MeasureTextForControl(_btnClearLog, _btnClearLog.Text ?? "", _btnClearLog.Font, new Size(200, dBtnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(18f * s));
+                    int rx = (_btnHideLog != null ? _btnHideLog.Left : (dw - dPadX)) - dGap;
+                    _btnClearLog.Bounds = new Rectangle(rx - cw, dBarY + (dBarH - dBtnH) / 2, cw, dBtnH);
+                }
+                int rightLim = (_btnClearLog != null ? _btnClearLog.Left : (dw - dPadX)) - dGap;
+                if (_lblLogTitle != null)
+                {
+                    int tw = UiDraw.MeasureTextForControl(_lblLogTitle, _lblLogTitle.Text ?? "", _lblLogTitle.Font, new Size(300, dBarH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(6f * s);
+                    int th = UiDraw.MeasureLineHeight(_lblLogTitle, _lblLogTitle.Font, (int)Math.Round(20f * s));
+                    _lblLogTitle.Bounds = new Rectangle(dPadX, dBarY + (dBarH - th) / 2, tw, th);
+                }
+                if (_lblProgressStatus != null)
+                {
+                    int sw = Math.Min((int)Math.Round(176f * s), Math.Max(60, (rightLim - dPadX) / 3));
+                    int sh = UiDraw.MeasureLineHeight(_lblProgressStatus, _lblProgressStatus.Font, (int)Math.Round(20f * s));
+                    _lblProgressStatus.Bounds = new Rectangle(Math.Max(dPadX, rightLim - sw), dBarY + (dBarH - sh) / 2, sw, sh);
+                }
+                if (_progressBar != null)
+                {
+                    int pbL = (_lblLogTitle != null ? _lblLogTitle.Right : dPadX) + (int)Math.Round(10f * s);
+                    int pbR = (_lblProgressStatus != null ? _lblProgressStatus.Left : rightLim) - (int)Math.Round(10f * s);
+                    int pbH = Math.Max(6, (int)Math.Round(8f * s));
+                    _progressBar.Bounds = new Rectangle(pbL, dBarY + (dBarH - pbH) / 2, Math.Max(40, pbR - pbL), pbH);
+                }
+                if (_txtLog != null)
+                {
+                    int txtY = dBarY + dBarH + (int)Math.Round(6f * s);
+                    _txtLog.Bounds = new Rectangle(dPadX, txtY, Math.Max(80, dw - dPadX * 2), Math.Max(30, dh - txtY - (int)Math.Round(10f * s)));
+                }
+
+                LayoutSidebar(s);
+                LayoutFooterButtons();
+            }
+            finally
+            {
+                _inShellLayout = false;
+            }
+        }
+
+        private void LayoutSidebar(float s)
+        {
+            if (_sidebar == null || _navButtons.Count < 8) return;
+            int sideW = _sidebar.ClientSize.Width;
+            int sideH = _sidebar.ClientSize.Height;
+            if (sideW <= 20 || sideH <= 40) return;
+
+            int brandX = (int)Math.Round(16f * s);
+            int brandY = (int)Math.Round(16f * s);
+            int markSz = (int)Math.Round(30f * s);
+            if (_brandMarkPanel != null)
+            {
+                _brandMarkPanel.Bounds = new Rectangle(brandX, brandY, markSz, markSz);
+            }
+            int txtX = brandX + markSz + (int)Math.Round(8f * s);
+            int txtW = Math.Max(40, sideW - txtX - (int)Math.Round(8f * s));
+            int brandBottom = brandY + markSz;
+            if (_lblBrandTitle != null)
+            {
+                int btH = UiDraw.MeasureLineHeight(_lblBrandTitle, _lblBrandTitle.Font, (int)Math.Round(20f * s));
+                _lblBrandTitle.Bounds = new Rectangle(txtX, brandY - (int)Math.Round(1f * s), txtW, btH);
+                brandBottom = Math.Max(brandBottom, _lblBrandTitle.Bottom);
+            }
+            if (_lblBrandSub != null && _lblBrandTitle != null)
+            {
+                int bsH = UiDraw.MeasureLineHeight(_lblBrandSub, _lblBrandSub.Font, (int)Math.Round(17f * s));
+                _lblBrandSub.Bounds = new Rectangle(txtX, _lblBrandTitle.Bottom, txtW, bsH);
+                brandBottom = Math.Max(brandBottom, _lblBrandSub.Bottom);
+            }
+
+            int padSide = (int)Math.Round(12f * s);
+            int navPadX = (int)Math.Round(10f * s);
+            int innerSideW = Math.Max(60, sideW - padSide * 2);
+            int navW = Math.Max(60, sideW - navPadX * 2);
+
+            int bottomPad = (int)Math.Round(12f * s);
+            int segH = Math.Max((int)Math.Round(30f * s), UiDraw.MeasureLineHeight(_segUiTheme, _segUiTheme != null ? _segUiTheme.Font : Font, 24) + (int)Math.Round(8f * s));
+            int themeCapH = _lblThemeCaption != null ? UiDraw.MeasureLineHeight(_lblThemeCaption, _lblThemeCaption.Font, (int)Math.Round(18f * s)) : (int)Math.Round(18f * s);
+            int segTop = sideH - bottomPad - segH;
+            int themeCapTop = segTop - (int)Math.Round(2f * s) - themeCapH;
+            if (_segUiTheme != null) _segUiTheme.Bounds = new Rectangle(padSide, segTop, innerSideW, segH);
+            if (_lblThemeCaption != null) _lblThemeCaption.Bounds = new Rectangle(padSide, themeCapTop, innerSideW, themeCapH);
+
+            int stPadX = (int)Math.Round(12f * s);
+            int stPadY = (int)Math.Round(8f * s);
+            int stDotSz = Math.Max(7, (int)Math.Round(9f * s));
+            int stH1 = _lblEngineState != null ? UiDraw.MeasureLineHeight(_lblEngineState, _lblEngineState.Font, (int)Math.Round(18f * s)) : (int)Math.Round(18f * s);
+            int stH2 = _lblEnginePriority != null ? UiDraw.MeasureLineHeight(_lblEnginePriority, _lblEnginePriority.Font, (int)Math.Round(17f * s)) : (int)Math.Round(17f * s);
+            int stH3 = _lblEngineProfile != null ? UiDraw.MeasureLineHeight(_lblEngineProfile, _lblEngineProfile.Font, (int)Math.Round(17f * s)) : (int)Math.Round(17f * s);
+            int stGap = (int)Math.Round(2f * s);
+            int stCardH = stPadY + stH1 + stGap + stH2 + stGap + stH3 + stPadY;
+
+            int topNavStart = Math.Max((int)Math.Round(68f * s), brandBottom + (int)Math.Round(12f * s));
+            int navLineH = UiDraw.MeasureLineHeight(_navButtons[0], _navButtons[0].Font, 16);
+
+            // Tier 1: Standard comfortable layout with status card
+            int stdNavH = Math.Max((int)Math.Round(36f * s), navLineH + (int)Math.Round(12f * s));
+            int stdNavGap = (int)Math.Round(4f * s);
+            int stdDiagH = Math.Max((int)Math.Round(38f * s), navLineH + (int)Math.Round(12f * s));
+            int stdCardTop = themeCapTop - (int)Math.Round(12f * s) - stCardH;
+            int stdDiagTop = stdCardTop - (int)Math.Round(12f * s) - stdDiagH;
+            int stdDivTop = stdDiagTop - (int)Math.Round(10f * s);
+            int stdTopBottom = topNavStart + 7 * stdNavH + 6 * stdNavGap;
+
+            // Tier 2: Compact layout keeping status card
+            int cmpNavH = Math.Max((int)Math.Round(28f * s), navLineH + (int)Math.Round(7f * s));
+            int cmpNavGap = Math.Max(2, (int)Math.Round(2f * s));
+            int cmpDiagH = cmpNavH;
+            int cmpCardTop = themeCapTop - (int)Math.Round(8f * s) - stCardH;
+            int cmpDiagTop = cmpCardTop - (int)Math.Round(8f * s) - cmpDiagH;
+            int cmpDivTop = cmpDiagTop - (int)Math.Round(6f * s);
+            int cmpTopBottom = topNavStart + 7 * cmpNavH + 6 * cmpNavGap;
+
+            bool showStatusCard;
+            int navH, navGap, diagH, diagTop, divTop, cardTop = 0;
+
+            if (stdTopBottom + (int)Math.Round(10f * s) <= stdDivTop)
+            {
+                showStatusCard = true;
+                navH = stdNavH;
+                navGap = stdNavGap;
+                diagH = stdDiagH;
+                cardTop = stdCardTop;
+                diagTop = stdDiagTop;
+                divTop = stdDivTop;
+            }
+            else if (cmpTopBottom + (int)Math.Round(6f * s) <= cmpDivTop)
+            {
+                showStatusCard = true;
+                navH = cmpNavH;
+                navGap = cmpNavGap;
+                diagH = cmpDiagH;
+                cardTop = cmpCardTop;
+                diagTop = cmpDiagTop;
+                divTop = cmpDivTop;
+            }
+            else
+            {
+                // Tier 3: Ultra-short viewport (e.g. 1080p @ 175%) - hide status card to preserve all 8 nav buttons & theme toggle cleanly
+                showStatusCard = false;
+                int avail = Math.Max(120, themeCapTop - (int)Math.Round(10f * s) - topNavStart);
+                int minDivPad = Math.Max(6, (int)Math.Round(10f * s));
+                navGap = Math.Max(2, (int)Math.Round(3f * s));
+                int maxNavH = (avail - minDivPad - 6 * navGap) / 8;
+                navH = Math.Min(stdNavH, Math.Max(Math.Max(22, navLineH + 4), maxNavH));
+                if (topNavStart + 8 * navH + 6 * navGap + minDivPad > themeCapTop - (int)Math.Round(8f * s))
+                {
+                    navGap = 1;
+                    int tightH = (avail - minDivPad - 6 * navGap) / 8;
+                    navH = Math.Max(20, tightH);
+                }
+                diagH = navH;
+                diagTop = themeCapTop - (int)Math.Round(8f * s) - diagH;
+                divTop = diagTop - Math.Max(4, (int)Math.Round(6f * s));
+            }
+
+            int ny = topNavStart;
+            for (int i = 0; i < 7; i++)
+            {
+                _navButtons[i].Bounds = new Rectangle(navPadX, ny, navW, navH);
+                ny += navH + navGap;
+            }
+            if (_navBottomDivider != null)
+            {
+                _navBottomDivider.Bounds = new Rectangle(padSide, divTop, innerSideW, 1);
+            }
+            _navButtons[7].Bounds = new Rectangle(navPadX, diagTop, navW, diagH);
+
+            if (_sidebarStatusCard != null)
+            {
+                _sidebarStatusCard.Visible = showStatusCard;
+                if (showStatusCard)
+                {
+                    _sidebarStatusCard.Bounds = new Rectangle(padSide, cardTop, innerSideW, stCardH);
+                    int stInnerW = Math.Max(40, innerSideW - stPadX * 2);
+                    if (_dotEngine != null)
+                    {
+                        _dotEngine.Bounds = new Rectangle(stPadX, stPadY + Math.Max(0, (stH1 - stDotSz) / 2), stDotSz, stDotSz);
+                    }
+                    int stateX = stPadX + stDotSz + (int)Math.Round(6f * s);
+                    if (_lblEngineState != null)
+                    {
+                        _lblEngineState.Bounds = new Rectangle(stateX, stPadY, Math.Max(20, innerSideW - stateX - stPadX), stH1);
+                    }
+                    if (_lblEnginePriority != null)
+                    {
+                        _lblEnginePriority.Bounds = new Rectangle(stPadX, stPadY + stH1 + stGap, stInnerW, stH2);
+                    }
+                    if (_lblEngineProfile != null)
+                    {
+                        _lblEngineProfile.Bounds = new Rectangle(stPadX, stPadY + stH1 + stGap + stH2 + stGap, stInnerW, stH3);
+                    }
+                }
+            }
+        }
+
         private void LayoutFooterButtons()
         {
             if (_footerBar == null || _btnFooterPrimary == null || _btnFooterSecondary == null || _btnToggleLog == null || _lblFooterStatus == null) return;
             float s = UiDraw.GetControlScale(this);
             int padX = (int)Math.Round(16f * s);
             int gap = (int)Math.Round(10f * s);
-            int btnY = (_footerBar.ClientSize.Height - _btnFooterPrimary.Height) / 2;
-            int wPrimary = (_activePageIndex == 6) ? (int)Math.Round(226f * s) : (int)Math.Round(196f * s);
-            int wSecondary = (int)Math.Round(176f * s);
+            int fH = _footerBar.ClientSize.Height;
+            int fW = _footerBar.ClientSize.Width;
 
-            _btnFooterPrimary.Width = wPrimary;
-            _btnFooterPrimary.Location = new Point(_footerBar.ClientSize.Width - padX - wPrimary, btnY);
+            int btnH = Math.Max((int)Math.Round(34f * s), UiDraw.MeasureLineHeight(_btnFooterPrimary, _btnFooterPrimary.Font, 28) + (int)Math.Round(10f * s));
+            btnH = Math.Min(Math.Max(26, fH - (int)Math.Round(10f * s)), btnH);
+            int logH = Math.Max((int)Math.Round(32f * s), Math.Min(btnH, (int)Math.Round(32f * s)));
+            int stH = UiDraw.MeasureLineHeight(_lblFooterStatus, _lblFooterStatus.Font, (int)Math.Round(22f * s));
+            int btnY = (fH - btnH) / 2;
 
-            int rightEdge = _btnFooterPrimary.Left;
-            if (_btnFooterSecondary.Visible)
+            int logNeedW = UiDraw.MeasureTextForControl(_btnToggleLog, _btnToggleLog.Text ?? "", _btnToggleLog.Font, new Size(260, logH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(20f * s);
+            int logW = Math.Max((int)Math.Round(76f * s), logNeedW);
+
+            using (var pBold = new Font(_btnFooterPrimary.Font, FontStyle.Bold))
             {
-                _btnFooterSecondary.Width = wSecondary;
-                _btnFooterSecondary.Location = new Point(_btnFooterPrimary.Left - gap - wSecondary, btnY);
-                rightEdge = _btnFooterSecondary.Left;
-            }
+                int pNeedW = UiDraw.MeasureTextForControl(_btnFooterPrimary, _btnFooterPrimary.Text ?? "", pBold, new Size(500, btnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(28f * s);
+                int wPrimary = Math.Max((_activePageIndex == 6) ? (int)Math.Round(216f * s) : (int)Math.Round(190f * s), pNeedW);
+                int wSecondary = 0;
+                if (_btnFooterSecondary.Visible)
+                {
+                    int sNeedW = UiDraw.MeasureTextForControl(_btnFooterSecondary, _btnFooterSecondary.Text ?? "", _btnFooterSecondary.Font, new Size(500, btnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(24f * s);
+                    wSecondary = Math.Max((int)Math.Round(160f * s), sNeedW);
+                }
 
-            _btnToggleLog.Location = new Point(padX, (_footerBar.ClientSize.Height - _btnToggleLog.Height) / 2);
-            int stLeft = _btnToggleLog.Right + gap;
-            int stW = Math.Max(40, rightEdge - gap - stLeft);
-            _lblFooterStatus.Location = new Point(stLeft, (_footerBar.ClientSize.Height - _lblFooterStatus.Height) / 2);
-            _lblFooterStatus.Width = stW;
+                int minStatusW = (int)Math.Round(72f * s);
+                int availForBtns = fW - padX * 2 - logW - gap * (_btnFooterSecondary.Visible ? 3 : 2) - minStatusW;
+                if (availForBtns > 120 && wPrimary + wSecondary > availForBtns)
+                {
+                    if (_btnFooterSecondary.Visible)
+                    {
+                        float ratio = (float)availForBtns / (wPrimary + wSecondary);
+                        wPrimary = Math.Max(100, (int)Math.Floor(wPrimary * ratio));
+                        wSecondary = Math.Max(80, availForBtns - wPrimary);
+                    }
+                    else
+                    {
+                        wPrimary = Math.Max(120, availForBtns);
+                    }
+                }
+
+                _btnFooterPrimary.Bounds = new Rectangle(fW - padX - wPrimary, btnY, wPrimary, btnH);
+                int rightEdge = _btnFooterPrimary.Left;
+                if (_btnFooterSecondary.Visible)
+                {
+                    _btnFooterSecondary.Bounds = new Rectangle(_btnFooterPrimary.Left - gap - wSecondary, btnY, wSecondary, btnH);
+                    rightEdge = _btnFooterSecondary.Left;
+                }
+
+                _btnToggleLog.Bounds = new Rectangle(padX, (fH - logH) / 2, logW, logH);
+                int stLeft = _btnToggleLog.Right + gap;
+                int stW = Math.Max(40, rightEdge - gap - stLeft);
+                _lblFooterStatus.Bounds = new Rectangle(stLeft, (fH - stH) / 2, stW, stH);
+            }
         }
 
         private void SetLogDrawerVisible(bool visible)
@@ -1401,6 +1806,11 @@ namespace RimeWeaselSuite
                 else if (index == 6) BuildCompanionPage(page);
                 else if (index == 7) BuildDiagPage(page);
 
+                if (_auditFontScale > 1.01f)
+                {
+                    ScaleExplicitFontsInTree(page, _auditFontScale);
+                    UiDraw.ResetDpiScaleTree(page);
+                }
                 UiDraw.ApplyThemeTree(page, _palette);
                 if (index == 1) UpdateDiskHintTheme();
                 else if (index == 2 && _candidatePreview != null) _candidatePreview.PreviewDarkBackdrop = _palette.IsDark;
@@ -1428,7 +1838,6 @@ namespace RimeWeaselSuite
                 Font = new Font("Microsoft YaHei UI", 13.2f, FontStyle.Bold),
                 Location = new Point(20, 14),
                 Size = new Size(666, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             var lblS = new Label
@@ -1439,7 +1848,6 @@ namespace RimeWeaselSuite
                 Location = new Point(20, 41),
                 Size = new Size(666, 19),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             page.Controls.Add(lblT);
@@ -1470,12 +1878,10 @@ namespace RimeWeaselSuite
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             toggle.Size = new Size(40, 22);
             toggle.Location = new Point(width - 56, y);
-            toggle.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             lbl.Click += delegate
             {
                 if (toggle.Enabled) toggle.Checked = !toggle.Checked;
@@ -1497,7 +1903,6 @@ namespace RimeWeaselSuite
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             var lblSub = new Label
@@ -1510,12 +1915,10 @@ namespace RimeWeaselSuite
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.TopLeft,
                 Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             toggle.Size = new Size(40, 22);
             toggle.Location = new Point(containerWidth - (leftPad == 0 ? 42 : 56), y + 9);
-            toggle.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             EventHandler toggleHandler = delegate
             {
                 if (toggle.Enabled) toggle.Checked = !toggle.Checked;
@@ -2207,6 +2610,10 @@ namespace RimeWeaselSuite
             if (_pageBuilt[7])
             {
                 RefreshDiagRootNoteText();
+            }
+            if (_activePageIndex == 0 && !_inLayout)
+            {
+                LayoutActivePage();
             }
         }
 

@@ -1142,7 +1142,7 @@ namespace RimeWeaselSuite
 
         private int HitStepper(Point pt)
         {
-            float scale = UiDraw.GetScale(null, Font);
+            float scale = UiDraw.GetControlScale(this);
             int btnW = (int)Math.Round(22f * scale);
             if (pt.X < Width - btnW) return 0;
             return pt.Y < Height / 2 ? 1 : 2;
@@ -1178,7 +1178,7 @@ namespace RimeWeaselSuite
                 else if (z == 2) StepValue(-1);
                 else
                 {
-                    float scale = UiDraw.GetScale(null, Font);
+                    float scale = UiDraw.GetControlScale(this);
                     int btnW = (int)Math.Round(22f * scale);
                     int textMid = (Width - btnW) / 2;
                     _editMinutes = (e.X >= textMid);
@@ -1423,8 +1423,13 @@ namespace RimeWeaselSuite
         {
             using (var mf = UiDraw.CreateMonoFont(Math.Max(8.5f, Font.Size * 0.92f), FontStyle.Regular))
             {
-                Size sz = TextRenderer.MeasureText(string.IsNullOrEmpty(_exeName) ? "app.exe" : _exeName, mf, new Size(400, 40), TextFormatFlags.NoPadding);
-                int h = (int)Math.Round(28f * scale);
+                Size sz = UiDraw.MeasureTextForControl(
+                    this,
+                    string.IsNullOrEmpty(_exeName) ? "app.exe" : _exeName,
+                    mf,
+                    new Size(600, 80),
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                int h = Math.Max((int)Math.Round(28f * scale), sz.Height + (int)Math.Round(10f * scale));
                 int w = sz.Width + (int)Math.Round(36f * scale);
                 return new Size(Math.Max((int)Math.Round(72f * scale), w), h);
             }
@@ -1432,7 +1437,7 @@ namespace RimeWeaselSuite
 
         public void UpdateSize()
         {
-            float scale = UiDraw.GetScale(null, Font);
+            float scale = UiDraw.GetControlScale(this);
             Size = MeasurePreferredSize(scale);
         }
 

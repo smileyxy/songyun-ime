@@ -31,8 +31,7 @@ namespace RimeWeaselSuite
                 Text = "关于与开源许可",
                 Variant = ModernButtonVariant.Ghost,
                 Location = new Point(526, 5),
-                Size = new Size(124, 25),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(124, 25)
             };
             _btnAboutLicense.Click += delegate { ShowAboutLicenseDialog(); };
 
@@ -111,7 +110,6 @@ namespace RimeWeaselSuite
                 Location = new Point(16, 146),
                 Size = new Size(470, 42),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -144,13 +142,12 @@ namespace RimeWeaselSuite
                 Size = new Size(666, 174)
             };
 
-            var lblUninstDesc = new Label
+            _lblUninstDesc = new Label
             {
                 Text = "将彻底移除本机上的" + ProductIdentity.SuiteNameZh + "、小狼毫引擎、计划任务、开始菜单快捷方式与本地目录。\r\n" +
                        "可在卸载前选择将个人自造词与偏好配置备份至桌面；外部云盘与 WebDAV 远端备份绝不会被删除。",
                 Location = new Point(16, 46),
                 Size = new Size(634, 58),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
 
@@ -181,7 +178,7 @@ namespace RimeWeaselSuite
                 }
             };
 
-            _cardDiagUninstall.Controls.AddRange(new Control[] { lblUninstDesc, _btnUninstall });
+            _cardDiagUninstall.Controls.AddRange(new Control[] { _lblUninstDesc, _btnUninstall });
             page.Controls.AddRange(new Control[] { _cardDiagOps, _cardDiagUninstall });
         }
 

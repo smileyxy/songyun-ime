@@ -209,8 +209,16 @@ namespace RimeWeaselSuite
         void ApplyTheme(ThemePalette palette);
     }
 
+    public interface IDpiScalable
+    {
+        void ResetDpiScale();
+    }
+
     public static class UiDraw
     {
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
         private static string _cachedMonoFamily;
 
         public static float GetScale(Graphics g, Font f)
@@ -220,15 +228,65 @@ namespace RimeWeaselSuite
             return Math.Max(1f, Math.Max(dpiScale, fontScale));
         }
 
+        private static Control FindCreatedAncestor(Control ctrl)
+        {
+            Control cur = ctrl;
+            while (cur != null && !cur.IsDisposed)
+            {
+                if (cur.IsHandleCreated) return cur;
+                cur = cur.Parent;
+            }
+            return null;
+        }
+
         public static float GetControlScale(Control ctrl)
         {
-            float fontScale = (ctrl != null && ctrl.Font != null && ctrl.Font.Size > 0f) ? (ctrl.Font.Size / 9.5f) : 1f;
+            float fontScale = 1f;
+            if (ctrl != null && !ctrl.IsDisposed)
+            {
+                if (ctrl.Font != null && ctrl.Font.Size > 0f)
+                {
+                    fontScale = ctrl.Font.Size / 9.5f;
+                }
+                Form frm = ctrl as Form;
+                if (frm == null)
+                {
+                    try { frm = ctrl.FindForm(); } catch { frm = null; }
+                }
+                if (frm != null && !frm.IsDisposed && frm.Font != null && frm.Font.Size > 0f)
+                {
+                    float frmScale = frm.Font.Size / 9.5f;
+                    if (frmScale > fontScale) fontScale = frmScale;
+                }
+            }
+
             float dpiScale = 1f;
-            if (ctrl != null && !ctrl.IsDisposed && ctrl.IsHandleCreated)
+            Control host = FindCreatedAncestor(ctrl);
+            if (host != null)
             {
                 try
                 {
-                    using (Graphics g = ctrl.CreateGraphics())
+                    uint winDpi = GetDpiForWindow(host.Handle);
+                    if (winDpi > 0) dpiScale = winDpi / 96f;
+                }
+                catch { }
+                if (dpiScale <= 1.0f)
+                {
+                    try
+                    {
+                        using (Graphics g = host.CreateGraphics())
+                        {
+                            if (g.DpiX > 0f) dpiScale = g.DpiX / 96f;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            else
+            {
+                try
+                {
+                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                     {
                         if (g.DpiX > 0f) dpiScale = g.DpiX / 96f;
                     }
@@ -236,6 +294,106 @@ namespace RimeWeaselSuite
                 catch { }
             }
             return Math.Max(1f, Math.Max(dpiScale, fontScale));
+        }
+
+        public static Size MeasureTextForControl(Control ctrl, string text, Font font, Size proposedSize, TextFormatFlags flags)
+        {
+            string safeText = text ?? "";
+            Font safeFont = font ?? (ctrl != null && !ctrl.IsDisposed ? ctrl.Font : SystemFonts.MessageBoxFont);
+            Control host = FindCreatedAncestor(ctrl);
+            if (host != null)
+            {
+                try
+                {
+                    using (Graphics g = host.CreateGraphics())
+                    {
+                        return TextRenderer.MeasureText(g, safeText, safeFont, proposedSize, flags);
+                    }
+                }
+                catch { }
+            }
+            return TextRenderer.MeasureText(safeText, safeFont, proposedSize, flags);
+        }
+
+        public static int MeasureLineHeight(Control ctrl, Font font, int minPx)
+        {
+            Size sz = MeasureTextForControl(ctrl, "Ag中文Py", font, new Size(4000, 400), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            return Math.Max(minPx, sz.Height + 2);
+        }
+
+        public static int MeasureWrappedHeight(Control ctrl, string text, Font font, int width, int minPx)
+        {
+            int safeW = Math.Max(40, width);
+            string safeText = string.IsNullOrEmpty(text) ? " " : text;
+            Size sz = MeasureTextForControl(
+                ctrl,
+                safeText,
+                font,
+                new Size(safeW, 4000),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+            return Math.Max(minPx, sz.Height + 4);
+        }
+
+        public static void ClampFormToWorkingArea(Form form, int desiredMinW96, int desiredMinH96)
+        {
+            if (form == null || form.IsDisposed) return;
+            try
+            {
+                float s = GetControlScale(form);
+                Rectangle work = Screen.FromControl(form).WorkingArea;
+                int margin = 16;
+                int availW = Math.Max(320, work.Width - margin);
+                int availH = Math.Max(260, work.Height - margin);
+
+                if (form.FormBorderStyle == FormBorderStyle.Sizable || form.FormBorderStyle == FormBorderStyle.SizableToolWindow)
+                {
+                    int minW = Math.Min(availW, Math.Max(320, (int)Math.Round(desiredMinW96 * s)));
+                    int minH = Math.Min(availH, Math.Max(260, (int)Math.Round(desiredMinH96 * s)));
+                    if (form.Width > availW) form.Width = availW;
+                    if (form.Height > availH) form.Height = availH;
+                    if (form.Width < minW && minW <= availW) minW = form.Width;
+                    if (form.Height < minH && minH <= availH) minH = form.Height;
+                    form.MinimumSize = new Size(minW, minH);
+                }
+                else
+                {
+                    if (form.Width > availW || form.Height > availH)
+                    {
+                        if (form.Width > availW) form.Width = availW;
+                        if (form.Height > availH) form.Height = availH;
+                        form.AutoScroll = true;
+                    }
+                }
+
+                int nx = form.Left;
+                int ny = form.Top;
+                if (nx + form.Width > work.Right) nx = work.Right - form.Width;
+                if (ny + form.Height > work.Bottom) ny = work.Bottom - form.Height;
+                if (nx < work.Left) nx = work.Left;
+                if (ny < work.Top) ny = work.Top;
+                if (nx != form.Left || ny != form.Top)
+                {
+                    form.Location = new Point(nx, ny);
+                }
+            }
+            catch { }
+        }
+
+        public static void ResetDpiScaleTree(Control root)
+        {
+            if (root == null || root.IsDisposed) return;
+            IDpiScalable ds = root as IDpiScalable;
+            if (ds != null)
+            {
+                try { ds.ResetDpiScale(); } catch { }
+            }
+            if (root.Controls != null && root.Controls.Count > 0)
+            {
+                foreach (Control c in root.Controls)
+                {
+                    ResetDpiScaleTree(c);
+                }
+            }
         }
 
         public static Font CreateMonoFont(float sizePt, FontStyle style)

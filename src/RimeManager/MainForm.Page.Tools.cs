@@ -330,8 +330,7 @@ namespace RimeWeaselSuite
                 Text = "恢复默认触发词",
                 Variant = ModernButtonVariant.Ghost,
                 Location = new Point(530, 5),
-                Size = new Size(120, 25),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(120, 25)
             };
             _btnResetTools.Click += OnResetQuickToolsClick;
             _cardToolsList.Controls.Add(_btnResetTools);

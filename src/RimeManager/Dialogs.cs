@@ -282,6 +282,7 @@ namespace RimeWeaselSuite
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            Load += delegate { UiDraw.ClampFormToWorkingArea(this, 420, 300); };
         }
     }
 
@@ -473,6 +474,7 @@ namespace RimeWeaselSuite
 
             Load += delegate
             {
+                UiDraw.ClampFormToWorkingArea(this, 420, 300);
                 var probe = new Thread(delegate()
                 {
                     int files;
@@ -680,6 +682,7 @@ namespace RimeWeaselSuite
 
             Load += delegate
             {
+                UiDraw.ClampFormToWorkingArea(this, 420, 300);
                 LoadApps();
             };
         }
@@ -947,10 +950,35 @@ namespace RimeWeaselSuite
             ResumeLayout(false);
             PerformLayout();
 
+            Load += delegate
+            {
+                UiDraw.ClampFormToWorkingArea(this, 420, 300);
+                ResizeCheckSuiteButton();
+            };
+
             if (cachedRelease != null && cachedRelease.Checked)
             {
                 ApplySuiteReleaseResult(cachedRelease);
             }
+        }
+
+        private void ResizeCheckSuiteButton()
+        {
+            if (_btnCheckSuite == null || _btnClose == null) return;
+            float s = UiDraw.GetControlScale(this);
+            int btnH = Math.Max((int)Math.Round(34f * s), _btnClose.Height);
+            int minW = (int)Math.Round(122f * s);
+            int needW;
+            using (var drawF = (_btnCheckSuite.Variant == ModernButtonVariant.Primary) ? new Font(_btnCheckSuite.Font, FontStyle.Bold) : _btnCheckSuite.Font)
+            {
+                needW = UiDraw.MeasureTextForControl(_btnCheckSuite, _btnCheckSuite.Text ?? "", drawF, new Size(400, btnH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(26f * s);
+            }
+            int nextW = Math.Max(minW, needW);
+            int gap = (int)Math.Round(10f * s);
+            int maxRight = _btnClose.Left - gap;
+            int minLeft = (int)Math.Round(20f * s);
+            int finalW = Math.Min(nextW, Math.Max(60, maxRight - minLeft));
+            _btnCheckSuite.Bounds = new Rectangle(maxRight - finalW, _btnClose.Top, finalW, btnH);
         }
 
         private void OnCheckSuiteClick(object sender, EventArgs e)
@@ -1016,11 +1044,11 @@ namespace RimeWeaselSuite
                         _lblUpdateStatus.Text = string.Format("发现松韵套件新版 v{0}（当前 v{1}，约 {2:F1} MB），点击下方按钮即可一键原地升级。",
                             info.LatestVersion, ProductIdentity.SuiteVersion, sizeMb);
                         _btnCheckSuite.Text = "一键升级 v" + info.LatestVersion;
-                        _btnCheckSuite.Size = new Size(152, 34);
                         _btnCheckSuite.Variant = ModernButtonVariant.Primary;
                         _btnClose.Variant = ModernButtonVariant.Secondary;
                         _btnCheckSuite.ApplyTheme(_palette);
                         _btnClose.ApplyTheme(_palette);
+                        ResizeCheckSuiteButton();
                     }
                     else
                     {
@@ -1028,11 +1056,11 @@ namespace RimeWeaselSuite
                         _lblUpdateStatus.Text = string.Format("发现新版 v{0}（当前 v{1}），可点击下方按钮前往 GitHub 发布页下载更新。",
                             info.LatestVersion, ProductIdentity.SuiteVersion);
                         _btnCheckSuite.Text = "前往发布页";
-                        _btnCheckSuite.Size = new Size(122, 34);
                         _btnCheckSuite.Variant = ModernButtonVariant.Primary;
                         _btnClose.Variant = ModernButtonVariant.Secondary;
                         _btnCheckSuite.ApplyTheme(_palette);
                         _btnClose.ApplyTheme(_palette);
+                        ResizeCheckSuiteButton();
                     }
                 }
                 else
@@ -1233,6 +1261,7 @@ namespace RimeWeaselSuite
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            Load += delegate { UiDraw.ClampFormToWorkingArea(this, 420, 300); };
         }
     }
 
@@ -1396,6 +1425,7 @@ namespace RimeWeaselSuite
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            Load += delegate { UiDraw.ClampFormToWorkingArea(this, 420, 300); };
 
             if (initialReport != null)
             {

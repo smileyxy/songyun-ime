@@ -129,12 +129,22 @@ namespace RimeWeaselSuite
             {
                 int headerH = GetHeaderHeight(scale);
                 int padX = (int)Math.Round(16f * scale);
-                int rightW = string.IsNullOrEmpty(_headerRightText) ? 0 : (int)Math.Round(220f * scale);
+                int innerHdrW = Math.Max(40, Width - padX * 2);
+                int hdrGap = (int)Math.Round(12f * scale);
+                int rightW = 0;
 
                 Color titleColor = _isDangerCard ? _palette.Danger : _palette.Muted;
                 using (var titleFont = new Font(Font.FontFamily, Font.Size * 0.92f, FontStyle.Bold))
                 {
-                    Rectangle titleRect = new Rectangle(padX, 1, Math.Max(20, Width - padX * 2 - rightW), Math.Max(16, headerH - 1));
+                    if (!string.IsNullOrEmpty(_headerRightText))
+                    {
+                        int titleNeedW = TextRenderer.MeasureText(g, _headerTitle, titleFont, new Size(innerHdrW, headerH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                        int rightNeedW = TextRenderer.MeasureText(g, _headerRightText, Font, new Size(innerHdrW, headerH), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width + (int)Math.Round(4f * scale);
+                        int maxRightW = Math.Max(Math.Min(rightNeedW, innerHdrW / 2), innerHdrW - titleNeedW - hdrGap);
+                        rightW = Math.Min(rightNeedW, Math.Max(0, maxRightW));
+                    }
+
+                    Rectangle titleRect = new Rectangle(padX, 1, Math.Max(20, innerHdrW - rightW - (rightW > 0 ? hdrGap : 0)), Math.Max(16, headerH - 1));
                     TextRenderer.DrawText(
                         g,
                         _headerTitle,
@@ -144,7 +154,7 @@ namespace RimeWeaselSuite
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                 }
 
-                if (!string.IsNullOrEmpty(_headerRightText))
+                if (rightW > 0 && !string.IsNullOrEmpty(_headerRightText))
                 {
                     Color rColor = _headerRightColor.HasValue ? _headerRightColor.Value : _palette.Muted;
                     Rectangle rightRect = new Rectangle(Math.Max(padX, Width - padX - rightW), 1, rightW, Math.Max(16, headerH - 1));
@@ -682,8 +692,10 @@ namespace RimeWeaselSuite
         private int HitTestIndex(Point pt)
         {
             if (_items == null || _items.Length == 0 || Width <= 6) return -1;
-            int pad = 3;
+            float scale = UiDraw.GetControlScale(this);
+            float pad = Math.Max(2.5f, 3f * scale);
             float segW = (Width - pad * 2f) / _items.Length;
+            if (segW <= 1f) return -1;
             int idx = (int)((pt.X - pad) / segW);
             if (idx < 0 || idx >= _items.Length) return -1;
             return idx;
@@ -1128,12 +1140,53 @@ namespace RimeWeaselSuite
         private bool _selected = false;
         private bool _hovered = false;
         private bool _showRadioIndicator = false;
+        private int _lastContentBottom = 0;
 
         public string CardTitle { get { return _title; } set { _title = value ?? ""; Invalidate(); } }
         public string BadgeText { get { return _badgeText; } set { _badgeText = value ?? ""; Invalidate(); } }
         public string MetaText { get { return _metaText; } set { _metaText = value ?? ""; Invalidate(); } }
         public bool Selected { get { return _selected; } set { _selected = value; Invalidate(); } }
         public bool ShowRadioIndicator { get { return _showRadioIndicator; } set { _showRadioIndicator = value; Invalidate(); } }
+        public int LastContentBottom { get { return _lastContentBottom; } }
+
+        public int MeasurePreferredHeight(int cardWidth, float scale)
+        {
+            float s = Math.Max(1f, scale);
+            int padX = (int)Math.Round(13f * s);
+            int padY = (int)Math.Round(10f * s);
+            int titleLeft = padX;
+            if (_showRadioIndicator)
+            {
+                titleLeft = padX + (int)Math.Round(14f * s + 8f * s);
+            }
+            int titleH = (int)Math.Round(22f * s);
+            using (var tFont = new Font(Font, FontStyle.Bold))
+            {
+                Size tSz = UiDraw.MeasureTextForControl(
+                    this,
+                    string.IsNullOrEmpty(_title) ? "Ag" : _title,
+                    tFont,
+                    new Size(Math.Max(40, cardWidth - titleLeft - padX), 200),
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                if (tSz.Height + 2 > titleH) titleH = tSz.Height + 2;
+            }
+            int totalH = padY + titleH;
+            if (!string.IsNullOrEmpty(_metaText))
+            {
+                int metaW = Math.Max(40, cardWidth - titleLeft - padX);
+                using (var mFont = UiDraw.CreateMonoFont(Math.Max(8f, Font.Size * 0.88f), FontStyle.Regular))
+                {
+                    Size mSz = UiDraw.MeasureTextForControl(
+                        this,
+                        _metaText,
+                        mFont,
+                        new Size(metaW, 400),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                    totalH += (int)Math.Round(2f * s) + mSz.Height + 2;
+                }
+            }
+            return totalH + padY;
+        }
 
         public ModernPresetCard()
         {
@@ -1250,17 +1303,24 @@ namespace RimeWeaselSuite
             int titleH = (int)Math.Round(22f * scale);
             using (var tFont = new Font(Font, FontStyle.Bold))
             {
-                Rectangle tRect = new Rectangle(titleLeft, padY, Math.Max(10, Width - titleLeft - padX - badgeReserve), titleH);
+                int titleAvailW = Math.Max(10, Width - titleLeft - padX - badgeReserve);
+                Size tSz = TextRenderer.MeasureText(g, string.IsNullOrEmpty(_title) ? "Ag" : _title, tFont, new Size(titleAvailW, 200), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                if (tSz.Height + 2 > titleH) titleH = tSz.Height + 2;
+                Rectangle tRect = new Rectangle(titleLeft, padY, titleAvailW, titleH);
                 TextRenderer.DrawText(g, _title, tFont, tRect, _palette.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
+            _lastContentBottom = padY + titleH;
 
             if (!string.IsNullOrEmpty(_metaText))
             {
                 using (var mFont = UiDraw.CreateMonoFont(Math.Max(8f, Font.Size * 0.88f), FontStyle.Regular))
                 {
                     int metaTop = padY + titleH + (int)Math.Round(2f * scale);
-                    Rectangle mRect = new Rectangle(titleLeft, metaTop, Math.Max(10, Width - titleLeft - padX), Math.Max(12, Height - metaTop - padY + 2));
+                    int metaW = Math.Max(10, Width - titleLeft - padX);
+                    Size mSz = TextRenderer.MeasureText(g, _metaText, mFont, new Size(metaW, 400), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                    Rectangle mRect = new Rectangle(titleLeft, metaTop, metaW, Math.Max(12, Height - metaTop - padY + 2));
                     TextRenderer.DrawText(g, _metaText, mFont, mRect, _palette.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    _lastContentBottom = metaTop + mSz.Height;
                 }
             }
 
@@ -1356,7 +1416,7 @@ namespace RimeWeaselSuite
 
         private void UpdateValueFromX(int mouseX)
         {
-            float scale = UiDraw.GetScale(null, Font);
+            float scale = UiDraw.GetControlScale(this);
             float knobDia;
             RectangleF tr = GetTrackGeometry(scale, out knobDia);
             if (tr.Width <= 1f || _max == _min) return;
@@ -1490,7 +1550,7 @@ namespace RimeWeaselSuite
         }
     }
 
-    public sealed class ModernInputBox : Panel, IThemeable
+    public sealed class ModernInputBox : Panel, IThemeable, IDpiScalable
     {
         private ThemePalette _palette = ThemePalette.Light;
         private readonly TextBox _tb;
@@ -1614,6 +1674,18 @@ namespace RimeWeaselSuite
             ApplyTheme(_palette);
         }
 
+        public void ResetDpiScale()
+        {
+            LayoutInner();
+            Invalidate();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            LayoutInner();
+        }
+
         protected override void OnFontChanged(EventArgs e)
         {
             base.OnFontChanged(e);
@@ -1648,9 +1720,9 @@ namespace RimeWeaselSuite
 
         private void LayoutInner()
         {
-            float scale = UiDraw.GetScale(null, Font);
+            float scale = UiDraw.GetControlScale(this);
             int padX = (int)Math.Round(10f * scale);
-            int measuredH = TextRenderer.MeasureText("Ag中文Py", Font, new Size(400, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
+            int measuredH = UiDraw.MeasureTextForControl(this, "Ag中文Py", Font, new Size(400, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
             int minTbH = Math.Max(measuredH + 2, _tb.PreferredHeight + 2);
             int maxTbH = Math.Max(14, Height - 4);
             int tbH = Math.Min(maxTbH, Math.Max(16, minTbH));
@@ -1774,11 +1846,12 @@ namespace RimeWeaselSuite
             _isError = isError;
             _timer.Stop();
             _timer.Interval = Math.Max(800, durationMs);
-            Size sz = TextRenderer.MeasureText(_message, Font);
-            float scale = UiDraw.GetScale(null, Font);
-            int maxW = Parent != null ? Math.Max(180, Parent.ClientSize.Width - 40) : 440;
+            Control scaleHost = Parent ?? (Control)this;
+            float scale = UiDraw.GetControlScale(scaleHost);
+            Size sz = UiDraw.MeasureTextForControl(scaleHost, _message, Font, new Size(2000, 200), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            int maxW = Parent != null ? Math.Max(180, Parent.ClientSize.Width - (int)Math.Round(40f * scale)) : (int)Math.Round(440f * scale);
             Width = Math.Min(maxW, sz.Width + (int)Math.Round(46f * scale));
-            Height = Math.Max(34, (int)Math.Round(36f * scale));
+            Height = Math.Max((int)Math.Round(36f * scale), sz.Height + (int)Math.Round(14f * scale));
             Reposition();
             Visible = true;
             BringToFront();
@@ -1789,7 +1862,7 @@ namespace RimeWeaselSuite
         public void Reposition()
         {
             if (Parent == null) return;
-            float scale = UiDraw.GetScale(null, Font);
+            float scale = UiDraw.GetControlScale(Parent);
             int marginX = (int)Math.Round(18f * scale);
             int bottomOffset = (int)Math.Round(64f * scale);
             Location = new Point(Math.Max(8, Parent.ClientSize.Width - Width - marginX), Math.Max(8, Parent.ClientSize.Height - Height - bottomOffset));

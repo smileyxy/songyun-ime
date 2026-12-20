@@ -233,7 +233,7 @@ namespace RimeWeaselSuite
         }
     }
 
-    public sealed class CustomPhraseListControl : Panel, IThemeable
+    public sealed class CustomPhraseListControl : Panel, IThemeable, IDpiScalable
     {
         private ThemePalette _palette = ThemePalette.Light;
         private List<CustomPhraseEntry> _allEntries = new List<CustomPhraseEntry>();
@@ -344,8 +344,23 @@ namespace RimeWeaselSuite
             base.Dispose(disposing);
         }
 
+        public void ResetDpiScale()
+        {
+            _cachedScale = 0f;
+            if (_cachedRowMonoFont != null) { try { _cachedRowMonoFont.Dispose(); } catch { } _cachedRowMonoFont = null; _cachedRowMonoPt = -1f; }
+            if (_cachedEditFont != null) { try { _cachedEditFont.Dispose(); } catch { } _cachedEditFont = null; _cachedEditFontSize = -1f; }
+            if (_cachedEditMonoFont != null) { try { _cachedEditMonoFont.Dispose(); } catch { } _cachedEditMonoFont = null; }
+            ClampScroll();
+            PositionInlineControls();
+            Invalidate();
+        }
+
         private float GetCachedScale()
         {
+            if (!IsHandleCreated)
+            {
+                return Math.Max(1f, UiDraw.GetControlScale(this));
+            }
             if (_cachedScale <= 0f)
             {
                 _cachedScale = UiDraw.GetControlScale(this);

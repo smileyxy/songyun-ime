@@ -37,7 +37,6 @@ namespace RimeWeaselSuite
                 Size = new Size(634, 42),
                 Tag = "muted",
                 Font = UiDraw.CreateMonoFont(8.4f, FontStyle.Regular),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _cardStatus.Controls.AddRange(new Control[] { _lblWeaselVer, _lblIceVer, _lblGramVer, _lblLastUpdate, _lblPaths });
@@ -565,7 +564,6 @@ namespace RimeWeaselSuite
                 Size = new Size(634, 44),
                 Tag = "muted",
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _cardPerfPresets.Controls.Add(_lblPresetDesc);
@@ -622,8 +620,7 @@ namespace RimeWeaselSuite
                 Text = "展开高级微调 ▾",
                 Variant = ModernButtonVariant.Ghost,
                 Location = new Point(522, 5),
-                Size = new Size(128, 25),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Size = new Size(128, 25)
             };
             _btnTogglePerfAdv.Click += delegate
             {
@@ -638,7 +635,6 @@ namespace RimeWeaselSuite
                 Location = new Point(16, 46),
                 Size = new Size(634, 22),
                 AutoEllipsis = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackColor = Color.Transparent
             };
             _cardPerfAdv.Controls.Add(_lblPerfAdvCollapsed);
@@ -1116,6 +1112,10 @@ namespace RimeWeaselSuite
                 text = "当前模式「自定义」：已调整下方高级微调选项，点击右下角「应用更改并部署」后立即生效。";
             _lblPresetDesc.Text = text;
             _toolTip.SetToolTip(_lblPresetDesc, text);
+            if (_activePageIndex == 1 && _pageBuilt[1] && !_inLayout)
+            {
+                LayoutActivePage();
+            }
         }
 
         private void OnWarmupNowClick(object sender, EventArgs e)
@@ -1254,8 +1254,7 @@ namespace RimeWeaselSuite
                 Tag = "hairline",
                 BackColor = _palette.Hairline,
                 Location = new Point(16, 117),
-                Size = new Size(634, 1),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(634, 1)
             };
 
             _lblFontCaption = MakeCaptionLabel("字号", 16, 128, 44, 24);
@@ -1329,8 +1328,7 @@ namespace RimeWeaselSuite
                 Tag = "hairline",
                 BackColor = _palette.Hairline,
                 Location = new Point(16, 195),
-                Size = new Size(634, 1),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(634, 1)
             };
 
             _chkInlinePreedit = new ModernToggle();
@@ -1459,12 +1457,11 @@ namespace RimeWeaselSuite
                 Size = new Size(666, 308)
             };
 
-            var lblShiftL = MakeCaptionLabel("左 Shift 按键：", 16, 46, 130, 26);
+            _lblShiftL = MakeCaptionLabel("左 Shift 按键：", 16, 46, 130, 26);
             _cmbShiftL = new ModernSelect
             {
                 Location = new Point(152, 44),
-                Size = new Size(498, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(498, 30)
             };
             _cmbShiftL.AddRange(new object[]
             {
@@ -1476,12 +1473,11 @@ namespace RimeWeaselSuite
             });
             _cmbShiftL.SelectedIndexChanged += delegate { MarkConfigDirty(); };
 
-            var lblShiftR = MakeCaptionLabel("右 Shift 按键：", 16, 84, 130, 26);
+            _lblShiftR = MakeCaptionLabel("右 Shift 按键：", 16, 84, 130, 26);
             _cmbShiftR = new ModernSelect
             {
                 Location = new Point(152, 82),
-                Size = new Size(498, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(498, 30)
             };
             _cmbShiftR.AddRange(new object[]
             {
@@ -1493,12 +1489,11 @@ namespace RimeWeaselSuite
             });
             _cmbShiftR.SelectedIndexChanged += delegate { MarkConfigDirty(); };
 
-            var lblCaps = MakeCaptionLabel("CapsLock 大写键：", 16, 122, 130, 26);
+            _lblCaps = MakeCaptionLabel("CapsLock 大写键：", 16, 122, 130, 26);
             _cmbCapsLock = new ModernSelect
             {
                 Location = new Point(152, 120),
-                Size = new Size(498, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(498, 30)
             };
             _cmbCapsLock.AddRange(new object[]
             {
@@ -1509,13 +1504,12 @@ namespace RimeWeaselSuite
             });
             _cmbCapsLock.SelectedIndexChanged += delegate { MarkConfigDirty(); };
 
-            var lblTipStyle = MakeCaptionLabel("切换提示样式：", 16, 168, 130, 26);
+            _lblTipStyle = MakeCaptionLabel("切换提示样式：", 16, 168, 130, 26);
             _segAsciiTipStyle = new ModernSegmented
             {
                 Items = new string[] { "极简双语（默认）", "语义色点", "不显示弹窗" },
                 Location = new Point(152, 166),
-                Size = new Size(498, 30),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(498, 30)
             };
             _segAsciiTipStyle.SelectedIndexChanged += delegate
             {
@@ -1528,7 +1522,7 @@ namespace RimeWeaselSuite
                 MarkConfigDirty();
             };
 
-            var lblTipDur = MakeCaptionLabel("提示停留时长：", 16, 208, 130, 24);
+            _lblTipDur = MakeCaptionLabel("提示停留时长：", 16, 208, 130, 24);
             _sldAsciiTipDuration = new ModernSlider
             {
                 Minimum = 300,
@@ -1538,8 +1532,7 @@ namespace RimeWeaselSuite
                 ValueSuffix = " ms",
                 ReadoutWidth = 68,
                 Location = new Point(152, 206),
-                Size = new Size(498, 28),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(498, 28)
             };
             _sldAsciiTipDuration.ValueChanged += delegate
             {
@@ -1551,14 +1544,13 @@ namespace RimeWeaselSuite
             _shiftTipInlinePreview = new ShiftTipInlinePreview
             {
                 Location = new Point(16, 244),
-                Size = new Size(634, 48),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Size = new Size(634, 48)
             };
 
             _cardKeysComposer.Controls.AddRange(new Control[]
             {
-                lblShiftL, _cmbShiftL, lblShiftR, _cmbShiftR, lblCaps, _cmbCapsLock,
-                lblTipStyle, _segAsciiTipStyle, lblTipDur, _sldAsciiTipDuration,
+                _lblShiftL, _cmbShiftL, _lblShiftR, _cmbShiftR, _lblCaps, _cmbCapsLock,
+                _lblTipStyle, _segAsciiTipStyle, _lblTipDur, _sldAsciiTipDuration,
                 _shiftTipInlinePreview
             });
             _cardKeysComposer.AddDividerAfter(_cmbCapsLock);

@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -14,6 +15,23 @@ namespace RimeWeaselSuite
 {
     internal sealed class InstallerForm : Form
     {
+        private const int WM_DPICHANGED = 0x02E0;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NATIVE_RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        private bool _inDpiChange = false;
         private string _themeMode = "auto";
         private ThemePalette _palette = ThemePalette.Resolve("auto");
         private UserPreferenceChangedEventHandler _userPrefHandler;
@@ -982,14 +1000,8 @@ namespace RimeWeaselSuite
 
             Load += delegate
             {
-                try
-                {
-                    Rectangle work = Screen.FromControl(this).WorkingArea;
-                    if (Width > work.Width - 16) Width = Math.Max(680, work.Width - 16);
-                    if (Height > work.Height - 16) Height = Math.Max(520, work.Height - 16);
-                    CenterToScreen();
-                }
-                catch { }
+                UiDraw.ClampFormToWorkingArea(this, 680, 500);
+                try { CenterToScreen(); } catch { }
                 LayoutContent();
             };
 
@@ -1553,6 +1565,38 @@ namespace RimeWeaselSuite
                 try { _bodyScroll.AutoScrollPosition = Point.Empty; } catch { }
             }
             LayoutContent();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_DPICHANGED && !_inDpiChange && IsHandleCreated)
+            {
+                _inDpiChange = true;
+                try
+                {
+                    NATIVE_RECT suggested = (NATIVE_RECT)Marshal.PtrToStructure(m.LParam, typeof(NATIVE_RECT));
+                    Rectangle rawRect = Rectangle.FromLTRB(suggested.Left, suggested.Top, suggested.Right, suggested.Bottom);
+                    Rectangle work = Screen.FromRectangle(rawRect).WorkingArea;
+                    int nw = Math.Min(Math.Max(320, rawRect.Width), Math.Max(320, work.Width - 16));
+                    int nh = Math.Min(Math.Max(260, rawRect.Height), Math.Max(260, work.Height - 16));
+                    int nx = Math.Max(work.Left, Math.Min(rawRect.Left, work.Right - nw));
+                    int ny = Math.Max(work.Top, Math.Min(rawRect.Top, work.Bottom - nh));
+                    SetWindowPos(Handle, IntPtr.Zero, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+
+                    UiDraw.ResetDpiScaleTree(this);
+                    UiDraw.ClampFormToWorkingArea(this, 680, 500);
+                    LayoutContent();
+                    Invalidate(true);
+                }
+                catch { }
+                finally
+                {
+                    _inDpiChange = false;
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         private void LayoutContent()

@@ -149,6 +149,7 @@ namespace RimeWeaselSuite
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            Load += delegate { UiDraw.ClampFormToWorkingArea(this, 420, 260); };
 
             UiDraw.ApplyThemeTree(this, _palette);
             HandleCreated += delegate
