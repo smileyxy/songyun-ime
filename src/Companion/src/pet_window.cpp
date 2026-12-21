@@ -47,10 +47,23 @@ PetExpr CostumeKeyToRestExpr(const std::wstring& costume) {
     return PetExpr::Idle;
 }
 
-bool QueryIsFullscreenActive() {
-    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
-    if (SUCCEEDED(SHQueryUserNotificationState(&quns))) {
-        return quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE;
+bool IsWindowCloakedSafe(HWND hwnd) {
+    if (!hwnd) return false;
+    using FnDwmGetAttr = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+    static FnDwmGetAttr s_fnDwmGetAttr = nullptr;
+    static bool s_resolved = false;
+    if (!s_resolved) {
+        s_resolved = true;
+        HMODULE hDwm = GetModuleHandleW(L"dwmapi.dll");
+        if (!hDwm) hDwm = LoadLibraryW(L"dwmapi.dll");
+        if (hDwm) {
+            s_fnDwmGetAttr = reinterpret_cast<FnDwmGetAttr>(GetProcAddress(hDwm, "DwmGetWindowAttribute"));
+        }
+    }
+    if (!s_fnDwmGetAttr) return false;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(s_fnDwmGetAttr(hwnd, 14 /*DWMWA_CLOAKED*/, &cloaked, sizeof(cloaked)))) {
+        return cloaked != FALSE;
     }
     return false;
 }
@@ -168,6 +181,141 @@ bool PetWindow::MatchesGenericCandidatePopupSignature(LONG style, LONG exStyle, 
     }
 
     return true;
+}
+
+bool PetWindow::IsNormalOccludingWindow(LONG style, LONG exStyle, bool visible, bool iconic, bool cloaked, bool sameProcess, const wchar_t* className) {
+    if (!visible || iconic || cloaked || sameProcess) return false;
+    if ((exStyle & WS_EX_TOPMOST) != 0) return false;
+    if ((style & WS_CHILD) != 0) return false;
+    if (className && className[0] != L'\0') {
+        if (EqualsIgnoreCase(className, L"Progman") ||
+            EqualsIgnoreCase(className, L"WorkerW") ||
+            EqualsIgnoreCase(className, L"Shell_TrayWnd") ||
+            EqualsIgnoreCase(className, L"Shell_SecondaryTrayWnd") ||
+            EqualsIgnoreCase(className, L"EdgeUiInputTopWndClass") ||
+            EqualsIgnoreCase(className, L"IME") ||
+            EqualsIgnoreCase(className, L"MSCTFIME UI") ||
+            EqualsIgnoreCase(className, L"Default IME")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool PetWindow::IsWindowCoveringMonitorAsFullscreen(const RECT& winRect, const RECT& monitorRect, const RECT& workRect, LONG style, bool isZoomed, const wchar_t* className, bool qunsReportsFullscreen) {
+    (void)workRect;
+    if (className && className[0] != L'\0') {
+        if (EqualsIgnoreCase(className, L"Progman") ||
+            EqualsIgnoreCase(className, L"WorkerW") ||
+            EqualsIgnoreCase(className, L"Shell_TrayWnd") ||
+            EqualsIgnoreCase(className, L"Shell_SecondaryTrayWnd") ||
+            EqualsIgnoreCase(className, L"TaskListThumbnailWnd") ||
+            EqualsIgnoreCase(className, L"NotifyIconOverflowWindow") ||
+            EqualsIgnoreCase(className, L"RimeCompanionPetWindow") ||
+            EqualsIgnoreCase(className, L"RimeWeaselNativePopoverWnd")) {
+            return false;
+        }
+    }
+    bool coversMonitor = (winRect.left <= monitorRect.left &&
+                          winRect.top <= monitorRect.top &&
+                          winRect.right >= monitorRect.right &&
+                          winRect.bottom >= monitorRect.bottom);
+    if (!coversMonitor) return false;
+    if (!qunsReportsFullscreen && isZoomed &&
+        ((style & WS_CAPTION) == WS_CAPTION) &&
+        ((style & WS_THICKFRAME) != 0)) {
+        return false;
+    }
+    return true;
+}
+
+bool PetWindow::QueryIsFullscreenOnPetMonitor() const {
+    POINT petCenter{ _anchorX + _winW / 2, _anchorY + _winH / 2 };
+    HMONITOR petMon = MonitorFromPoint(petCenter, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO petMi{ sizeof(petMi) };
+    if (!GetMonitorInfoW(petMon, &petMi)) {
+        petMi.rcMonitor = RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        petMi.rcWork = petMi.rcMonitor;
+    }
+
+    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+    bool qunsFull = false;
+    bool qunsExclusive = false;
+    if (SUCCEEDED(SHQueryUserNotificationState(&quns))) {
+        qunsFull = (quns == QUNS_BUSY || quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE);
+        qunsExclusive = (quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE);
+    }
+
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindowVisible(fg) || IsIconic(fg) || IsWindowCloakedSafe(fg)) {
+        return qunsExclusive;
+    }
+    DWORD fgPid = 0;
+    GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid == GetCurrentProcessId()) {
+        return false;
+    }
+    HMONITOR fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    if (fgMon != petMon) {
+        return false;
+    }
+    RECT fgRect{};
+    if (!GetWindowRect(fg, &fgRect)) {
+        return qunsExclusive;
+    }
+    LONG fgStyle = GetWindowLongW(fg, GWL_STYLE);
+    bool fgZoomed = (IsZoomed(fg) == TRUE);
+    wchar_t fgCls[64]{};
+    GetClassNameW(fg, fgCls, ARRAYSIZE(fgCls));
+    return IsWindowCoveringMonitorAsFullscreen(fgRect, petMi.rcMonitor, petMi.rcWork, fgStyle, fgZoomed, fgCls, qunsFull);
+}
+
+bool PetWindow::HasVisibleNormalWindowAbove() const {
+    if (!_hwnd || !IsWindowVisible(_hwnd)) return false;
+    LONG selfEx = GetWindowLongW(_hwnd, GWL_EXSTYLE);
+    if ((selfEx & WS_EX_TOPMOST) == 0) return true;
+
+    DWORD selfPid = GetCurrentProcessId();
+    int steps = 0;
+    for (HWND h = GetWindow(_hwnd, GW_HWNDPREV); h != nullptr && steps < 256; h = GetWindow(h, GW_HWNDPREV), ++steps) {
+        if (!IsWindowVisible(h)) continue;
+        LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+        if ((ex & WS_EX_TOPMOST) != 0) continue;
+        RECT rc{};
+        if (!GetWindowRect(h, &rc)) continue;
+        if ((rc.right - rc.left) <= 2 || (rc.bottom - rc.top) <= 2) continue;
+        LONG st = GetWindowLongW(h, GWL_STYLE);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        bool cloaked = IsWindowCloakedSafe(h);
+        bool iconic = (IsIconic(h) == TRUE);
+        wchar_t cls[64]{};
+        GetClassNameW(h, cls, ARRAYSIZE(cls));
+        if (IsNormalOccludingWindow(st, ex, true, iconic, cloaked, pid == selfPid, cls)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PetWindow::EnsureTopmostZOrder(bool forceReassert) {
+    if (!_hwnd || _hiddenByFullscreen || _lockedSession || _displayOff || !IsWindowVisible(_hwnd)) return;
+    if (!forceReassert && !HasVisibleNormalWindowAbove()) return;
+
+    constexpr UINT kFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW;
+    SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, kFlags);
+    if (HasVisibleNormalWindowAbove()) {
+        // Recover from Windows win32k split-topmost sticky bit where WS_EX_TOPMOST stays set below normal windows.
+        SetWindowPos(_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, kFlags);
+        SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, kFlags);
+    }
+
+    if (_cb.getPopoverHwnd) {
+        HWND popHwnd = _cb.getPopoverHwnd();
+        if (popHwnd && IsWindow(popHwnd) && IsWindowVisible(popHwnd)) {
+            SetWindowPos(popHwnd, HWND_TOPMOST, 0, 0, 0, 0, kFlags);
+        }
+    }
 }
 
 DWORD PetWindow::EffectiveDoubleClickMaxMs() const {
@@ -561,9 +709,10 @@ void PetWindow::StartVisible(const CompanionState& state, const ThemeColors& the
     RefreshActiveFestivalAndRestState(false);
     MaybeStartUpdateBubble();
     RestoreSavedPosition();
-    _hiddenByFullscreen = QueryIsFullscreenActive();
+    _hiddenByFullscreen = QueryIsFullscreenOnPetMonitor();
     if (!_hiddenByFullscreen && !_lockedSession && !_displayOff) {
         ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
+        EnsureTopmostZOrder(true);
         RenderLayeredFrame();
     } else {
         ShowWindow(_hwnd, SW_HIDE);
@@ -644,7 +793,10 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
         if (!IsWindowVisible(_hwnd) && !_hiddenByFullscreen && !_lockedSession && !_displayOff) {
             ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
         }
-        if (IsWindowVisible(_hwnd)) RenderLayeredFrame();
+        if (IsWindowVisible(_hwnd)) {
+            EnsureTopmostZOrder(false);
+            RenderLayeredFrame();
+        }
         if (dockChanged) {
             _lastInHotZoneMs = IsCursorInEdgeHotZone() ? GetTickCount() : 0;
         }
@@ -738,7 +890,7 @@ void PetWindow::ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wan
 void PetWindow::ReevaluateActivityState() {
     if (!_hwnd) return;
     bool wasFull = _hiddenByFullscreen;
-    _hiddenByFullscreen = !_dragging && QueryIsFullscreenActive();
+    _hiddenByFullscreen = !_dragging && QueryIsFullscreenOnPetMonitor();
     bool asleep = _hiddenByFullscreen || _lockedSession || _displayOff;
 
     if (asleep) {
@@ -747,8 +899,11 @@ void PetWindow::ReevaluateActivityState() {
     } else {
         if (wasFull || !IsWindowVisible(_hwnd)) {
             ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
+            EnsureTopmostZOrder(true);
             _lastTickMs = GetTickCount();
             RenderLayeredFrame();
+        } else {
+            EnsureTopmostZOrder(false);
         }
         ApplyTickRate();
     }
@@ -958,10 +1113,12 @@ void PetWindow::OnAnimTick() {
     }
     if (!_dragging && (now - _lastFsCheckMs) >= 1500u) {
         _lastFsCheckMs = now;
-        bool nowFull = QueryIsFullscreenActive();
+        bool nowFull = QueryIsFullscreenOnPetMonitor();
         if (nowFull != _hiddenByFullscreen) {
             ReevaluateActivityState();
             if (nowFull) return;
+        } else if (!_hiddenByFullscreen && !_lockedSession && !_displayOff) {
+            EnsureTopmostZOrder(false);
         }
     }
     if (_hiddenByFullscreen || _lockedSession || _displayOff) {
@@ -1100,6 +1257,7 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     DestroyMenu(hMenu);
     _menuHelper.Destroy();
     PostMessageW(_hwnd, WM_NULL, 0, 0);
+    EnsureTopmostZOrder(true);
 
     if (cmd == IDM_PET_UPDATE && _cb.onOpenUpdateCheck) _cb.onOpenUpdateCheck();
     else if (cmd == IDM_PET_POPOVER && _cb.onPopoverRequested) _cb.onPopoverRequested();

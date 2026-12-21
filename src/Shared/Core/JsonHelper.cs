@@ -93,6 +93,8 @@ namespace RimeWeaselSuite
                 InstalledState state = Deserialize<InstalledState>(json);
                 if (state != null)
                 {
+                    int rawDiskSchema = state.ConfigSchemaVersion;
+                    bool hasAppliedField = json.IndexOf("\"AppliedConfigSchemaVersion\"", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (state.ConfigSchemaVersion < 2)
                     {
                         state.ConfigSchemaVersion = 2;
@@ -242,6 +244,10 @@ namespace RimeWeaselSuite
                         state.ConfigSchemaVersion = 10;
                         state.ResetHotkeysToDefault();
                         state.PetUpdateNotifyEnabled = true;
+                    }
+                    if (!hasAppliedField)
+                    {
+                        state.AppliedConfigSchemaVersion = rawDiskSchema;
                     }
                     state.CompanionMode = InstalledState.SanitizeCompanionMode(state.CompanionMode);
                     state.PetSkin = InstalledState.SanitizePetSkin(state.PetSkin);

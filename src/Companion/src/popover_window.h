@@ -29,6 +29,7 @@ public:
     void ShowAnchored(POINT anchorCenter, RECT avoidRect, const CompanionState& state, const ThemeColors& theme);
     void Hide();
     bool IsVisibleWindow() const;
+    HWND Handle() const { return _hwnd; }
     void SetIgnoreOutsideHwnd(HWND h) { _ignoreOutsideHwnd = h; }
     DWORD LastAutoHideTick() const { return _lastAutoHideTick; }
     void SyncState(const CompanionState& state, const ThemeColors& theme);

@@ -1512,10 +1512,42 @@ namespace RimeWeaselSuite
                 File.WriteAllText(v9StateFile, "{\"ConfigSchemaVersion\":9,\"RootDir\":\"" + tmpDir.Replace("\\", "\\\\") + "\"}", Encoding.UTF8);
                 InstalledState migV10 = JsonHelper.LoadState(v9StateFile);
                 if (migV10 == null || migV10.ConfigSchemaVersion != 10 ||
+                    migV10.AppliedConfigSchemaVersion != 9 ||
                     migV10.HotkeyDeleteCandidate != "Control+d" ||
                     migV10.HotkeyCompanionPopover != "Control+Alt+r" ||
                     !migV10.PetUpdateNotifyEnabled)
                     throw new InvalidOperationException("Schema v9->v10 hotkey migration failed");
+                JsonHelper.SaveStatePreservingCompanion(v9StateFile, migV10);
+                InstalledState migV10Reload = JsonHelper.LoadState(v9StateFile);
+                if (migV10Reload == null || migV10Reload.AppliedConfigSchemaVersion != 9)
+                    throw new InvalidOperationException("SaveStatePreservingCompanion swallowed pending AppliedConfigSchemaVersion");
+
+                InstalledState driftState = InstalledState.CreateDefault(Path.Combine(tmpDir, "DriftProbe"));
+                Directory.CreateDirectory(driftState.UserDataDir);
+                string driftReason;
+                if (ConfigGenerator.DetectManagedConfigDrift(driftState, out driftReason))
+                    throw new InvalidOperationException("Empty UserData must not report config drift");
+                File.WriteAllText(Path.Combine(driftState.UserDataDir, "rime_ice.custom.yaml"), "patch:\n  translator/spelling_hints: 0\n", Encoding.UTF8);
+                File.WriteAllText(Path.Combine(driftState.UserDataDir, "default.custom.yaml"), "patch:\n  menu/page_size: 5\n", Encoding.UTF8);
+                driftState.AppliedConfigSchemaVersion = 9;
+                if (!ConfigGenerator.DetectManagedConfigDrift(driftState, out driftReason))
+                    throw new InvalidOperationException("Stale v9 rime_ice.custom.yaml must trigger config drift");
+                ConfigGenerator.ApplyAllCustomConfigs(driftState);
+                if (driftState.AppliedConfigSchemaVersion != 10 || ConfigGenerator.DetectManagedConfigDrift(driftState, out driftReason))
+                    throw new InvalidOperationException("ApplyAllCustomConfigs must clear config drift: " + driftReason);
+                string driftIcePath = Path.Combine(driftState.UserDataDir, "rime_ice.custom.yaml");
+                File.WriteAllText(driftIcePath, File.ReadAllText(driftIcePath, Encoding.UTF8).Replace("    Control+d: delete_candidate", ""), Encoding.UTF8);
+                if (!ConfigGenerator.DetectManagedConfigDrift(driftState, out driftReason))
+                    throw new InvalidOperationException("Missing Control+d binding must trigger config drift");
+
+                InstalledState compOffState = InstalledState.CreateDefault(Path.Combine(tmpDir, "CompOffProbe"));
+                compOffState.CompanionMode = "off";
+                if (SystemIntegration.EnsureCompanionRunningIfEnabled(compOffState, Path.Combine(compOffState.ManagerDir, "RimeManager.exe")))
+                    throw new InvalidOperationException("EnsureCompanionRunningIfEnabled must return false when mode is off");
+                InstalledState compMismatchState = InstalledState.CreateDefault(Path.Combine(tmpDir, "CompMismatchProbe"));
+                compMismatchState.CompanionMode = "pet";
+                if (SystemIntegration.EnsureCompanionRunningIfEnabled(compMismatchState, Path.Combine(tmpDir, "OtherDir", "RimeManager.exe")))
+                    throw new InvalidOperationException("EnsureCompanionRunningIfEnabled must return false when ManagerDir mismatches");
 
                 InstalledState hkState = InstalledState.CreateDefault(Path.Combine(tmpDir, "HotkeyProbe"));
                 hkState.EnginePipelineMode = "fast";

@@ -303,6 +303,9 @@ void TrayHost::EnsurePetCreated() {
     cb.onDismissPopover = [this]() {
         if (_popover && _popover->IsVisibleWindow()) _popover->Hide();
     };
+    cb.getPopoverHwnd = [this]() -> HWND {
+        return (_popover && _popover->IsVisibleWindow()) ? _popover->Handle() : nullptr;
+    };
 
     _pet.reset(new PetWindow(_d2d, _dwrite, _sprites, std::move(cb)));
 }

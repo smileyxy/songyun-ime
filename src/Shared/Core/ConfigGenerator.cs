@@ -80,6 +80,93 @@ namespace RimeWeaselSuite
             WriteWeaselCustomYaml(state);
             EnsureCustomPhraseTxt(state.UserDataDir);
             WriteInstallationYaml(state.UserDataDir, state.InstallationId, state.GetEffectiveSyncDir(), state.WeaselVersion);
+            if (state.ConfigSchemaVersion < 10) state.ConfigSchemaVersion = 10;
+            state.AppliedConfigSchemaVersion = state.ConfigSchemaVersion;
+        }
+
+        public static bool DetectManagedConfigDrift(InstalledState state, out string reason)
+        {
+            reason = "";
+            if (state == null || string.IsNullOrWhiteSpace(state.UserDataDir) || !Directory.Exists(state.UserDataDir))
+            {
+                return false;
+            }
+            string icePath = Path.Combine(state.UserDataDir, "rime_ice.custom.yaml");
+            string defPath = Path.Combine(state.UserDataDir, "default.custom.yaml");
+            if (!File.Exists(icePath) && !File.Exists(defPath))
+            {
+                return false;
+            }
+            if (state.AppliedConfigSchemaVersion > 0 && state.AppliedConfigSchemaVersion < state.ConfigSchemaVersion)
+            {
+                reason = "配置结构版本已升级（v" + state.AppliedConfigSchemaVersion + " -> v" + state.ConfigSchemaVersion + "），托管 YAML 尚未同步。";
+                return true;
+            }
+
+            string delHk = HotkeyHelper.NormalizeCombo(state.HotkeyDeleteCandidate, true, true, "Control+d");
+            string swHk = HotkeyHelper.NormalizeCombo(state.HotkeySwitcher, false, true, "F4");
+
+            if (!File.Exists(icePath))
+            {
+                reason = "缺少 rime_ice.custom.yaml 托管配置。";
+                return true;
+            }
+            try
+            {
+                string iceText = File.ReadAllText(icePath, Encoding.UTF8);
+                if (!iceText.Contains("  editor/bindings:") || !iceText.Contains("  key_binder/bindings:"))
+                {
+                    reason = "rime_ice.custom.yaml 缺少最新快捷键与编辑器绑定（例如 Ctrl+D 删除候选词）。";
+                    return true;
+                }
+                if (!string.IsNullOrEmpty(delHk) && !iceText.Contains("    " + delHk + ": delete_candidate"))
+                {
+                    reason = "rime_ice.custom.yaml 中的候选词删除快捷键尚未与当前配置同步。";
+                    return true;
+                }
+                if (!string.Equals(delHk, "Control+Delete", StringComparison.OrdinalIgnoreCase) &&
+                    !iceText.Contains("    Control+Delete: noop"))
+                {
+                    reason = "rime_ice.custom.yaml 尚未更新默认 Ctrl+Delete 禁用规则。";
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+
+            if (File.Exists(defPath) && !string.IsNullOrEmpty(swHk))
+            {
+                try
+                {
+                    string defText = File.ReadAllText(defPath, Encoding.UTF8);
+                    if (!defText.Contains("  switcher/hotkeys:") || !defText.Contains("    - " + swHk))
+                    {
+                        reason = "default.custom.yaml 缺少最新方案选单热键配置。";
+                        return true;
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            string buildIcePath = Path.Combine(state.UserDataDir, "build", "rime_ice.schema.yaml");
+            if (File.Exists(buildIcePath))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(icePath) > File.GetLastWriteTimeUtc(buildIcePath).AddSeconds(2))
+                    {
+                        reason = "托管 YAML 已更新，但尚未执行小狼毫重新部署。";
+                        return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
         }
 
         public static void EnsureSlimDictYaml(string userDataDir)

@@ -355,6 +355,41 @@ namespace RimeWeaselSuite
             }
         }
 
+        public static bool EnsureCompanionRunningIfEnabled(InstalledState state, string managerExePath)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(state.ManagerDir)) return false;
+            string mode = InstalledState.SanitizeCompanionMode(state.CompanionMode);
+            if (mode == "off") return false;
+            if (string.IsNullOrWhiteSpace(managerExePath)) return false;
+
+            string normStateDir;
+            string normExeDir;
+            try
+            {
+                normStateDir = Path.GetFullPath(state.ManagerDir.Trim()).TrimEnd('\\');
+                normExeDir = Path.GetFullPath(Path.GetDirectoryName(managerExePath.Trim()) ?? "").TrimEnd('\\');
+            }
+            catch
+            {
+                return false;
+            }
+            if (string.IsNullOrEmpty(normStateDir) ||
+                !string.Equals(normStateDir, normExeDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            string nativeComp = Path.Combine(normStateDir, "RimeCompanion.exe");
+            bool hasNative = File.Exists(nativeComp);
+            if (hasNative)
+            {
+                if (IsNamedMutexRunning(NativeCompanionMutexName)) return false;
+                return StartProcessNonElevatedIfPossible(nativeComp, "", normStateDir);
+            }
+            if (IsNamedMutexRunning(CompanionMutexName)) return false;
+            return StartProcessNonElevatedIfPossible(managerExePath, "--companion", normStateDir);
+        }
+
         public static void ApplyCompanionRuntimeState(InstalledState state, string managerExePath, bool nonElevated)
         {
             if (state == null) return;

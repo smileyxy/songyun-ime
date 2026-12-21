@@ -289,6 +289,34 @@ int RunSelfTest() {
         WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: TSF/Weasel candidate window signature check\n");
         return 1;
     }
+    // Verify smart Z-order occluding check & per-monitor fullscreen discrimination
+    {
+        RECT mon{ 0, 0, 1920, 1080 };
+        RECT work{ 0, 0, 1920, 1040 };
+        RECT maxAntigravity{ -8, -8, 1928, 1048 };
+        RECT autoHideMax{ -8, -8, 1928, 1088 };
+        RECT borderlessFull{ 0, 0, 1920, 1080 };
+        if (!rime::PetWindow::IsNormalOccludingWindow(WS_OVERLAPPEDWINDOW | WS_VISIBLE, WS_EX_APPWINDOW, true, false, false, false, L"Chrome_WidgetWin_1") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_POPUP | WS_VISIBLE, WS_EX_TOPMOST, true, false, false, false, L"WeaselPanel") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, true, true, false, false, L"Chrome_WidgetWin_1") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, true, false, true, false, L"ApplicationFrameWindow") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, true, false, false, true, L"RimeCompanionPetWindow") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_POPUP | WS_VISIBLE, 0, true, false, false, false, L"Progman") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_POPUP | WS_VISIBLE, 0, true, false, false, false, L"WorkerW") ||
+            rime::PetWindow::IsNormalOccludingWindow(WS_CHILD | WS_VISIBLE, 0, true, false, false, false, L"Static")) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: IsNormalOccludingWindow check\n");
+            return 1;
+        }
+        if (rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(maxAntigravity, mon, work, WS_OVERLAPPEDWINDOW | WS_VISIBLE, true, L"Chrome_WidgetWin_1", true) ||
+            rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(autoHideMax, mon, mon, WS_OVERLAPPEDWINDOW | WS_VISIBLE, true, L"Chrome_WidgetWin_1", false) ||
+            !rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(borderlessFull, mon, work, WS_POPUP | WS_VISIBLE, false, L"Chrome_WidgetWin_1", false) ||
+            !rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(autoHideMax, mon, mon, WS_OVERLAPPEDWINDOW | WS_VISIBLE, true, L"UnityWndClass", true) ||
+            rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(borderlessFull, mon, work, WS_POPUP | WS_VISIBLE, false, L"Progman", true) ||
+            rime::PetWindow::IsWindowCoveringMonitorAsFullscreen(borderlessFull, mon, work, WS_POPUP | WS_VISIBLE, false, L"WorkerW", true)) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: IsWindowCoveringMonitorAsFullscreen check\n");
+            return 1;
+        }
+    }
     {
         rime::PetMotionEngine tipEng;
         tipEng.SetIdleFreq(rime::PetIdleFreq::Hyper);
@@ -684,6 +712,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (SUCCEEDED(hrCom)) CoUninitialize();
         return exitCode;
     }
+
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
 
     HANDLE mtxPrimary = CreateMutexW(nullptr, TRUE, rime::kCompanionMutexName);
     DWORD errPrimary = GetLastError();

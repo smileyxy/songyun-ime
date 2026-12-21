@@ -190,6 +190,8 @@ namespace RimeWeaselSuite
         private bool _suppressPresetEvents = false;
         private bool _suppressConfigEvents = false;
         private bool _hasUnsavedConfig = false;
+        private bool _hasConfigDrift = false;
+        private string _configDriftReason = "";
 
         // Performance page (1)
         private ModernCard _cardPerfPresets;
@@ -491,6 +493,8 @@ namespace RimeWeaselSuite
             ApplyThemePalette(_palette);
             _suppressConfigEvents = false;
             ClearConfigDirty();
+            _hasConfigDrift = ConfigGenerator.DetectManagedConfigDrift(_state, out _configDriftReason);
+            RefreshFooterDirtyState();
             UpdateToolsKernelNotice();
             RefreshOverviewLabels();
             SelectPage(0);
@@ -520,6 +524,17 @@ namespace RimeWeaselSuite
                 UpdateSidebarEngineStatusAsync();
                 if (_engineStatusTimer != null) _engineStatusTimer.Start();
                 StartSingleInstanceWakeupListener();
+                if (Left > -10000 && Top > -10000 &&
+                    InstalledState.SanitizeCompanionMode(_state.CompanionMode) != "off")
+                {
+                    string selfExe = Assembly.GetExecutingAssembly().Location;
+                    var compThread = new Thread(delegate()
+                    {
+                        try { SystemIntegration.EnsureCompanionRunningIfEnabled(_state, selfExe); } catch { }
+                    });
+                    compThread.IsBackground = true;
+                    compThread.Start();
+                }
                 bool clearedStaleSuite = false;
                 if (!string.IsNullOrEmpty(_state.PendingSuiteUpdateVersion) &&
                     SystemIntegration.CompareVersions(_state.PendingSuiteUpdateVersion, ProductIdentity.SuiteVersion) <= 0)
@@ -1267,6 +1282,29 @@ namespace RimeWeaselSuite
                     _lblFooterStatus.ForeColor = _palette.AccentInk;
                     _lblFooterStatus.Text = "提醒：配置页有未部署的更改";
                 }
+            }
+            else if (_hasConfigDrift)
+            {
+                _lblFooterStatus.Tag = "accent";
+                _lblFooterStatus.ForeColor = _palette.AccentInk;
+                if (_activePageIndex == 0)
+                {
+                    _lblFooterStatus.Text = "● 检测到新版配置尚未同步到输入法（点右侧「立即重新部署」生效）";
+                }
+                else if (_activePageIndex >= 1 && _activePageIndex <= 4)
+                {
+                    _lblFooterStatus.Text = "● 检测到新版配置尚未同步到输入法（点右侧「应用更改并部署」生效）";
+                }
+                else
+                {
+                    _lblFooterStatus.Text = "● 检测到新版配置尚未同步，请到总览页点击「立即重新部署」";
+                }
+                _toolTip.SetToolTip(
+                    _lblFooterStatus,
+                    string.IsNullOrEmpty(_configDriftReason)
+                        ? _lblFooterStatus.Text
+                        : (_lblFooterStatus.Text + "\r\n原因：" + _configDriftReason));
+                return;
             }
             else
             {

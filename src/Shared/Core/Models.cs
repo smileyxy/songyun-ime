@@ -48,6 +48,7 @@ namespace RimeWeaselSuite
 
         public string PackageVersion { get; set; }
         public int ConfigSchemaVersion { get; set; }
+        public int AppliedConfigSchemaVersion { get; set; }
         public string RootDir { get; set; }
         public string WeaselDir { get; set; }
         public string UserDataDir { get; set; }
@@ -187,6 +188,7 @@ namespace RimeWeaselSuite
             {
                 PackageVersion = ProductIdentity.SuiteVersion,
                 ConfigSchemaVersion = 10,
+                AppliedConfigSchemaVersion = 10,
                 RootDir = cleanRoot,
                 WeaselDir = Path.Combine(cleanRoot, "Weasel"),
                 UserDataDir = Path.Combine(cleanRoot, "UserData"),

@@ -775,15 +775,26 @@ namespace RimeWeaselSuite
         private void RunDeployAsync()
         {
             if (!TryBeginBusy()) return;
-            SetProgress(30, "正在重新部署小狼毫...");
+            SetProgress(20, "正在同步托管配置并重新部署小狼毫...");
             var t = new Thread(delegate()
             {
                 try
                 {
+                    _state.ConfigSchemaVersion = Math.Max(10, _state.ConfigSchemaVersion);
+                    _state.NormalizeQuickTools();
+                    _state.NormalizeHotkeys();
+                    ConfigGenerator.ReconcileGrammarStateWithDisk(_state);
+                    _state.PerfProfile = _state.DetectPerfProfile();
+                    ConfigGenerator.ApplyAllCustomConfigs(_state);
+                    SaveStateSafe();
+                    SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+                    AppendLog("已同步最新托管配置（*.custom.yaml / suite_*.lua），开始重新部署小狼毫...");
+
                     bool ok = SystemIntegration.DeployWeasel(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
                     if (ok)
                     {
                         SystemIntegration.RestartWeaselServer(_state.WeaselDir, _state.RootDir, _state.HighPriorityServer, AppendLog);
+                        SystemIntegration.VerifyGrammarDeploymentState(_state, AppendLog);
                     }
                     else if (_state.HighPriorityServer)
                     {
@@ -796,8 +807,15 @@ namespace RimeWeaselSuite
                     }
                     SafeUi(delegate
                     {
+                        if (ok)
+                        {
+                            _hasConfigDrift = false;
+                            _configDriftReason = "";
+                        }
                         SetProgress(100, ok ? "重新部署成功" : "重新部署完成（请查看日志）");
-                        ShowToast(ok ? "小狼毫已重新部署并重启服务" : "重新部署返回异常，请检查日志", !ok);
+                        ShowToast(ok ? "托管配置已同步，小狼毫已重新部署并重启服务" : "重新部署返回异常，请检查日志", !ok);
+                        RefreshFooterDirtyState();
+                        RefreshOverviewLabels();
                         UpdateSidebarEngineStatusAsync();
                     });
                 }
@@ -922,6 +940,8 @@ namespace RimeWeaselSuite
                 }
                 ConfigGenerator.ApplyAllCustomConfigs(_state);
                 SaveStateSafe();
+                _hasConfigDrift = false;
+                _configDriftReason = "";
                 SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
                 if (_pageBuilt[6]) SyncCompanionControlsFromState();
                 _hasUnsavedConfig = false;

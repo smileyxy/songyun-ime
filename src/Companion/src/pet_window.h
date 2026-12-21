@@ -26,6 +26,7 @@ struct PetHostCallbacks {
     std::function<void(int x, int y)> onSavePosition;
     std::function<void(int sizePx, int posX, int posY)> onSaveSize;
     std::function<void()> onDismissPopover;
+    std::function<HWND()> getPopoverHwnd;
 };
 
 class PetWindow {
@@ -64,6 +65,8 @@ public:
     static bool IsStrictDoubleClick(DWORD firstDownMs, DWORD secondDownMs, POINT firstPt, POINT secondPt, DWORD maxIntervalMs);
     static bool MatchesWeaselPanelSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen);
     static bool MatchesGenericCandidatePopupSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen);
+    static bool IsNormalOccludingWindow(LONG style, LONG exStyle, bool visible, bool iconic, bool cloaked, bool sameProcess, const wchar_t* className);
+    static bool IsWindowCoveringMonitorAsFullscreen(const RECT& winRect, const RECT& monitorRect, const RECT& workRect, LONG style, bool isZoomed, const wchar_t* className, bool qunsReportsFullscreen);
 
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static void CALLBACK WinEventProcStatic(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD idThread, DWORD dwmsEventTime);
@@ -84,6 +87,9 @@ private:
     void ApplyTickRate();
     void ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wantPeek);
     void ReevaluateActivityState();
+    bool QueryIsFullscreenOnPetMonitor() const;
+    bool HasVisibleNormalWindowAbove() const;
+    void EnsureTopmostZOrder(bool forceReassert);
     bool ProbeWeaselCandidateVisible(DWORD nowMs);
     bool PollWeaselServerIoActive(DWORD nowMs);
     void CloseWeaselProcHandle();
