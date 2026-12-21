@@ -323,10 +323,10 @@ ArmDeformParams BuildArmDeformParams(
     dp.px = pawXNorm * 256.0f;
     dp.py = g.pawRestY * 256.0f;
 
-    float tx = ClampF(std::isfinite(offXNorm) ? offXNorm : 0.0f, -0.105f, 0.105f);
-    float ty = ClampF(std::isfinite(offYNorm) ? offYNorm : 0.0f, -0.052f, 0.095f);
+    float tx = ClampF(std::isfinite(offXNorm) ? offXNorm : 0.0f, -0.175f, 0.175f);
+    float ty = ClampF(std::isfinite(offYNorm) ? offYNorm : 0.0f, -0.055f, 0.095f);
     float pr = ClampF(std::isfinite(pressAmt) ? pressAmt : 0.0f, -0.10f, 1.25f);
-    float wDeg = ClampF(std::isfinite(aimDeg) ? aimDeg : 0.0f, -8.0f, 8.0f);
+    float wDeg = ClampF(std::isfinite(aimDeg) ? aimDeg : 0.0f, -6.5f, 6.5f);
     float wRad = wDeg * (kPi / 180.0f);
 
     dp.dxPx = tx * 256.0f;
@@ -337,7 +337,7 @@ ArmDeformParams BuildArmDeformParams(
 
     float inwardNorm = isLeft ? (dp.dxPx / 28.0f) : (-dp.dxPx / 28.0f);
     dp.elbowDx = (isLeft ? 1.0f : -1.0f) * ClampF(inwardNorm * 3.2f, -2.2f, 3.8f);
-    dp.tileX = isLeft ? 12.0f : 116.0f;
+    dp.tileX = isLeft ? 0.0f : 96.0f;
     dp.tileY = 144.0f;
     return dp;
 }
@@ -854,10 +854,12 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
     ProjectKeyToSprite(g, strike.row, strike.colNorm, strike.widthNorm, kx, ky, kw, kh);
 
     bool isSpace = (strike.finger == FingerSlot::Thumb && strike.widthNorm > 0.25f);
+    bool isOuterOrWide = !isSpace && (strike.widthNorm > 0.080f || strike.colNorm <= 0.11f || strike.colNorm >= 0.89f);
     float restTipY = g.pawRestY + g.pawTipOffY;
-    // Target fingertip to the BACK/UPPER rim of the keycap so front 70%+ of the depressed lit face stays visible!
-    float tipTargetY = ky - kh * (isSpace ? 0.36f : 0.44f);
-    float tyTarget = ClampF(tipTargetY - restTipY, -0.060f, 0.095f);
+    // Outer/wide keys & Spacebar land near vertical center; inner 1u keys tap upper rim to expose glowing key face
+    float rimFactor = isSpace ? 0.14f : (isOuterOrWide ? 0.10f : 0.42f);
+    float tipTargetY = ky - kh * rimFactor;
+    float tyTarget = ClampF(tipTargetY - restTipY, -0.055f, 0.095f);
 
     auto calcAimDeg = [](float shX, float shY, float rx, float ry, float tx, float ty) -> float {
         float rdx = rx - shX, rdy = ry - shY;
@@ -867,19 +869,21 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
         float diff = aTgt - aRest;
         while (diff > kPi)  diff -= 2.0f * kPi;
         while (diff < -kPi) diff += 2.0f * kPi;
-        return ClampF(diff * 57.29578f, -8.0f, 8.0f);
+        return ClampF(diff * 57.29578f, -6.5f, 6.5f);
     };
 
     if (targetLeft) {
-        float pawTargetX = kx + FingerLateralBias(strike.finger, true) * 0.55f;
+        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, true) * 0.25f);
+        float pawTargetX = kx + latBias;
         float rawDx = pawTargetX - g.leftPawX;
-        float dx = ClampF(rawDx * 0.78f, -0.100f, 0.100f);
+        float bShift = ClampF(rawDx * 0.22f, -0.034f, 0.034f);
+        float dx = ClampF(rawDx - bShift, -0.175f, 0.175f);
 
         _pawLeftX.target = dx;
         _pawLeftY.target = tyTarget;
         _pawLeftRot.target = calcAimDeg(g.shoulderLX, g.shoulderY, g.leftPawX, restTipY, pawTargetX, tipTargetY);
-        _bodyShiftX.target = ClampF(rawDx * 0.22f, -0.032f, 0.032f);
-        _bodyTilt.target = ClampF(rawDx * 18.0f, -2.4f, 2.4f);
+        _bodyShiftX.target = bShift;
+        _bodyTilt.target = ClampF(rawDx * 16.0f, -2.5f, 2.5f);
         if (pressVel > 0.0f) {
             _pawLeftPress.pos = (std::max)(_pawLeftPress.pos, 0.0f);
             _pawLeftPress.vel = pressVel;
@@ -890,15 +894,17 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
         _lastLeftTipY = tipTargetY;
     }
     if (targetRight) {
-        float pawTargetX = isSpace ? (kx + 0.055f) : (kx + FingerLateralBias(strike.finger, false) * 0.55f);
+        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, false) * 0.25f);
+        float pawTargetX = isSpace ? (kx + 0.045f) : (kx + latBias);
         float rawDx = pawTargetX - g.rightPawX;
-        float dx = ClampF(rawDx * 0.78f, -0.100f, 0.100f);
+        float bShift = ClampF(rawDx * 0.22f, -0.034f, 0.034f);
+        float dx = ClampF(rawDx - bShift, -0.175f, 0.175f);
 
         _pawRightX.target = dx;
         _pawRightY.target = tyTarget;
         _pawRightRot.target = calcAimDeg(g.shoulderRX, g.shoulderY, g.rightPawX, restTipY, pawTargetX, tipTargetY);
-        _bodyShiftX.target = ClampF(rawDx * 0.22f, -0.032f, 0.032f);
-        _bodyTilt.target = ClampF(rawDx * 18.0f, -2.4f, 2.4f);
+        _bodyShiftX.target = bShift;
+        _bodyTilt.target = ClampF(rawDx * 16.0f, -2.5f, 2.5f);
         if (pressVel > 0.0f) {
             _pawRightPress.pos = (std::max)(_pawRightPress.pos, 0.0f);
             _pawRightPress.vel = pressVel;
@@ -1375,7 +1381,7 @@ void PetRigAnimator::RenderTyping(
 
     // 1. Body layer with smooth mood crossfade + horizontal weight shift (defensive finiteness + angle clamps)
     float rotDegClamped = ClampF(std::isfinite(rotDeg) ? rotDeg : 0.0f, -22.0f, 22.0f);
-    float bodyShiftPx = ClampF(std::isfinite(_bodyShiftX.pos) ? _bodyShiftX.pos : 0.0f, -0.032f, 0.032f) * spriteSize;
+    float bodyShiftPx = ClampF(std::isfinite(_bodyShiftX.pos) ? _bodyShiftX.pos : 0.0f, -0.034f, 0.034f) * spriteSize;
     D2D1::Matrix3x2F bodyMat =
         D2D1::Matrix3x2F::Translation(-pivotX, -pivotY) *
         D2D1::Matrix3x2F::Scale(sx, sy) *

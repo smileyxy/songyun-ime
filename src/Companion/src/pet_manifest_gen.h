@@ -261,8 +261,8 @@ struct PetTypingRigGeom {
     float pawWristOffY, shoulderLX, shoulderRX, shoulderY;
 };
 
-inline constexpr PetTypingRigGeom kPetTypingGeom3a { 0.078f, 0.73f, 0.922f, 0.961f, 0.172f, 0.828f, 0.125f, 0.871f, 0.746f, 0.895f, 0.344f, 0.652f, 0.783f, 0.021f, -0.119f, 0.306f, 0.69f, 0.664f };
-inline constexpr PetTypingRigGeom kPetTypingGeom3b { 0.078f, 0.723f, 0.922f, 0.961f, 0.18f, 0.816f, 0.125f, 0.871f, 0.738f, 0.902f, 0.33f, 0.666f, 0.789f, 0.02f, -0.109f, 0.3f, 0.695f, 0.68f };
+inline constexpr PetTypingRigGeom kPetTypingGeom3a { 0.078f, 0.777f, 0.922f, 0.992f, 0.168f, 0.828f, 0.125f, 0.871f, 0.793f, 0.93f, 0.327f, 0.669f, 0.837f, 0.03f, -0.161f, 0.281f, 0.716f, 0.676f };
+inline constexpr PetTypingRigGeom kPetTypingGeom3b { 0.078f, 0.766f, 0.922f, 0.992f, 0.18f, 0.816f, 0.125f, 0.871f, 0.781f, 0.938f, 0.326f, 0.67f, 0.809f, 0.02f, -0.109f, 0.297f, 0.699f, 0.699f };
 
 struct PetMilkTeaRigGeom {
     float strawCenterX, strawBottomY, strawTopY, strawWidth, steamY;
