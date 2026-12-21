@@ -12,7 +12,7 @@
     "typingResetGapSec": 5.0,
     "poutNeglectSec": 180.0,
     "poutCooldownSec": 120.0,
-    "costumeCelebrateChancePct": 30
+    "costumeCelebrateChancePct": 10
   },
   "idleFreqs": [
     {
@@ -369,8 +369,8 @@
       "motionAmp": 13.0,
       "motionFreq": 6.0,
       "emitMagicStarburst": true,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": []
     },
@@ -390,8 +390,8 @@
       "motionAmp": 13.0,
       "motionFreq": 6.0,
       "emitMagicStarburst": true,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": []
     },
@@ -411,8 +411,8 @@
       "motionAmp": 13.0,
       "motionFreq": 6.0,
       "emitMagicStarburst": true,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": []
     },
@@ -432,8 +432,8 @@
       "motionAmp": 13.0,
       "motionFreq": 6.0,
       "emitMagicStarburst": true,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": []
     },
@@ -455,7 +455,7 @@
       "emitMagicStarburst": false,
       "inClickPool": true,
       "inAutoPool": true,
-      "inStrokePool": true,
+      "inStrokePool": false,
       "particles": [
         { "text": "♪", "normX": 0.76, "normY": 0.24, "vx": 8.0, "vy": -24.0, "life": 1.15, "colorRole": "accent" },
         { "text": "♫", "normX": 0.22, "normY": 0.26, "vx": -6.0, "vy": -22.0, "life": 1.15, "colorRole": "sky" }
@@ -502,7 +502,7 @@
       "emitMagicStarburst": false,
       "inClickPool": true,
       "inAutoPool": true,
-      "inStrokePool": true,
+      "inStrokePool": false,
       "particles": [
         { "text": "♥", "normX": 0.74, "normY": 0.24, "vx": 6.0, "vy": -22.0, "life": 1.10, "colorRole": "rose" },
         { "text": "✦", "normX": 0.26, "normY": 0.28, "vx": -6.0, "vy": -20.0, "life": 1.00, "colorRole": "gold" }
@@ -530,6 +530,31 @@
       "particles": [
         { "text": "✦", "normX": 0.76, "normY": 0.24, "vx": 10.0, "vy": -26.0, "life": 1.00, "colorRole": "accent" },
         { "text": "★", "normX": 0.24, "normY": 0.26, "vx": -10.0, "vy": -24.0, "life": 1.00, "colorRole": "gold" }
+      ]
+    },
+    {
+      "id": 20,
+      "key": "tickle",
+      "enumName": "Tickle",
+      "displayName": "怕痒大笑",
+      "menuLabel": "",
+      "category": "daily",
+      "frames": [ "daily/tickle.png" ],
+      "frameFps": 8,
+      "colorSync3a": "full",
+      "colorSync3b": "full",
+      "durationSec": 1.55,
+      "motionPreset": "tickle_squirm",
+      "motionAmp": 10.5,
+      "motionFreq": 7.0,
+      "emitMagicStarburst": false,
+      "inClickPool": false,
+      "inAutoPool": false,
+      "inStrokePool": false,
+      "particles": [
+        { "text": "哈哈", "normX": 0.76, "normY": 0.22, "vx": 8.0, "vy": -26.0, "life": 1.05, "colorRole": "gold" },
+        { "text": "嘻嘻", "normX": 0.24, "normY": 0.26, "vx": -8.0, "vy": -24.0, "life": 1.00, "colorRole": "rose" },
+        { "text": "♪", "normX": 0.52, "normY": 0.15, "vx": 2.0, "vy": -30.0, "life": 0.95, "colorRole": "accent" }
       ]
     }
   ],

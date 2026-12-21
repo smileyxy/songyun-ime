@@ -663,6 +663,8 @@ namespace RimeWeaselSuite
                 state.PetPosX = prev.PetPosX;
                 state.PetPosY = prev.PetPosY;
                 state.PetSyncSkinColor = prev.PetSyncSkinColor;
+                state.PetFestivalEggEnabled = prev.PetFestivalEggEnabled;
+                state.PetGestureHintShown = prev.PetGestureHintShown;
                 state.PetUpdateNotifyEnabled = prev.PetUpdateNotifyEnabled;
                 state.PendingSuiteUpdateVersion = "";
                 state.PendingWeaselUpdateVersion = "";
@@ -1039,7 +1041,7 @@ namespace RimeWeaselSuite
                 SystemIntegration.SetupStartMenuShortcuts(state);
                 SystemIntegration.RegisterCleanUninstall(state);
                 SystemIntegration.SetWeaselServerIfeoPriority(state.HighPriorityServer, log);
-                SystemIntegration.SetScheduledTask(
+                bool autoUpdTaskOk = SystemIntegration.SetScheduledTask(
                     SystemIntegration.TaskAutoUpdateName,
                     managerExe,
                     "--auto-update",
@@ -1050,6 +1052,10 @@ namespace RimeWeaselSuite
                     4,
                     state.AutoUpdateTime,
                     log);
+                if (state.AutoUpdateWeekly && !autoUpdTaskOk)
+                {
+                    log("注意：定时自动更新任务注册未完全生效，将在首次打开配置中心时自动补建。");
+                }
                 if (state.AutoSyncDaily && state.IsSyncConfigured())
                 {
                     SystemIntegration.SetScheduledTask(

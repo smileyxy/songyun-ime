@@ -506,6 +506,25 @@ namespace RimeWeaselSuite
             }
         }
 
+        private void ReloadCustomPhrasesFromDiskIfChanged()
+        {
+            long curTicks = 0L;
+            try
+            {
+                string fp = string.IsNullOrEmpty(_state.UserDataDir) ? "" : Path.Combine(_state.UserDataDir, "custom_phrase.txt");
+                if (!string.IsNullOrEmpty(fp) && File.Exists(fp))
+                {
+                    curTicks = File.GetLastWriteTimeUtc(fp).Ticks;
+                }
+            }
+            catch { }
+            if (_customPhraseDoc != null && _lastPhrasesWriteTicks >= 0L && curTicks == _lastPhrasesWriteTicks)
+            {
+                return;
+            }
+            ReloadCustomPhrasesFromDisk();
+        }
+
         private void ReloadCustomPhrasesFromDisk()
         {
             try
@@ -519,6 +538,14 @@ namespace RimeWeaselSuite
                     HeaderLines = CustomPhraseStore.CreateDefaultHeaderLines()
                 };
             }
+            try
+            {
+                string fp = string.IsNullOrEmpty(_state.UserDataDir) ? "" : Path.Combine(_state.UserDataDir, "custom_phrase.txt");
+                _lastPhrasesWriteTicks = (!string.IsNullOrEmpty(fp) && File.Exists(fp))
+                    ? File.GetLastWriteTimeUtc(fp).Ticks
+                    : 0L;
+            }
+            catch { }
             RefreshPhraseListAndConflicts();
             UpdatePhrasePreviewStrip();
         }

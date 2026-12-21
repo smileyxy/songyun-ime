@@ -381,6 +381,7 @@ function Map-MotionEnum([string]$s) {
         "pout_sink" { return "PoutSink" }
         "sip_bounce" { return "SipBounce" }
         "type_tap" { return "TypeTap" }
+        "tickle_squirm" { return "TickleSquirm" }
         default { return "None" }
     }
 }
@@ -432,7 +433,7 @@ $cpp = New-Object System.Text.StringBuilder
 [void]$cpp.AppendLine("enum class PetMotionPreset : int {")
 [void]$cpp.AppendLine("    None = 0, BounceHop = 1, MultiHop = 2, CuriousTilt = 3, SleepyNod = 4,")
 [void]$cpp.AppendLine("    WaveRock = 5, ShyWiggle = 6, CoolSlide = 7, SurprisedPop = 8, CostumeSpring = 9,")
-[void]$cpp.AppendLine("    SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13")
+[void]$cpp.AppendLine("    SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13, TickleSquirm = 14")
 [void]$cpp.AppendLine("};")
 [void]$cpp.AppendLine("")
 [void]$cpp.AppendLine("enum class PetParticleColorRole : int {")
@@ -680,7 +681,7 @@ $cs = New-Object System.Text.StringBuilder
 [void]$cs.AppendLine("    {")
 [void]$cs.AppendLine("        None = 0, BounceHop = 1, MultiHop = 2, CuriousTilt = 3, SleepyNod = 4,")
 [void]$cs.AppendLine("        WaveRock = 5, ShyWiggle = 6, CoolSlide = 7, SurprisedPop = 8, CostumeSpring = 9,")
-[void]$cs.AppendLine("        SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13")
+[void]$cs.AppendLine("        SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13, TickleSquirm = 14")
 [void]$cs.AppendLine("    }")
 [void]$cs.AppendLine("")
 [void]$cs.AppendLine("    public enum PetParticleColorRole")

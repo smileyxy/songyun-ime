@@ -473,6 +473,7 @@ CompanionState LoadCompanionState(const std::wstring& statePath, bool* outLoaded
     if (TryGetStringField(spans, "PetCostume", tmpW)) st.petCostume = SanitizePetCostume(tmpW);
     if (TryGetStringField(spans, "PetIdleFreq", tmpW)) st.petIdleFreq = SanitizePetIdleFreq(tmpW);
     TryGetBoolField(spans, "PetFestivalEggEnabled", st.petFestivalEggEnabled);
+    TryGetBoolField(spans, "PetGestureHintShown", st.petGestureHintShown);
     TryGetIntField(spans, "PetPosX", st.petPosX);
     TryGetIntField(spans, "PetPosY", st.petPosY);
     if (TryGetIntField(spans, "PetSizePx", st.petSizePx)) {
@@ -522,6 +523,7 @@ std::string PatchJsonObjectFieldsUtf8(const std::string& origUtf8, const Compani
         { "PetCostume", EncodeJsonString(SanitizePetCostume(state.petCostume)) },
         { "PetIdleFreq", EncodeJsonString(SanitizePetIdleFreq(state.petIdleFreq)) },
         { "PetFestivalEggEnabled", state.petFestivalEggEnabled ? "true" : "false" },
+        { "PetGestureHintShown", state.petGestureHintShown ? "true" : "false" },
         { "PetPosX", std::to_string(state.petPosX) },
         { "PetPosY", std::to_string(state.petPosY) },
         { "PetSizePx", std::to_string(SanitizePetSizePx(state.petSizePx)) },
@@ -979,6 +981,7 @@ bool RunStateStoreSelfTest() {
     st.petCostume = L"wizard";
     st.petIdleFreq = L"lively";
     st.petFestivalEggEnabled = false;
+    st.petGestureHintShown = true;
     st.petPosX = 1234;
     st.petPosY = 760;
     st.petSizePx = 132;
@@ -998,13 +1001,14 @@ bool RunStateStoreSelfTest() {
     if (!ScanTopLevelObject(patched, spans, o1, o2)) return false;
     std::wstring mW, sW, tW, cW, fW;
     int px = 0, py = 0;
-    bool dock = false, syncCol = true, autoS = true, festEgg = true;
+    bool dock = false, syncCol = true, autoS = true, festEgg = true, hintShown = false;
     std::vector<std::wstring> rec;
     if (!TryGetStringField(spans, "CompanionMode", mW) || mW != L"pet") return false;
     if (!TryGetStringField(spans, "PetSkin", sW) || sW != L"3b") return false;
     if (!TryGetStringField(spans, "PetCostume", cW) || cW != L"wizard") return false;
     if (!TryGetStringField(spans, "PetIdleFreq", fW) || fW != L"lively") return false;
     if (!TryGetBoolField(spans, "PetFestivalEggEnabled", festEgg) || festEgg) return false;
+    if (!TryGetBoolField(spans, "PetGestureHintShown", hintShown) || !hintShown) return false;
     if (!TryGetStringField(spans, "ThemePreset", tW) || tW != L"peach_blossom") return false;
     if (!TryGetIntField(spans, "PetPosX", px) || px != 1234) return false;
     if (!TryGetIntField(spans, "PetPosY", py) || py != 760) return false;
@@ -1029,6 +1033,7 @@ bool RunStateStoreSelfTest() {
     if (patched2.find("\"PetCostume\":\"auto\"") == std::string::npos) return false;
     if (patched2.find("\"PetIdleFreq\":\"normal\"") == std::string::npos) return false;
     if (patched2.find("\"PetFestivalEggEnabled\":true") == std::string::npos) return false;
+    if (patched2.find("\"PetGestureHintShown\":false") == std::string::npos) return false;
     if (SanitizePetCostume(L"REDHOOD") != L"redhood" || SanitizePetCostume(L"unknown") != L"auto") return false;
     if (SanitizePetIdleFreq(L"HYPER") != L"hyper" || SanitizePetIdleFreq(L"bad") != L"normal") return false;
     if (SanitizeThemePreset(L"invalid") != L"wechat" || SanitizeThemePreset(L"APPLE_GLASS") != L"apple_glass") return false;

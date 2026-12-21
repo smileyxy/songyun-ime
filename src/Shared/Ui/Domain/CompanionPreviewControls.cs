@@ -682,6 +682,17 @@ namespace RimeWeaselSuite
                     scaleY = 1f - 0.04f * taps * env;
                     scaleX = 1f + 0.035f * taps * env;
                 }
+                else if (spec.MotionPreset == PetMotionPreset.TickleSquirm)
+                {
+                    float env = (float)Math.Sin(u * Math.PI);
+                    float w = (float)Math.Sin(u * Math.PI * spec.MotionFreq);
+                    float hops = Math.Abs(w);
+                    rotDeg += spec.MotionAmp * w * env;
+                    offsetX = 4.2f * w * env;
+                    offsetY = -6.5f * hops * env;
+                    scaleX = 1f + 0.065f * hops * env;
+                    scaleY = 1f - 0.055f * hops * env;
+                }
                 else if (spec.MotionPreset == PetMotionPreset.CuriousTilt)
                 {
                     float env = (float)Math.Sin(u * Math.PI);

@@ -1496,13 +1496,13 @@ namespace RimeWeaselSuite
             {
                 if (mode == "pet" && skin == "3b")
                 {
-                    _lblCompanionTitle.Text = "拾光 · 手绘兜帽小狼（可点击弹出快捷面板）";
-                    _lblCompanionDesc.Text = "灵动手绘兜帽小狼可随输入法皮肤自动同步配色；空闲低频呼吸、全屏应用自动隐身，单击呼出特殊符号与简繁切换面板。";
+                    _lblCompanionTitle.Text = "拾光 · 手绘兜帽小狼（触摸互动 + 单击面板）";
+                    _lblCompanionDesc.Text = "灵动手绘兜帽小狼可随皮肤自动同步配色；支持移入、摸头、挠痒、转两圈等触摸互动，单击呼出快捷面板，双击打开配置中心。";
                 }
                 else if (mode == "pet")
                 {
-                    _lblCompanionTitle.Text = "白霜 · 温润白毛小狼（可点击弹出快捷面板）";
-                    _lblCompanionDesc.Text = "圆润可爱的白毛小狼陪伴桌面，可拖拽停靠或贴边半隐藏；单击直达特殊符号与简繁切换面板，双击直开配置中心。";
+                    _lblCompanionTitle.Text = "白霜 · 温润白毛小狼（触摸互动 + 单击面板）";
+                    _lblCompanionDesc.Text = "圆润可爱的白毛小狼陪伴桌面，支持移入、摸头、挠痒、转两圈等触摸互动；单击直达快捷面板，双击直开配置中心。";
                 }
                 else if (mode == "off")
                 {

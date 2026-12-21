@@ -177,18 +177,46 @@ int RunSelfTest() {
         return 1;
     }
 
-    // Verify 19-expression non-repeating shuffle bag visits all 19 expressions (frames 1..19) in 19 clicks
+    // Verify unified 15-expression non-repeating shuffle bag shared between hover/click & auto-idle
+    int dailyPoolCount = 0;
+    for (int k = 0; k < rime::kPetExprCount; ++k) {
+        if (rime::kPetExprTable[k].inClickPool) ++dailyPoolCount;
+        if (rime::kPetExprTable[k].inClickPool != rime::kPetExprTable[k].inAutoPool) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: click/auto pools must be unified\n");
+            return 1;
+        }
+    }
+    if (dailyPoolCount != 15) {
+        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: expected exactly 15 daily expressions in shared pool\n");
+        return 1;
+    }
     rime::PetMotionEngine bagTest;
     bool seenExpr[rime::kPetExprCount]{};
     rime::PetExpr prevClick = rime::PetExpr::Idle;
-    for (int c = 0; c < 19; ++c) {
+    for (int c = 0; c < dailyPoolCount; ++c) {
         rime::PetExpr e = bagTest.NextClickExpression();
-        if (e == rime::PetExpr::Idle || e == prevClick || seenExpr[static_cast<int>(e)]) {
-            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: click shuffle bag repeated or skipped expression\n");
+        if (e == rime::PetExpr::Idle || e == prevClick || seenExpr[static_cast<int>(e)] ||
+            !rime::GetPetExprSpec(e).inClickPool) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: shared shuffle bag repeated, skipped, or leaked excluded expr\n");
             return 1;
         }
         seenExpr[static_cast<int>(e)] = true;
         prevClick = e;
+    }
+    rime::PetMotionEngine interleaveBag;
+    rime::PetExpr prevInter = rime::PetExpr::Idle;
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        bool seenCycle[rime::kPetExprCount]{};
+        for (int c = 0; c < dailyPoolCount; ++c) {
+            rime::PetExpr e = ((c & 1) == 0) ? interleaveBag.NextClickExpression() : interleaveBag.NextAutoExpression();
+            if (e == rime::PetExpr::Idle || e == prevInter || seenCycle[static_cast<int>(e)] ||
+                !rime::GetPetExprSpec(e).inClickPool) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: interleaved shared bag repeated across hover/auto or cycle boundary\n");
+                return 1;
+            }
+            seenCycle[static_cast<int>(e)] = true;
+            prevInter = e;
+        }
     }
 
     // Verify auto-idle completeness (normal, festival, pinned costume), festival click completeness, and idle frequency bounds
@@ -229,7 +257,7 @@ int RunSelfTest() {
             }
         }
         for (int k = 1; k < rime::kPetExprCount; ++k) {
-            if (!seen[k]) return false;
+            if (rime::kPetExprTable[k].inAutoPool && !seen[k]) return false;
         }
         if (fest != rime::PetFestival::None && !sawFestRestAction) return false;
         if (restExpr != rime::PetExpr::Idle && !sawPinnedBurst) return false;
@@ -238,7 +266,7 @@ int RunSelfTest() {
     if (!verifyFullIdleCoverage(rime::PetExpr::Idle, rime::PetFestival::None) ||
         !verifyFullIdleCoverage(rime::PetExpr::Idle, rime::PetFestival::Christmas) ||
         !verifyFullIdleCoverage(rime::PetExpr::RedHood, rime::PetFestival::None)) {
-        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: full 19-expression auto-idle / festival coverage\n");
+        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: full 15-expression auto-idle / festival coverage\n");
         return 1;
     }
 
@@ -246,7 +274,7 @@ int RunSelfTest() {
     festClickEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::Christmas, testPal, false);
     bool seenFestClick[rime::kPetExprCount]{};
     bool sawFestClickRest = false;
-    for (int c = 0; c < 64; ++c) {
+    for (int c = 0; c < 120; ++c) {
         festClickEng.TriggerClickReaction(testPal);
         if (festClickEng.CurrentIsFestival()) sawFestClickRest = true;
         else seenFestClick[static_cast<int>(festClickEng.CurrentExpr())] = true;
@@ -256,8 +284,8 @@ int RunSelfTest() {
         return 1;
     }
     for (int k = 1; k < rime::kPetExprCount; ++k) {
-        if (!seenFestClick[k]) {
-            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: festival click skipped expression\n");
+        if (rime::kPetExprTable[k].inClickPool && !seenFestClick[k]) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: festival click skipped daily expression\n");
             return 1;
         }
     }
@@ -546,6 +574,140 @@ int RunSelfTest() {
         return 1;
     }
 
+    // Verify 4-gesture pools, touch zones, and swirl accumulator
+    {
+        rime::PetMotionEngine gEng;
+        gEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+        rime::PetExpr prevE = rime::PetExpr::Idle;
+        for (int i = 0; i < 12; ++i) {
+            gEng.TriggerHeadStrokeReaction(testPal);
+            rime::PetExpr cur = gEng.CurrentExpr();
+            bool valid = (cur == rime::PetExpr::Happy || cur == rime::PetExpr::Shy || cur == rime::PetExpr::Snuggle);
+            if (!valid || cur == prevE) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: head stroke pool or repeat check\n");
+                return 1;
+            }
+            prevE = cur;
+        }
+        for (int i = 0; i < 6; ++i) {
+            gEng.TriggerBellyTickleReaction(testPal);
+            if (gEng.CurrentExpr() != rime::PetExpr::Tickle || gEng.ParticleCount() == 0) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: belly tickle must trigger Tickle with laugh particles\n");
+                return 1;
+            }
+        }
+        prevE = rime::PetExpr::Idle;
+        bool seenCostumeCycle[4]{};
+        for (int i = 0; i < 4; ++i) {
+            gEng.TriggerCircleMagicReaction(testPal);
+            rime::PetExpr cur = gEng.CurrentExpr();
+            int ci = -1;
+            if (cur == rime::PetExpr::RedHood) ci = 0;
+            else if (cur == rime::PetExpr::Wizard) ci = 1;
+            else if (cur == rime::PetExpr::Detective) ci = 2;
+            else if (cur == rime::PetExpr::Astronaut) ci = 3;
+            if (ci < 0 || seenCostumeCycle[ci] || cur == prevE || gEng.ParticleCount() == 0) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: circle magic 4-costume cycle/starburst check\n");
+                return 1;
+            }
+            seenCostumeCycle[ci] = true;
+            prevE = cur;
+        }
+        for (int i = 0; i < 8; ++i) {
+            gEng.TriggerCircleMagicReaction(testPal);
+            rime::PetExpr cur = gEng.CurrentExpr();
+            bool valid = (cur == rime::PetExpr::RedHood || cur == rime::PetExpr::Wizard ||
+                          cur == rime::PetExpr::Detective || cur == rime::PetExpr::Astronaut);
+            if (!valid || cur == prevE || gEng.ParticleCount() == 0) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: circle magic pool/repeat check\n");
+                return 1;
+            }
+            prevE = cur;
+        }
+        rime::PetMotionEngine festCircle;
+        festCircle.SetRestState(rime::PetExpr::Idle, rime::PetFestival::Christmas, testPal, false);
+        bool sawFestMagic = false;
+        for (int i = 0; i < 6; ++i) {
+            festCircle.TriggerCircleMagicReaction(testPal);
+            if (festCircle.CurrentIsFestival() && festCircle.ParticleCount() > 0) sawFestMagic = true;
+        }
+        if (!sawFestMagic) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: festival circle magic celebration missing\n");
+            return 1;
+        }
+
+        if (rime::PetWindow::ClassifyTouchZone(20, 138) != rime::PetWindow::PetTouchZone::Outside ||
+            rime::PetWindow::ClassifyTouchZone(136, 138) != rime::PetWindow::PetTouchZone::Outside ||
+            rime::PetWindow::ClassifyTouchZone(60, 138) != rime::PetWindow::PetTouchZone::Head ||
+            rime::PetWindow::ClassifyTouchZone(112, 138) != rime::PetWindow::PetTouchZone::Belly) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: touch zone classification\n");
+            return 1;
+        }
+
+        float accumOne = 0.0f;
+        bool firedOne = false;
+        for (int k = 1; k <= 13; ++k) {
+            float prevA = (k - 1) * 0.5f;
+            float curA = k * 0.5f;
+            if (rime::PetWindow::StepCircleSwirlAccum(prevA, curA, k > 1, 24.0f, 10.0f, 30u, accumOne)) {
+                firedOne = true;
+                break;
+            }
+        }
+        float accum = 0.0f;
+        bool firedCw = false;
+        for (int k = 1; k <= 25; ++k) {
+            float prevA = (k - 1) * 0.5f;
+            float curA = k * 0.5f;
+            if (rime::PetWindow::StepCircleSwirlAccum(prevA, curA, k > 1, 24.0f, 10.0f, 30u, accum)) {
+                firedCw = true;
+                break;
+            }
+        }
+        float accumCcw = 0.0f;
+        bool firedCcw = false;
+        for (int k = 1; k <= 25; ++k) {
+            float prevA = -(k - 1) * 0.5f;
+            float curA = -k * 0.5f;
+            if (rime::PetWindow::StepCircleSwirlAccum(prevA, curA, k > 1, 24.0f, 10.0f, 30u, accumCcw)) {
+                firedCcw = true;
+                break;
+            }
+        }
+        float accumSmall = 0.0f;
+        bool firedSmall = rime::PetWindow::StepCircleSwirlAccum(0.0f, 1.0f, true, 5.0f, 10.0f, 30u, accumSmall);
+        float accumKeep = 2.0f;
+        rime::PetWindow::StepCircleSwirlAccum(0.0f, 0.5f, true, 24.0f, 10.0f, 600u, accumKeep);
+        float accumGap = 2.0f;
+        rime::PetWindow::StepCircleSwirlAccum(0.0f, 1.0f, true, 24.0f, 10.0f, 720u, accumGap);
+        float accumRev = 3.0f;
+        rime::PetWindow::StepCircleSwirlAccum(1.0f, 0.2f, true, 24.0f, 10.0f, 30u, accumRev);
+        if (firedOne || !firedCw || !firedCcw || firedSmall || accumKeep <= 2.0f || accumGap != 0.0f || accumRev > 0.0f) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: 2-circle swirl accumulator\n");
+            return 1;
+        }
+        if (!rime::PetWindow::ShouldResetHoverVisitAfterLeave(0u, 500u) ||
+            rime::PetWindow::ShouldResetHoverVisitAfterLeave(1000u, 1500u) ||
+            !rime::PetWindow::ShouldResetHoverVisitAfterLeave(1000u, 1950u) ||
+            !rime::PetWindow::ShouldResetHoverVisitAfterLeave(0xFFFFFE00u, 0x00000200u) ||
+            rime::PetWindow::IsGestureInProgressForHover(0, 0, 0.0f) ||
+            rime::PetWindow::IsGestureInProgressForHover(1, 0, 0.5f) ||
+            rime::PetWindow::IsGestureInProgressForHover(0, 1, 1.2f) ||
+            !rime::PetWindow::IsGestureInProgressForHover(2, 0, 0.0f) ||
+            !rime::PetWindow::IsGestureInProgressForHover(0, 2, 0.0f) ||
+            !rime::PetWindow::IsGestureInProgressForHover(0, 0, -2.0f)) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: hover leave debounce / gesture progress guard\n");
+            return 1;
+        }
+        rime::PetMotionEngine chargeEng;
+        chargeEng.SetAuditSwirlCharge(0.68f, 1.2f, true);
+        chargeEng.EmitSwirlOneCirclePulse(testPal);
+        if (!chargeEng.IsBurstActive() || chargeEng.SwirlChargeVisual() <= 0.5f || chargeEng.ParticleCount() < 5u) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: swirl magic charge visual/pulse check\n");
+            return 1;
+        }
+    }
+
     ID2D1Factory* d2d = nullptr;
     IDWriteFactory* dwrite = nullptr;
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)) ||
@@ -566,6 +728,9 @@ int RunSelfTest() {
     std::wstring tmpCostume = std::wstring(tmpDir) + L"rime_companion_selftest_redhood.png";
     std::wstring tmpJumpWiz = std::wstring(tmpDir) + L"rime_companion_selftest_jump_wiz.png";
     std::wstring tmpJumpFest = std::wstring(tmpDir) + L"rime_companion_selftest_jump_fest.png";
+    std::wstring tmpHintBubble = std::wstring(tmpDir) + L"rime_companion_selftest_hint.png";
+    std::wstring tmpCursors = std::wstring(tmpDir) + L"rime_companion_selftest_cursors.png";
+    std::wstring tmpSwirlCharge = std::wstring(tmpDir) + L"rime_companion_selftest_swirl.png";
 
     rime::CompanionState sample;
     sample.companionMode = L"tray";
@@ -585,6 +750,10 @@ int RunSelfTest() {
     bool okCostume = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true, tmpCostume, rime::PetExpr::RedHood, rime::PetFestival::None) && FileHasBytes(tmpCostume);
     bool okJumpWiz = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, false, tmpJumpWiz, rime::PetExpr::Wizard, rime::PetFestival::None, true) && FileHasBytes(tmpJumpWiz);
     bool okJumpFest = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, tmpJumpFest, rime::PetExpr::Idle, rime::PetFestival::Christmas, true) && FileHasBytes(tmpJumpFest);
+    bool okHintBubble = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, tmpHintBubble, rime::PetExpr::Wave, rime::PetFestival::None, false, false, true, 96, L"摸头·挠痒·转两圈") && FileHasBytes(tmpHintBubble);
+    bool okCursors = rime::PetWindow::RunCursorSelfTest(d2d) &&
+        rime::PetWindow::RenderCursorAuditPng(d2d, 96u, tmpCursors) && FileHasBytes(tmpCursors);
+    bool okSwirlCharge = rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, true, tmpSwirlCharge, rime::PetExpr::Idle, rime::PetFestival::None, false, false, false, 96, nullptr, 0.68f) && FileHasBytes(tmpSwirlCharge);
 
     DeleteFileW(tmpPop.c_str());
     DeleteFileW(tmpPopUpd.c_str());
@@ -594,12 +763,15 @@ int RunSelfTest() {
     DeleteFileW(tmpCostume.c_str());
     DeleteFileW(tmpJumpWiz.c_str());
     DeleteFileW(tmpJumpFest.c_str());
+    DeleteFileW(tmpHintBubble.c_str());
+    DeleteFileW(tmpCursors.c_str());
+    DeleteFileW(tmpSwirlCharge.c_str());
 
     dwrite->Release();
     d2d->Release();
 
-    if (!okPop || !okPopUpd || !okPet || !okPetUpd || !okFest || !okCostume || !okJumpWiz || !okJumpFest) {
-        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: headless D2D render or top jump clipping\n");
+    if (!okPop || !okPopUpd || !okPet || !okPetUpd || !okFest || !okCostume || !okJumpWiz || !okJumpFest || !okHintBubble || !okCursors || !okSwirlCharge) {
+        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: headless D2D render, cursor audit or top jump clipping\n");
         return 1;
     }
 
@@ -640,6 +812,8 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
     std::wstring p6 = outDir + L"\\companion_pet_songqing_redhood.png";
     std::wstring p7 = outDir + L"\\companion_pet_update.png";
     std::wstring p8 = outDir + L"\\companion_popover_update.png";
+    std::wstring p9 = outDir + L"\\companion_cursors_audit.png";
+    std::wstring p10 = outDir + L"\\companion_pet_swirl_charge.png";
 
     rime::CompanionState stUpd = st;
     stUpd.pendingSuiteUpdateVersion = L"1.4.0";
@@ -653,6 +827,8 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
     ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3b", L"peach_blossom", true, true,  p6, rime::PetExpr::RedHood, rime::PetFestival::None, false, false, false, dpi) && FileHasBytes(p6);
     ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, p7, rime::PetExpr::Wave, rime::PetFestival::None, false, true, true, dpi) && FileHasBytes(p7);
     ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, stUpd, false, p8, dpi) && FileHasBytes(p8);
+    ok &= rime::PetWindow::RenderCursorAuditPng(d2d, dpi, p9) && FileHasBytes(p9);
+    ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, true, p10, rime::PetExpr::Idle, rime::PetFestival::None, false, false, false, dpi, nullptr, 0.68f) && FileHasBytes(p10);
 
     dwrite->Release();
     d2d->Release();

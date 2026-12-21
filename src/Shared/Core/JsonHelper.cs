@@ -334,6 +334,7 @@ namespace RimeWeaselSuite
         {
             if (target == null || disk == null) return;
             target.RecentSymbols = InstalledState.NormalizeRecentSymbols(disk.RecentSymbols);
+            if (disk.PetGestureHintShown) target.PetGestureHintShown = true;
             if (preservePetPosition)
             {
                 target.PetPosX = disk.PetPosX;
@@ -346,6 +347,7 @@ namespace RimeWeaselSuite
                 target.PetCostume = InstalledState.SanitizePetCostume(disk.PetCostume);
                 target.PetIdleFreq = InstalledState.SanitizePetIdleFreq(disk.PetIdleFreq);
                 target.PetFestivalEggEnabled = disk.PetFestivalEggEnabled;
+                if (disk.PetGestureHintShown) target.PetGestureHintShown = true;
                 target.PetUpdateNotifyEnabled = disk.PetUpdateNotifyEnabled;
                 target.DismissedSuiteUpdateVersion = disk.DismissedSuiteUpdateVersion ?? "";
                 target.DismissedWeaselUpdateVersion = disk.DismissedWeaselUpdateVersion ?? "";

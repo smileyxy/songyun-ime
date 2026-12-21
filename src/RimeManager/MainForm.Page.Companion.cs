@@ -86,6 +86,53 @@ namespace RimeWeaselSuite
                 page.Controls.Add(card);
             }
 
+            _pnlPetGestureStrip = new Panel
+            {
+                BackColor = Color.Transparent,
+                Visible = true
+            };
+            _pnlPetGestureStrip.Paint += delegate(object sender, PaintEventArgs pe)
+            {
+                if (_pnlPetGestureStrip == null || !_pnlPetGestureStrip.Visible) return;
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                float sc = UiDraw.GetControlScale(_pnlPetGestureStrip);
+                ThemePalette pal = _palette ?? ThemePalette.Light;
+                RectangleF bar = new RectangleF(0.5f, 0.5f, Math.Max(12f, _pnlPetGestureStrip.Width - 1.5f), Math.Max(12f, _pnlPetGestureStrip.Height - 1.5f));
+                Color border = Color.FromArgb(pal.IsDark ? 92 : 68, pal.Accent);
+                using (var path = UiDraw.CreateRoundedRect(bar, Math.Min(bar.Height * 0.5f, 8f * sc)))
+                using (var br = new SolidBrush(pal.AccentSoft))
+                using (var pen = new Pen(border, 1f))
+                {
+                    g.FillPath(br, path);
+                    g.DrawPath(pen, path);
+                }
+
+                float dotSz = 6f * sc;
+                float dotX = 11f * sc;
+                int padXText = (int)Math.Round(dotX + dotSz + 7f * sc);
+                int availW = Math.Max(20, _pnlPetGestureStrip.Width - padXText - (int)Math.Round(10f * sc));
+                string guideTxt = "触摸互动：移入随机 · 头部摸头杀 · 肚皮挠痒痒 · 转两圈变身 ｜ 单击快捷面板 · 双击配置 · 拖拽移动";
+                Font baseFnt = _lblCompPopSub != null ? _lblCompPopSub.Font : _pnlPetGestureStrip.Font;
+                int singleH = UiDraw.MeasureTextForControl(_pnlPetGestureStrip, guideTxt, baseFnt, new Size(4000, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
+                int multiW = UiDraw.MeasureTextForControl(_pnlPetGestureStrip, guideTxt, baseFnt, new Size(4000, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                bool isSingle = (multiW <= availW + 1);
+                float dotY = isSingle ? ((_pnlPetGestureStrip.Height - dotSz) * 0.5f) : ((float)Math.Round(6f * sc) + Math.Max(0f, (singleH - dotSz) * 0.5f));
+                using (var dotBr = new SolidBrush(pal.Accent))
+                {
+                    g.FillEllipse(dotBr, dotX, dotY, dotSz, dotSz);
+                }
+                Rectangle txtRc = isSingle
+                    ? new Rectangle(padXText, 0, availW, _pnlPetGestureStrip.Height)
+                    : new Rectangle(padXText, (int)Math.Round(5f * sc), availW, Math.Max(12, _pnlPetGestureStrip.Height - (int)Math.Round(10f * sc)));
+                TextFormatFlags tff = isSingle
+                    ? (TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding)
+                    : (TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, guideTxt, baseFnt, txtRc, pal.AccentInk, tff);
+            };
+            page.Controls.Add(_pnlPetGestureStrip);
+
             _cardCompanionList = new ModernCard
             {
                 HeaderTitle = "",
@@ -103,7 +150,7 @@ namespace RimeWeaselSuite
             };
             _lblCompPopSub = new Label
             {
-                Text = "点击托盘图标、桌面小狼或按 Ctrl+Alt+R 呼出，输入过程不抢窗口焦点",
+                Text = "点击托盘图标、单击桌面小狼或按 Ctrl+Alt+R 呼出，输入过程不抢窗口焦点",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,
@@ -336,7 +383,7 @@ namespace RimeWeaselSuite
             };
             _lblPetCostumeSub = new Label
             {
-                Text = "默认点击桌宠随机触发 20 款日常/奇装互动，也可在此常驻任意变身",
+                Text = "移入桌宠轮换 15 款日常表情，绕身转两圈魔法变身，也可在此常驻",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,
@@ -378,7 +425,7 @@ namespace RimeWeaselSuite
             };
             _lblPetIdleFreqSub = new Label
             {
-                Text = "空闲自动轮换 20 款互动，中文打字时自动触发应援与歇气彩蛋",
+                Text = "空闲自动轮换 21 款互动，中文打字时自动触发应援与歇气彩蛋",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,

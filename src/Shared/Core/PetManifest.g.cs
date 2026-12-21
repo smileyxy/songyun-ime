@@ -15,7 +15,7 @@ namespace RimeWeaselSuite
     {
         None = 0, BounceHop = 1, MultiHop = 2, CuriousTilt = 3, SleepyNod = 4,
         WaveRock = 5, ShyWiggle = 6, CoolSlide = 7, SurprisedPop = 8, CostumeSpring = 9,
-        SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13
+        SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13, TickleSquirm = 14
     }
 
     public enum PetParticleColorRole
@@ -44,7 +44,8 @@ namespace RimeWeaselSuite
         Music = 16,
         Pout = 17,
         MilkTea = 18,
-        Typing = 19
+        Typing = 19,
+        Tickle = 20
     }
 
     public sealed class PetParticleSpec
@@ -143,8 +144,8 @@ namespace RimeWeaselSuite
     {
         public const int SchemaVersion = 1;
         public const int FrameSizePx = 256;
-        public const int ExpressionCount = 20;
-        public const int StripFrameCount = 20;
+        public const int ExpressionCount = 21;
+        public const int StripFrameCount = 21;
         public const int FestivalCount = 12;
         public const float FadeDurationSec = 0.15f;
 
@@ -162,24 +163,25 @@ namespace RimeWeaselSuite
             new PetExpressionMeta(PetExpression.Surprised, "surprised", "惊讶", false, 9, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.2f, PetMotionPreset.SurprisedPop, 11.0f, 2.5f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("!", 0.76f, 0.2f, 4.0f, -26.0f, 0.95f, PetParticleColorRole.Gold) }),
             new PetExpressionMeta(PetExpression.Cheer, "cheer", "加油", false, 10, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.5f, PetMotionPreset.MultiHop, 16.0f, 6.5f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("♥", 0.24f, 0.24f, -10.0f, -28.0f, 1.1f, PetParticleColorRole.Rose), new PetParticleSpec("★", 0.76f, 0.22f, 10.0f, -30.0f, 1.1f, PetParticleColorRole.Gold), new PetParticleSpec("✦", 0.5f, 0.16f, 0.0f, -32.0f, 1.05f, PetParticleColorRole.Accent) }),
             new PetExpressionMeta(PetExpression.Snuggle, "snuggle", "贴贴", false, 11, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.65f, PetMotionPreset.ShyWiggle, 0.055f, 3.5f, false, true, true, true, new PetParticleSpec[] { new PetParticleSpec("♥", 0.72f, 0.25f, 6.0f, -20.0f, 1.15f, PetParticleColorRole.Rose), new PetParticleSpec("~", 0.26f, 0.28f, -6.0f, -18.0f, 1.0f, PetParticleColorRole.Accent) }),
-            new PetExpressionMeta(PetExpression.RedHood, "redhood", "变身小红帽", true, 12, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, true, true, false, new PetParticleSpec[0]),
-            new PetExpressionMeta(PetExpression.Wizard, "wizard", "小魔法师", true, 13, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, true, true, false, new PetParticleSpec[0]),
-            new PetExpressionMeta(PetExpression.Detective, "detective", "大侦探小狼", true, 14, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, true, true, false, new PetParticleSpec[0]),
-            new PetExpressionMeta(PetExpression.Astronaut, "astronaut", "太空宇航员", true, 15, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, true, true, false, new PetParticleSpec[0]),
-            new PetExpressionMeta(PetExpression.Music, "music", "听歌", false, 16, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.75f, PetMotionPreset.SwayBeat, 8.0f, 3.5f, false, true, true, true, new PetParticleSpec[] { new PetParticleSpec("♪", 0.76f, 0.24f, 8.0f, -24.0f, 1.15f, PetParticleColorRole.Accent), new PetParticleSpec("♫", 0.22f, 0.26f, -6.0f, -22.0f, 1.15f, PetParticleColorRole.Sky) }),
+            new PetExpressionMeta(PetExpression.RedHood, "redhood", "变身小红帽", true, 12, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, false, false, false, new PetParticleSpec[0]),
+            new PetExpressionMeta(PetExpression.Wizard, "wizard", "小魔法师", true, 13, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, false, false, false, new PetParticleSpec[0]),
+            new PetExpressionMeta(PetExpression.Detective, "detective", "大侦探小狼", true, 14, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, false, false, false, new PetParticleSpec[0]),
+            new PetExpressionMeta(PetExpression.Astronaut, "astronaut", "太空宇航员", true, 15, 1, 8, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.None, 1.85f, PetMotionPreset.CostumeSpring, 13.0f, 6.0f, true, false, false, false, new PetParticleSpec[0]),
+            new PetExpressionMeta(PetExpression.Music, "music", "听歌", false, 16, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.75f, PetMotionPreset.SwayBeat, 8.0f, 3.5f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("♪", 0.76f, 0.24f, 8.0f, -24.0f, 1.15f, PetParticleColorRole.Accent), new PetParticleSpec("♫", 0.22f, 0.26f, -6.0f, -22.0f, 1.15f, PetParticleColorRole.Sky) }),
             new PetExpressionMeta(PetExpression.Pout, "pout", "委屈", false, 17, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.65f, PetMotionPreset.PoutSink, 3.0f, 5.5f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("...", 0.74f, 0.24f, 4.0f, -16.0f, 1.1f, PetParticleColorRole.Sky) }),
-            new PetExpressionMeta(PetExpression.MilkTea, "milktea", "喝奶茶", false, 18, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.7f, PetMotionPreset.SipBounce, 5.5f, 4.5f, false, true, true, true, new PetParticleSpec[] { new PetParticleSpec("♥", 0.74f, 0.24f, 6.0f, -22.0f, 1.1f, PetParticleColorRole.Rose), new PetParticleSpec("✦", 0.26f, 0.28f, -6.0f, -20.0f, 1.0f, PetParticleColorRole.Gold) }),
-            new PetExpressionMeta(PetExpression.Typing, "typing", "敲键盘", false, 19, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.55f, PetMotionPreset.TypeTap, 4.5f, 6.0f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("✦", 0.76f, 0.24f, 10.0f, -26.0f, 1.0f, PetParticleColorRole.Accent), new PetParticleSpec("★", 0.24f, 0.26f, -10.0f, -24.0f, 1.0f, PetParticleColorRole.Gold) })
+            new PetExpressionMeta(PetExpression.MilkTea, "milktea", "喝奶茶", false, 18, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.7f, PetMotionPreset.SipBounce, 5.5f, 4.5f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("♥", 0.74f, 0.24f, 6.0f, -22.0f, 1.1f, PetParticleColorRole.Rose), new PetParticleSpec("✦", 0.26f, 0.28f, -6.0f, -20.0f, 1.0f, PetParticleColorRole.Gold) }),
+            new PetExpressionMeta(PetExpression.Typing, "typing", "敲键盘", false, 19, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.55f, PetMotionPreset.TypeTap, 4.5f, 6.0f, false, true, true, false, new PetParticleSpec[] { new PetParticleSpec("✦", 0.76f, 0.24f, 10.0f, -26.0f, 1.0f, PetParticleColorRole.Accent), new PetParticleSpec("★", 0.24f, 0.26f, -10.0f, -24.0f, 1.0f, PetParticleColorRole.Gold) }),
+            new PetExpressionMeta(PetExpression.Tickle, "tickle", "怕痒大笑", false, 20, 1, 8, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, 1.55f, PetMotionPreset.TickleSquirm, 10.5f, 7.0f, false, false, false, false, new PetParticleSpec[] { new PetParticleSpec("哈哈", 0.76f, 0.22f, 8.0f, -26.0f, 1.05f, PetParticleColorRole.Gold), new PetParticleSpec("嘻嘻", 0.24f, 0.26f, -8.0f, -24.0f, 1.0f, PetParticleColorRole.Rose), new PetParticleSpec("♪", 0.52f, 0.15f, 2.0f, -30.0f, 0.95f, PetParticleColorRole.Accent) })
         };
 
         public static readonly PetColorSyncPolicy[] StripFrameSync3a = new PetColorSyncPolicy[]
         {
-            PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full
+            PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.HeadOnly, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full
         };
 
         public static readonly PetColorSyncPolicy[] StripFrameSync3b = new PetColorSyncPolicy[]
         {
-            PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full
+            PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.None, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full, PetColorSyncPolicy.Full
         };
 
         public static readonly string[] CostumeKeys = new string[]

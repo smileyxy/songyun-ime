@@ -34,12 +34,12 @@ COLORREF ResolveParticleColor(PetParticleColorRole role, const ThemeColors& pal)
     }
 }
 
-void RefillExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, bool autoPool, uint32_t& rng) {
+void RefillSharedExprBag(std::vector<PetExpr>& bag, PetExpr avoidExprA, PetExpr avoidExprB, uint32_t& rng) {
     bag.clear();
     bag.reserve(kPetExprCount);
     for (int i = 0; i < kPetExprCount; ++i) {
         const PetExprSpec& s = kPetExprTable[i];
-        if (autoPool ? s.inAutoPool : s.inClickPool) {
+        if (s.inClickPool || s.inAutoPool) {
             bag.push_back(s.id);
         }
     }
@@ -51,29 +51,30 @@ void RefillExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, bool autoPool, 
         size_t j = static_cast<size_t>(NextRand(rng)) % (i + 1);
         std::swap(bag[i], bag[j]);
     }
-    if (bag.back() == avoidBack && bag.size() > 1) {
-        std::swap(bag.back(), bag.front());
-    }
-}
-
-PetExpr PopFromExprBag(std::vector<PetExpr>& bag, PetExpr avoidBack, PetExpr excludeExpr, bool autoPool, uint32_t& rng) {
-    if (bag.empty()) {
-        RefillExprBag(bag, avoidBack, autoPool, rng);
-    }
-    if (excludeExpr != PetExpr::Idle && bag.back() == excludeExpr) {
-        if (bag.size() > 1) {
-            std::swap(bag.back(), bag.front());
-        } else {
-            bag.pop_back();
-            RefillExprBag(bag, avoidBack, autoPool, rng);
-            if (bag.back() == excludeExpr && bag.size() > 1) {
-                std::swap(bag.back(), bag.front());
+    if (bag.size() > 1 && (bag.back() == avoidExprA || (avoidExprB != PetExpr::Idle && bag.back() == avoidExprB))) {
+        for (size_t k = 0; k + 1 < bag.size(); ++k) {
+            if (bag[k] != avoidExprA && (avoidExprB == PetExpr::Idle || bag[k] != avoidExprB)) {
+                std::swap(bag.back(), bag[k]);
+                break;
             }
         }
     }
-    PetExpr next = bag.back();
-    bag.pop_back();
-    return next;
+}
+
+void RefillCostumeBag(std::vector<PetExpr>& bag, PetExpr avoidExprA, PetExpr avoidExprB, uint32_t& rng) {
+    bag.assign({ PetExpr::RedHood, PetExpr::Wizard, PetExpr::Detective, PetExpr::Astronaut });
+    for (size_t i = bag.size() - 1; i > 0; --i) {
+        size_t j = static_cast<size_t>(NextRand(rng)) % (i + 1);
+        std::swap(bag[i], bag[j]);
+    }
+    if (bag.size() > 1 && (bag.back() == avoidExprA || bag.back() == avoidExprB)) {
+        for (size_t k = 0; k + 1 < bag.size(); ++k) {
+            if (bag[k] != avoidExprA && bag[k] != avoidExprB) {
+                std::swap(bag.back(), bag[k]);
+                break;
+            }
+        }
+    }
 }
 
 } // namespace
@@ -96,12 +97,53 @@ bool PetMotionEngine::IsBurstActive() const {
     if (_fadeElapsed < kFadeDuration) return true;
     if (_hasAction) return true;
     if (std::fabs(_tiltDeg) > 0.2f || std::fabs(_targetTiltDeg) > 0.2f) return true;
+    if (_petSquish > 0.004f || _targetPetSquish > 0.004f) return true;
+    if (_swirlVisAlpha > 0.01f || _swirlPulseActive) return true;
     if (!_particles.empty()) return true;
     return false;
 }
 
 void PetMotionEngine::SetDragTilt(float velocityX) {
     _targetTiltDeg = std::max(-14.0f, std::min(14.0f, velocityX * 0.65f));
+}
+
+void PetMotionEngine::SetHoverTilt(float deg) {
+    _targetTiltDeg = std::max(-7.5f, std::min(7.5f, deg));
+}
+
+void PetMotionEngine::SetPetSquish(float amount) {
+    _targetPetSquish = std::max(0.0f, std::min(0.07f, amount));
+}
+
+void PetMotionEngine::EmitSwirlHintSparkle(const ThemeColors& pal) {
+    AddParticle(L"✦", 0.26f, 0.28f, -12.0f, -18.0f, 0.65f, pal.accent);
+    AddParticle(L"✧", 0.74f, 0.26f, 12.0f, -18.0f, 0.65f, RGB(245, 158, 11));
+}
+
+void PetMotionEngine::SetSwirlCharge(float targetProgress, float orbitAngleRad) {
+    _swirlTargetProgress = std::max(0.0f, std::min(1.0f, targetProgress));
+    if (_swirlTargetProgress > 0.01f) {
+        _swirlOrbitAngle = orbitAngleRad;
+    }
+}
+
+void PetMotionEngine::EmitSwirlOneCirclePulse(const ThemeColors& pal) {
+    _swirlPulseActive = true;
+    _swirlPulseElapsed = 0.0f;
+    AddParticle(L"✦", 0.22f, 0.24f, -14.0f, -20.0f, 0.95f, RGB(245, 168, 24));
+    AddParticle(L"★", 0.50f, 0.16f, 0.0f, -28.0f, 0.95f, RGB(245, 158, 11));
+    AddParticle(L"✧", 0.78f, 0.24f, 14.0f, -20.0f, 0.95f, pal.accent);
+    AddParticle(L"✦", 0.26f, 0.42f, -16.0f, -10.0f, 0.90f, pal.accent);
+    AddParticle(L"★", 0.74f, 0.40f, 16.0f, -12.0f, 0.90f, RGB(245, 168, 24));
+}
+
+void PetMotionEngine::SetAuditSwirlCharge(float progress, float orbitAngleRad, bool pulseActive) {
+    _swirlTargetProgress = std::max(0.0f, std::min(1.0f, progress));
+    _swirlProgress = _swirlTargetProgress;
+    _swirlVisAlpha = (_swirlTargetProgress > 0.01f) ? 1.0f : 0.0f;
+    _swirlOrbitAngle = orbitAngleRad;
+    _swirlPulseActive = pulseActive;
+    _swirlPulseElapsed = pulseActive ? 0.14f : 0.0f;
 }
 
 float PetMotionEngine::RollNextIdleWait() {
@@ -216,6 +258,9 @@ void PetMotionEngine::TriggerAction(PetExpr expr, const ThemeColors& pal, bool e
     }
 
     const PetExprSpec& spec = GetPetExprSpec(expr);
+    if (spec.inClickPool || spec.inAutoPool) {
+        MarkExprShown(spec.id);
+    }
     _hasAction = true;
     _actionExpr = spec.id;
     _actionElapsed = 0.0f;
@@ -240,7 +285,7 @@ void PetMotionEngine::TriggerClickReaction(const ThemeColors& pal) {
     ++_clickSeq;
     if (_restExpr != PetExpr::Idle || _activeFestival != PetFestival::None) {
         bool targetFest = IsRestingInFestival();
-        if ((_clickSeq % 3u) == 1u) {
+        if ((_clickSeq % 10u) == 1u) {
             _idleSinceAction = 0.0f;
             if (_curExpr != _restExpr || _curIsFestival != targetFest) {
                 _prevExpr = _curExpr;
@@ -256,7 +301,7 @@ void PetMotionEngine::TriggerClickReaction(const ThemeColors& pal) {
             if (targetFest) EmitFestivalParticles();
             else EmitMagicStarburst(pal);
         } else {
-            PetExpr e = PopFromExprBag(_clickBag, _curExpr, _restExpr, false, _rngState);
+            PetExpr e = PopSharedRandomExpr(_restExpr);
             TriggerAction(e, pal, true);
         }
         return;
@@ -265,12 +310,117 @@ void PetMotionEngine::TriggerClickReaction(const ThemeColors& pal) {
     TriggerAction(NextClickExpression(), pal, true);
 }
 
+void PetMotionEngine::TriggerHoverReaction(const ThemeColors& pal) {
+    TriggerClickReaction(pal);
+}
+
+void PetMotionEngine::TriggerHeadStrokeReaction(const ThemeColors& pal) {
+    NoteDirectUserInteraction();
+    _isTypingCompanionActive = false;
+    _typingCompanionElapsed = 0.0f;
+    PetExpr pick = NextStrokeExpression();
+    TriggerAction(pick, pal, true);
+    if (pick == PetExpr::Happy) {
+        AddParticle(L"♥", 0.50f, 0.22f, 3.0f, -24.0f, 1.05f, pal.isDark ? RGB(238, 128, 152) : RGB(217, 93, 122));
+    }
+}
+
+void PetMotionEngine::TriggerBellyTickleReaction(const ThemeColors& pal) {
+    NoteDirectUserInteraction();
+    _isTypingCompanionActive = false;
+    _typingCompanionElapsed = 0.0f;
+    ++_tickleSeq;
+    TriggerAction(PetExpr::Tickle, pal, true);
+    const wchar_t* extra = ((_tickleSeq % 2u) == 0u) ? L"嘻嘻~" : L"哈哈!";
+    AddParticle(extra, 0.50f, 0.14f, ((_tickleSeq % 2u) == 0u) ? -5.0f : 5.0f, -26.0f, 0.95f, RGB(245, 158, 11));
+}
+
+void PetMotionEngine::TriggerCircleMagicReaction(const ThemeColors& pal) {
+    NoteDirectUserInteraction();
+    _isTypingCompanionActive = false;
+    _typingCompanionElapsed = 0.0f;
+    ++_circleSeq;
+    if (IsRestingInFestival() && (_circleSeq % 3u) == 0u) {
+        _idleSinceAction = 0.0f;
+        if (_curExpr != _restExpr || !_curIsFestival) {
+            _prevExpr = _curExpr;
+            _prevIsFestival = _curIsFestival;
+            _curExpr = _restExpr;
+            _curIsFestival = true;
+            _fadeElapsed = 0.0f;
+        }
+        _hasAction = true;
+        _actionExpr = PetExpr::Cheer;
+        _actionElapsed = 0.0f;
+        _actionDuration = 1.45f;
+        EmitMagicStarburst(pal);
+        EmitFestivalParticles();
+        return;
+    }
+
+    if (_costumeBag.empty()) {
+        RefillCostumeBag(_costumeBag, _curExpr, _lastCircleCostume, _rngState);
+    }
+    if (_costumeBag.back() == _curExpr || _costumeBag.back() == _lastCircleCostume) {
+        bool swapped = false;
+        for (size_t k = 0; k + 1 < _costumeBag.size(); ++k) {
+            if (_costumeBag[k] != _curExpr && _costumeBag[k] != _lastCircleCostume) {
+                std::swap(_costumeBag.back(), _costumeBag[k]);
+                swapped = true;
+                break;
+            }
+        }
+        if (!swapped) {
+            RefillCostumeBag(_costumeBag, _curExpr, _lastCircleCostume, _rngState);
+        }
+    }
+    PetExpr pick = _costumeBag.back();
+    _costumeBag.pop_back();
+    _lastCircleCostume = pick;
+    TriggerAction(pick, pal, true);
+}
+
+void PetMotionEngine::MarkExprShown(PetExpr expr) {
+    _lastRandomExpr = expr;
+    for (auto it = _sharedExprBag.begin(); it != _sharedExprBag.end(); ++it) {
+        if (*it == expr) {
+            _sharedExprBag.erase(it);
+            break;
+        }
+    }
+}
+
+PetExpr PetMotionEngine::PopSharedRandomExpr(PetExpr excludeExpr) {
+    if (_sharedExprBag.empty()) {
+        RefillSharedExprBag(_sharedExprBag, _lastRandomExpr, excludeExpr, _rngState);
+    }
+    if (_sharedExprBag.back() == _lastRandomExpr ||
+        (excludeExpr != PetExpr::Idle && _sharedExprBag.back() == excludeExpr)) {
+        bool swapped = false;
+        for (size_t k = 0; k + 1 < _sharedExprBag.size(); ++k) {
+            if (_sharedExprBag[k] != _lastRandomExpr &&
+                (excludeExpr == PetExpr::Idle || _sharedExprBag[k] != excludeExpr)) {
+                std::swap(_sharedExprBag.back(), _sharedExprBag[k]);
+                swapped = true;
+                break;
+            }
+        }
+        if (!swapped) {
+            RefillSharedExprBag(_sharedExprBag, _lastRandomExpr, excludeExpr, _rngState);
+        }
+    }
+    PetExpr next = _sharedExprBag.back();
+    _sharedExprBag.pop_back();
+    _lastRandomExpr = next;
+    return next;
+}
+
 PetExpr PetMotionEngine::NextClickExpression() {
-    return PopFromExprBag(_clickBag, _curExpr, PetExpr::Idle, false, _rngState);
+    return PopSharedRandomExpr(PetExpr::Idle);
 }
 
 PetExpr PetMotionEngine::NextAutoExpression(PetExpr excludeExpr) {
-    return PopFromExprBag(_autoBag, _curExpr, excludeExpr, true, _rngState);
+    return PopSharedRandomExpr(excludeExpr);
 }
 
 PetExpr PetMotionEngine::NextStrokeExpression() {
@@ -339,6 +489,22 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
 
     _tiltDeg += (_targetTiltDeg - _tiltDeg) * std::min(1.0f, dt * 14.0f);
     _targetTiltDeg *= std::max(0.0f, 1.0f - dt * 10.0f);
+    _petSquish += (_targetPetSquish - _petSquish) * std::min(1.0f, dt * 16.0f);
+    _targetPetSquish *= std::max(0.0f, 1.0f - dt * 8.0f);
+
+    _swirlProgress += (_swirlTargetProgress - _swirlProgress) * std::min(1.0f, dt * 14.0f);
+    if (_swirlTargetProgress >= 0.16f) {
+        _swirlVisAlpha = std::min(1.0f, _swirlVisAlpha + dt * 9.0f);
+    } else {
+        _swirlVisAlpha = std::max(0.0f, _swirlVisAlpha - dt * 4.2f);
+    }
+    if (_swirlPulseActive) {
+        _swirlPulseElapsed += dt;
+        if (_swirlPulseElapsed >= 0.48f) {
+            _swirlPulseActive = false;
+            _swirlPulseElapsed = 0.0f;
+        }
+    }
 
     for (int i = static_cast<int>(_particles.size()) - 1; i >= 0; --i) {
         _particles[i].age += dt;
@@ -486,7 +652,14 @@ void PetMotionEngine::ComputePose(float& outOffX, float& outOffY, float& outScal
     outOffY = 0.0f;
     outRotDeg = _tiltDeg + 1.1f * std::sin(_breathT * 1.4f);
 
-    if (!_hasAction || _actionDuration <= 0.0f) return;
+    if (!_hasAction || _actionDuration <= 0.0f) {
+        if (_petSquish > 0.001f) {
+            outScaleX *= (1.0f + _petSquish);
+            outScaleY *= (1.0f - _petSquish);
+            outOffY += _petSquish * 26.0f;
+        }
+        return;
+    }
 
     float u = std::max(0.0f, std::min(1.0f, _actionElapsed / _actionDuration));
     const PetExprSpec& spec = GetPetExprSpec(_actionExpr);
@@ -546,6 +719,17 @@ void PetMotionEngine::ComputePose(float& outOffX, float& outOffY, float& outScal
             outScaleX = 1.0f + 0.035f * taps * env;
             break;
         }
+        case PetMotionPreset::TickleSquirm: {
+            float env = std::sin(u * kPi);
+            float w = std::sin(u * kPi * spec.motionFreq);
+            float hops = std::fabs(w);
+            outRotDeg += spec.motionAmp * w * env;
+            outOffX = 4.2f * w * env;
+            outOffY = -6.5f * hops * env;
+            outScaleX = 1.0f + 0.065f * hops * env;
+            outScaleY = 1.0f - 0.055f * hops * env;
+            break;
+        }
         case PetMotionPreset::CuriousTilt: {
             float env = std::sin(u * kPi);
             outRotDeg += spec.motionAmp * env;
@@ -592,6 +776,11 @@ void PetMotionEngine::ComputePose(float& outOffX, float& outOffY, float& outScal
         case PetMotionPreset::None:
         default:
             break;
+    }
+    if (_petSquish > 0.001f) {
+        outScaleX *= (1.0f + _petSquish);
+        outScaleY *= (1.0f - _petSquish);
+        outOffY += _petSquish * 26.0f;
     }
 }
 
@@ -661,6 +850,118 @@ void PetMotionEngine::Render(
     }
 
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    // Direct2D progressive orbital magic charge halo for 2-circle transform
+    if (_swirlVisAlpha > 0.01f || _swirlPulseActive) {
+        ID2D1Factory* factory = nullptr;
+        rt->GetFactory(&factory);
+        ID2D1StrokeStyle* roundStroke = nullptr;
+        if (factory) {
+            D2D1_STROKE_STYLE_PROPERTIES ssp = D2D1::StrokeStyleProperties(
+                D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                D2D1_LINE_JOIN_ROUND, 2.0f);
+            factory->CreateStrokeStyle(&ssp, nullptr, 0, &roundStroke);
+        }
+
+        const float ringCx = spriteX + spriteSize * 0.50f;
+        const float ringCy = spriteY + spriteSize * 0.54f;
+        const float orbR = spriteSize * 0.47f;
+
+        if (_swirlVisAlpha > 0.01f) {
+            // Subtle translucent background orbital track
+            sharedBrush->SetColor(ToD2D(pal.accent, 0.18f * _swirlVisAlpha));
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ringCx, ringCy), orbR, orbR), sharedBrush, 2.0f * unitScale);
+
+            const float p = std::max(0.06f, std::min(1.0f, _swirlProgress));
+            const float sweepRad = p * 2.0f * kPi;
+            const float startRad = -kPi * 0.5f;
+            const float tipRad = startRad + sweepRad;
+            const COLORREF ringCol = (p >= 0.50f) ? RGB(245, 168, 24) : pal.accent;
+
+            if (factory) {
+                ID2D1PathGeometry* arcGeo = nullptr;
+                if (SUCCEEDED(factory->CreatePathGeometry(&arcGeo)) && arcGeo) {
+                    ID2D1GeometrySink* sink = nullptr;
+                    if (SUCCEEDED(arcGeo->Open(&sink)) && sink) {
+                        auto ptAt = [&](float ang) -> D2D1_POINT_2F {
+                            return D2D1::Point2F(ringCx + std::cos(ang) * orbR, ringCy + std::sin(ang) * orbR);
+                        };
+                        sink->BeginFigure(ptAt(startRad), D2D1_FIGURE_BEGIN_HOLLOW);
+                        if (sweepRad >= 1.98f * kPi) {
+                            float midRad = startRad + kPi;
+                            sink->AddArc(D2D1::ArcSegment(ptAt(midRad), D2D1::SizeF(orbR, orbR), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                            sink->AddArc(D2D1::ArcSegment(ptAt(startRad + 1.98f * kPi), D2D1::SizeF(orbR, orbR), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                        } else {
+                            D2D1_ARC_SIZE arcSz = (sweepRad > kPi) ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL;
+                            sink->AddArc(D2D1::ArcSegment(ptAt(tipRad), D2D1::SizeF(orbR, orbR), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSz));
+                        }
+                        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                        if (SUCCEEDED(sink->Close())) {
+                            sharedBrush->SetColor(ToD2D(ringCol, 0.28f * _swirlVisAlpha));
+                            rt->DrawGeometry(arcGeo, sharedBrush, 5.4f * unitScale, roundStroke);
+                            sharedBrush->SetColor(ToD2D(ringCol, 0.94f * _swirlVisAlpha));
+                            rt->DrawGeometry(arcGeo, sharedBrush, 2.4f * unitScale, roundStroke);
+                        }
+                        sink->Release();
+                    }
+                    arcGeo->Release();
+                }
+
+                // Trailing sparkle dots along the arc tail
+                for (int t = 1; t <= 2; ++t) {
+                    float ta = tipRad - 0.28f * static_cast<float>(t);
+                    float tx = ringCx + std::cos(ta) * orbR;
+                    float ty = ringCy + std::sin(ta) * orbR;
+                    float tr = ((t == 1) ? 2.2f : 1.5f) * unitScale;
+                    sharedBrush->SetColor(D2D1::ColorF(1.0f, 0.96f, 0.80f, ((t == 1) ? 0.82f : 0.56f) * _swirlVisAlpha));
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx, ty), tr, tr), sharedBrush);
+                }
+
+                // Leading 4-point vector star spark at arc tip
+                const float starPulse = 1.0f + 0.18f * std::sin(_breathT * 12.0f);
+                const float starR = 4.9f * unitScale * starPulse;
+                const float starX = ringCx + std::cos(tipRad) * orbR;
+                const float starY = ringCy + std::sin(tipRad) * orbR;
+                ID2D1PathGeometry* starGeo = nullptr;
+                if (SUCCEEDED(factory->CreatePathGeometry(&starGeo)) && starGeo) {
+                    ID2D1GeometrySink* ss = nullptr;
+                    if (SUCCEEDED(starGeo->Open(&ss)) && ss) {
+                        const float inR = starR * 0.34f;
+                        const float rotBase = _swirlOrbitAngle * 0.35f;
+                        for (int k = 0; k < 8; ++k) {
+                            float ang = rotBase + static_cast<float>(k) * (kPi * 0.25f);
+                            float rr = ((k & 1) == 0) ? starR : inR;
+                            D2D1_POINT_2F pt = D2D1::Point2F(starX + std::cos(ang) * rr, starY + std::sin(ang) * rr);
+                            if (k == 0) ss->BeginFigure(pt, D2D1_FIGURE_BEGIN_FILLED);
+                            else ss->AddLine(pt);
+                        }
+                        ss->EndFigure(D2D1_FIGURE_END_CLOSED);
+                        if (SUCCEEDED(ss->Close())) {
+                            sharedBrush->SetColor(ToD2D(ringCol, 0.45f * _swirlVisAlpha));
+                            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(starX, starY), starR * 1.15f, starR * 1.15f), sharedBrush);
+                            sharedBrush->SetColor(D2D1::ColorF(1.0f, 0.969f, 0.839f, 0.98f * _swirlVisAlpha));
+                            rt->FillGeometry(starGeo, sharedBrush);
+                        }
+                        ss->Release();
+                    }
+                    starGeo->Release();
+                }
+            }
+        }
+
+        // Expanding golden pulse halo upon completing Circle 1
+        if (_swirlPulseActive) {
+            float pu = std::max(0.0f, std::min(1.0f, _swirlPulseElapsed / 0.48f));
+            float pr = orbR * (0.86f + 0.22f * pu);
+            float pa = (1.0f - pu) * 0.78f;
+            float pw = (3.2f - 1.6f * pu) * unitScale;
+            sharedBrush->SetColor(ToD2D(RGB(245, 168, 24), pa));
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ringCx, ringCy), pr, pr), sharedBrush, std::max(0.8f, pw));
+        }
+
+        if (roundStroke) roundStroke->Release();
+        if (factory) factory->Release();
+    }
 
     if (!_particles.empty() && particleFmt) {
         for (const auto& pt : _particles) {

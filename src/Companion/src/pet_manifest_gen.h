@@ -8,8 +8,8 @@ namespace rime {
 
 constexpr int kPetManifestSchemaVersion = 1;
 constexpr int kPetFrameSizePx = 256;
-constexpr int kPetExprCount = 20;
-constexpr int kPetStripFrameCount = 20;
+constexpr int kPetExprCount = 21;
+constexpr int kPetStripFrameCount = 21;
 constexpr int kPetFestivalCount = 12;
 constexpr int kPetIdleFreqCount = 6;
 constexpr int kPetLunarYearCount = 16;
@@ -23,7 +23,7 @@ enum class PetColorSyncPolicy : int {
 enum class PetMotionPreset : int {
     None = 0, BounceHop = 1, MultiHop = 2, CuriousTilt = 3, SleepyNod = 4,
     WaveRock = 5, ShyWiggle = 6, CoolSlide = 7, SurprisedPop = 8, CostumeSpring = 9,
-    SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13
+    SwayBeat = 10, PoutSink = 11, SipBounce = 12, TypeTap = 13, TickleSquirm = 14
 };
 
 enum class PetParticleColorRole : int {
@@ -50,7 +50,8 @@ enum class PetExpr : int {
     Music = 16,
     Pout = 17,
     MilkTea = 18,
-    Typing = 19
+    Typing = 19,
+    Tickle = 20
 };
 
 enum class PetIdleFreq : int {
@@ -94,7 +95,7 @@ struct PetInteractionConfig {
 inline constexpr PetInteractionConfig kPetInteractionConfig {
     0.15f, 0.3f, 8.0f, 1.2f,
     2.5f, 2.0f, 5.0f, 180.0f,
-    120.0f, 30u
+    120.0f, 10u
 };
 
 struct PetIdleFreqSpec {
@@ -152,7 +153,10 @@ inline constexpr PetParticleSpec kPetParticlePool[] = {
     { L"♥", 0.74f, 0.24f, 6.0f, -22.0f, 1.1f, PetParticleColorRole::Rose },
     { L"✦", 0.26f, 0.28f, -6.0f, -20.0f, 1.0f, PetParticleColorRole::Gold },
     { L"✦", 0.76f, 0.24f, 10.0f, -26.0f, 1.0f, PetParticleColorRole::Accent },
-    { L"★", 0.24f, 0.26f, -10.0f, -24.0f, 1.0f, PetParticleColorRole::Gold }
+    { L"★", 0.24f, 0.26f, -10.0f, -24.0f, 1.0f, PetParticleColorRole::Gold },
+    { L"哈哈", 0.76f, 0.22f, 8.0f, -26.0f, 1.05f, PetParticleColorRole::Gold },
+    { L"嘻嘻", 0.24f, 0.26f, -8.0f, -24.0f, 1.0f, PetParticleColorRole::Rose },
+    { L"♪", 0.52f, 0.15f, 2.0f, -30.0f, 0.95f, PetParticleColorRole::Accent }
 };
 
 struct PetExprSpec {
@@ -191,14 +195,15 @@ inline constexpr PetExprSpec kPetExprTable[kPetExprCount] = {
     { PetExpr::Surprised, L"surprised", L"惊讶", L"", false, 9, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.2f, PetMotionPreset::SurprisedPop, 11.0f, 2.5f, false, true, true, false, 13, 1 },
     { PetExpr::Cheer, L"cheer", L"加油", L"", false, 10, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.5f, PetMotionPreset::MultiHop, 16.0f, 6.5f, false, true, true, false, 14, 3 },
     { PetExpr::Snuggle, L"snuggle", L"贴贴", L"", false, 11, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.65f, PetMotionPreset::ShyWiggle, 0.055f, 3.5f, false, true, true, true, 17, 2 },
-    { PetExpr::RedHood, L"redhood", L"变身小红帽", L"常驻 · 变身小红帽", true, 12, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, true, true, false, 19, 0 },
-    { PetExpr::Wizard, L"wizard", L"小魔法师", L"常驻 · 小魔法师", true, 13, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, true, true, false, 19, 0 },
-    { PetExpr::Detective, L"detective", L"大侦探小狼", L"常驻 · 大侦探小狼", true, 14, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, true, true, false, 19, 0 },
-    { PetExpr::Astronaut, L"astronaut", L"太空宇航员", L"常驻 · 太空宇航员", true, 15, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, true, true, false, 19, 0 },
-    { PetExpr::Music, L"music", L"听歌", L"", false, 16, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.75f, PetMotionPreset::SwayBeat, 8.0f, 3.5f, false, true, true, true, 19, 2 },
+    { PetExpr::RedHood, L"redhood", L"变身小红帽", L"常驻 · 变身小红帽", true, 12, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, false, false, false, 19, 0 },
+    { PetExpr::Wizard, L"wizard", L"小魔法师", L"常驻 · 小魔法师", true, 13, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, false, false, false, 19, 0 },
+    { PetExpr::Detective, L"detective", L"大侦探小狼", L"常驻 · 大侦探小狼", true, 14, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, false, false, false, 19, 0 },
+    { PetExpr::Astronaut, L"astronaut", L"太空宇航员", L"常驻 · 太空宇航员", true, 15, 1, 8, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::None, 1.85f, PetMotionPreset::CostumeSpring, 13.0f, 6.0f, true, false, false, false, 19, 0 },
+    { PetExpr::Music, L"music", L"听歌", L"", false, 16, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.75f, PetMotionPreset::SwayBeat, 8.0f, 3.5f, false, true, true, false, 19, 2 },
     { PetExpr::Pout, L"pout", L"委屈", L"", false, 17, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.65f, PetMotionPreset::PoutSink, 3.0f, 5.5f, false, true, true, false, 21, 1 },
-    { PetExpr::MilkTea, L"milktea", L"喝奶茶", L"", false, 18, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.7f, PetMotionPreset::SipBounce, 5.5f, 4.5f, false, true, true, true, 22, 2 },
-    { PetExpr::Typing, L"typing", L"敲键盘", L"", false, 19, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.55f, PetMotionPreset::TypeTap, 4.5f, 6.0f, false, true, true, false, 24, 2 }
+    { PetExpr::MilkTea, L"milktea", L"喝奶茶", L"", false, 18, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.7f, PetMotionPreset::SipBounce, 5.5f, 4.5f, false, true, true, false, 22, 2 },
+    { PetExpr::Typing, L"typing", L"敲键盘", L"", false, 19, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.55f, PetMotionPreset::TypeTap, 4.5f, 6.0f, false, true, true, false, 24, 2 },
+    { PetExpr::Tickle, L"tickle", L"怕痒大笑", L"", false, 20, 1, 8, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, 1.55f, PetMotionPreset::TickleSquirm, 10.5f, 7.0f, false, false, false, false, 26, 3 }
 };
 
 inline const PetExprSpec& GetPetExprSpec(PetExpr expr) {
@@ -208,11 +213,11 @@ inline const PetExprSpec& GetPetExprSpec(PetExpr expr) {
 }
 
 inline constexpr PetColorSyncPolicy kStripFrameSync3a[kPetStripFrameCount] = {
-    PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full
+    PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::HeadOnly, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full
 };
 
 inline constexpr PetColorSyncPolicy kStripFrameSync3b[kPetStripFrameCount] = {
-    PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full
+    PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::None, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full, PetColorSyncPolicy::Full
 };
 
 inline PetColorSyncPolicy GetStripFrameColorSyncPolicy(int frameIndex, bool is3a) {

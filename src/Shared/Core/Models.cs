@@ -148,6 +148,7 @@ namespace RimeWeaselSuite
         public string PetCostume { get; set; }
         public string PetIdleFreq { get; set; }
         public bool PetFestivalEggEnabled { get; set; }
+        public bool PetGestureHintShown { get; set; }
         public bool PetUpdateNotifyEnabled { get; set; }
         public string PendingSuiteUpdateVersion { get; set; }
         public string PendingWeaselUpdateVersion { get; set; }
@@ -249,6 +250,7 @@ namespace RimeWeaselSuite
                 PetCostume = "auto",
                 PetIdleFreq = "normal",
                 PetFestivalEggEnabled = true,
+                PetGestureHintShown = false,
                 PetUpdateNotifyEnabled = true,
                 PendingSuiteUpdateVersion = "",
                 PendingWeaselUpdateVersion = "",

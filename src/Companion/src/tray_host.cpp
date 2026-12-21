@@ -279,6 +279,10 @@ void TrayHost::EnsurePetCreated() {
         SaveCompanionFields(_statePath, _state);
         if (_pet) _pet->SyncState(_state, _theme);
     };
+    cb.onGestureHintShown = [this]() {
+        _state.petGestureHintShown = true;
+        SaveCompanionFields(_statePath, _state);
+    };
     cb.onHideToTray = [this]() {
         _state.companionMode = L"tray";
         SaveCompanionFields(_statePath, _state);
@@ -594,6 +598,7 @@ LRESULT TrayHost::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
                 KillTimer(_hwnd, kTimerTraySingleClick);
                 _pendingTrayClick = false;
+                if (_popover && _popover->IsVisibleWindow()) _popover->Hide();
                 POINT pt{};
                 GetCursorPos(&pt);
                 ShowTrayContextMenu(pt);

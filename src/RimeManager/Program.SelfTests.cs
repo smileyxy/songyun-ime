@@ -677,10 +677,10 @@ namespace RimeWeaselSuite
                     InstalledState.SanitizePetIdleFreq("OFF") != "off" ||
                     InstalledState.SanitizePetIdleFreq("unknown") != "normal")
                     throw new InvalidOperationException("Companion sanitizer failed");
-                if (PetManifest.Expressions.Length != 20 || PetManifest.CostumeKeys.Length != 5 ||
+                if (PetManifest.Expressions.Length != 21 || PetManifest.CostumeKeys.Length != 5 ||
                     PetManifest.Festivals.Length != 12 || PetManifest.LunarTable.Length != 16 ||
-                    PetSpriteBank.FrameCount != 20 || !PetSpriteBank.AreBothSkinsLoaded())
-                    throw new InvalidOperationException("PetManifest / 20-frame PetStrip3A.png / PetStrip3B.png invariant check failed");
+                    PetSpriteBank.FrameCount != PetManifest.StripFrameCount || PetSpriteBank.FrameCount != 21 || !PetSpriteBank.AreBothSkinsLoaded())
+                    throw new InvalidOperationException("PetManifest / 21-frame PetStrip3A.png / PetStrip3B.png invariant check failed");
                 for (int mi = 0; mi < PetManifest.Expressions.Length; mi++)
                 {
                     PetExpressionMeta em = PetManifest.Expressions[mi];
@@ -695,9 +695,9 @@ namespace RimeWeaselSuite
                 }
                 Bitmap[] orig3a = PetSpriteBank.GetFrames("3a", "warm_stone", false);
                 Bitmap[] peach3a = PetSpriteBank.GetFrames("3a", "peach_blossom", true);
-                if (orig3a == null || peach3a == null || orig3a.Length != 20 || peach3a.Length != 20 ||
+                if (orig3a == null || peach3a == null || orig3a.Length != 21 || peach3a.Length != 21 ||
                     orig3a[0] == null || peach3a[0] == null || orig3a[0].Width != 256 || orig3a[0].Height != 256)
-                    throw new InvalidOperationException("PetSpriteBank 256x256 20-frame skin sync retrieval failed");
+                    throw new InvalidOperationException("PetSpriteBank 256x256 21-frame skin sync retrieval failed");
                 if (peach3a[0].GetPixel(0, 0).A != 0)
                     throw new InvalidOperationException("Recolored pet corner pixel must remain transparent");
                 int colorDiffPx = 0;
@@ -1764,6 +1764,44 @@ namespace RimeWeaselSuite
                         }
                     }
                 }
+
+                // Task Scheduler permission helpers & PetGestureHintShown merge persistence
+                string testTaskName = "SongYun_NonExistent_Task_" + Guid.NewGuid().ToString("N");
+                if (SystemIntegration.QueryScheduledTaskState(testTaskName) != ScheduledTaskQueryState.NotFound)
+                    throw new InvalidOperationException("QueryScheduledTaskState should return NotFound for nonexistent task");
+                string testSid = "S-1-5-21-1-2-3-1001";
+                string builtSddl = SystemIntegration.BuildUserTaskSddl(testSid);
+                if (string.IsNullOrEmpty(builtSddl) ||
+                    builtSddl.IndexOf("(A;;FA;;;SY)", StringComparison.Ordinal) < 0 ||
+                    builtSddl.IndexOf("(A;;FA;;;BA)", StringComparison.Ordinal) < 0 ||
+                    builtSddl.IndexOf("(A;;FA;;;" + testSid + ")", StringComparison.Ordinal) < 0 ||
+                    builtSddl.IndexOf("(A;;FR;;;BU)", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("BuildUserTaskSddl missing required ACEs: " + (builtSddl ?? ""));
+                string builtPrincipal = SystemIntegration.BuildScheduledTaskPrincipalXml(testSid);
+                if (builtPrincipal.IndexOf("<UserId>" + testSid + "</UserId>", StringComparison.Ordinal) < 0 ||
+                    builtPrincipal.IndexOf("<LogonType>InteractiveToken</LogonType>", StringComparison.Ordinal) < 0 ||
+                    builtPrincipal.IndexOf("<RunLevel>LeastPrivilege</RunLevel>", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("BuildScheduledTaskPrincipalXml malformed: " + builtPrincipal);
+                InstalledState memState = InstalledState.CreateDefault(tmpDir);
+                memState.PetGestureHintShown = false;
+                InstalledState diskState = InstalledState.CreateDefault(tmpDir);
+                diskState.PetGestureHintShown = true;
+                JsonHelper.MergeCompanionRuntimeFromDisk(memState, diskState, false, false);
+                if (!memState.PetGestureHintShown)
+                    throw new InvalidOperationException("MergeCompanionRuntimeFromDisk failed to preserve PetGestureHintShown=true");
+
+                bool foundTickle = false;
+                for (int ti = 0; ti < PetManifest.Expressions.Length; ti++)
+                {
+                    if (PetManifest.Expressions[ti].Key == "tickle" &&
+                        PetManifest.Expressions[ti].MotionPreset == PetMotionPreset.TickleSquirm)
+                    {
+                        foundTickle = true;
+                        break;
+                    }
+                }
+                if (!foundTickle)
+                    throw new InvalidOperationException("PetManifest missing tickle expression with TickleSquirm preset");
 
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");

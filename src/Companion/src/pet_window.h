@@ -21,6 +21,7 @@ struct PetHostCallbacks {
     std::function<void(bool enabled)> onToggleFestivalEgg;
     std::function<void(bool syncColor)> onToggleSyncSkinColor;
     std::function<void(bool edgeDock)> onToggleEdgeDock;
+    std::function<void()> onGestureHintShown;
     std::function<void()> onHideToTray;
     std::function<void()> onExitApp;
     std::function<void(int x, int y)> onSavePosition;
@@ -44,6 +45,8 @@ public:
     RECT Bounds() const;
     RECT VisualBounds() const;
 
+    static bool RunCursorSelfTest(ID2D1Factory* d2d);
+    static bool RenderCursorAuditPng(ID2D1Factory* d2d, UINT dpi, const std::wstring& outPngPath);
     static bool RenderAuditPng(
         ID2D1Factory* d2d,
         IDWriteFactory* dwrite,
@@ -58,7 +61,15 @@ public:
         bool testJumpPeak = false,
         bool showUpdateBadge = false,
         bool showUpdateBubble = false,
-        UINT dpi = 96);
+        UINT dpi = 96,
+        const wchar_t* bubbleTextOverride = nullptr,
+        float auditSwirlProgress = 0.0f);
+
+    enum class PetTouchZone { Outside = 0, Head = 1, Belly = 2 };
+    static PetTouchZone ClassifyTouchZone(int y, int winH);
+    static bool StepCircleSwirlAccum(float prevAngleRad, float curAngleRad, bool hasPrev, float radiusPx, float minRadiusPx, DWORD gapMs, float& accumRad);
+    static bool ShouldResetHoverVisitAfterLeave(DWORD lastLeaveMs, DWORD nowMs);
+    static bool IsGestureInProgressForHover(int strokeFlips, int tickleFlips, float swirlAccumRad);
 
     static constexpr DWORD kDoubleClickMaxMs = 200;
     static constexpr int kDoubleClickMaxDistPx = 6;
@@ -119,6 +130,17 @@ private:
     void ShowContextMenu(POINT screenPt);
     DWORD EffectiveDoubleClickMaxMs() const;
     void CancelPendingSingleClick();
+    void ResetTouchGestures();
+    void ResetSwirlTracker();
+    void CancelHoverEnterTimer();
+    bool CanTriggerHoverReaction(DWORD nowMs) const;
+    bool ProcessSwirlPoint(POINT pt, DWORD nowMs, float s, bool& outSwirlingNow);
+    void EnsureCustomCursors(UINT dpi, bool is3b);
+    void ReleaseCustomCursors();
+    HCURSOR SelectActiveCursor(DWORD nowMs) const;
+    void ApplyActiveCursor(DWORD nowMs);
+    void StepCursorAnimation(float dt, DWORD nowMs);
+    bool IsPopoverVisible() const;
 
     ID2D1Factory* _d2d = nullptr;
     IDWriteFactory* _dwrite = nullptr;
@@ -171,6 +193,41 @@ private:
     DWORD _strokeLastFlipMs = 0;
     DWORD _strokeCooldownMs = 0;
     bool _strokeHasPos = false;
+    int _tickleLastX = 0;
+    int _tickleLastY = 0;
+    int _tickleLastDirX = 0;
+    int _tickleLastDirY = 0;
+    int _tickleFlips = 0;
+    int _tickleAccumPx = 0;
+    DWORD _tickleLastFlipMs = 0;
+    DWORD _tickleCooldownMs = 0;
+    bool _tickleHasPos = false;
+    bool _swirlHasAngle = false;
+    float _swirlLastAngle = 0.0f;
+    float _swirlAccumRad = 0.0f;
+    DWORD _swirlLastMoveMs = 0;
+    DWORD _swirlCooldownMs = 0;
+    int _swirlMinX = 0;
+    int _swirlMaxX = 0;
+    int _swirlMinY = 0;
+    int _swirlMaxY = 0;
+    bool _swirlMidSparkleSent = false;
+    DWORD _gestureGlobalCooldownMs = 0;
+    bool _hoverEnteredThisVisit = false;
+    bool _hoverTimerArmed = false;
+    DWORD _hoverCooldownMs = 0;
+    DWORD _lastMouseLeaveMs = 0;
+    POINT _hoverSettlePt{};
+    static constexpr int kGrabCursorFrames = 5;
+    static constexpr int kPetCursorFrames = 3;
+    HCURSOR _cursorGrab[kGrabCursorFrames]{};
+    HCURSOR _cursorPet[kPetCursorFrames]{};
+    UINT _cursorDpi = 0;
+    bool _cursorIs3b = false;
+    float _cursorCurl = 0.0f;
+    DWORD _activePetCursorUntilMs = 0;
+    int _petCursorPose = 1;
+    HCURSOR _lastAppliedCursor = nullptr;
     bool _dragDropAlt = false;
     bool _mouseHover = false;
     bool _trackingLeave = false;
@@ -191,6 +248,8 @@ private:
     std::wstring _lastNotifiedUpdateKey;
     DWORD _updateBubbleStartMs = 0;
     bool _updateBubbleVisible = false;
+    DWORD _gestureHintStartMs = 0;
+    bool _gestureHintVisible = false;
     HWND _weaselIpcHwnd = nullptr;
     DWORD _weaselPid = 0;
     DWORD _lastWeaselProbeMs = 0;

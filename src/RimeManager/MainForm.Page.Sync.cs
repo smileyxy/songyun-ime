@@ -18,7 +18,7 @@ namespace RimeWeaselSuite
         private void BuildSyncPage(Panel page)
         {
             AddPageHeader(page, "多端同步", "通过 iCloud、本地云盘或 WebDAV 与 iPhone / iPad Rime 输入法及多台电脑双向合并个人词库");
-            _cloudTargets = CloudSyncDetector.DetectCloudTargets();
+            _cloudTargets = _prefetchedCloudTargets ?? CloudSyncDetector.DetectCloudTargets();
 
             // Card 1: Device ID + Mode segmented
             _cardSyncDevice = new ModernCard

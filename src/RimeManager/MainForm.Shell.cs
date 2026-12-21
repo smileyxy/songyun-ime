@@ -40,8 +40,23 @@ namespace RimeWeaselSuite
         private bool _probedWeeklyUpdate = false;
 
         private const int WM_DPICHANGED = 0x02E0;
+        private const int WM_SETREDRAW = 0x000B;
+        private const uint RDW_ALL_FOR_SWITCH = 0x0585u;
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+        private volatile List<CloudTarget> _prefetchedCloudTargets;
+        private volatile bool _petSpritesPrewarmed = false;
+        private System.Windows.Forms.Timer _idlePrewarmTimer;
+        private int _prewarmNextPage = 1;
+        private long _lastPhrasesWriteTicks = -1;
+        private long _lastCompanionStateWriteTicks = -1;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NATIVE_RECT
@@ -129,6 +144,7 @@ namespace RimeWeaselSuite
         private Label _lblPetFestSub;
         private Panel _pnlPetFestPill;
         private ModernToggle _chkPetFestivalEgg;
+        private Panel _pnlPetGestureStrip;
         private Panel _compDiv8;
         private Label _lblPetUpdateNotifyTitle;
         private Label _lblPetUpdateNotifySub;
@@ -570,6 +586,10 @@ namespace RimeWeaselSuite
                 {
                     RefreshWeaselReloadStatusAsync(true, true);
                 }
+                if (Left > -10000 && Top > -10000)
+                {
+                    StartBackgroundPrewarm();
+                }
             };
 
             Activated += delegate
@@ -598,6 +618,11 @@ namespace RimeWeaselSuite
                 {
                     try { _engineStatusTimer.Stop(); _engineStatusTimer.Dispose(); } catch { }
                     _engineStatusTimer = null;
+                }
+                if (_idlePrewarmTimer != null)
+                {
+                    try { _idlePrewarmTimer.Stop(); _idlePrewarmTimer.Dispose(); } catch { }
+                    _idlePrewarmTimer = null;
                 }
                 if (_petSizeDebounceTimer != null)
                 {
@@ -1078,6 +1103,7 @@ namespace RimeWeaselSuite
             if (_lblPhraseConflictBanner != null) _lblPhraseConflictBanner.ForeColor = _palette.Danger;
             if (_lblPhraseAddConflict != null) _lblPhraseAddConflict.ForeColor = _palette.Danger;
             if (_pnlPetSyncSwatch != null) _pnlPetSyncSwatch.Invalidate();
+            if (_pnlPetGestureStrip != null) _pnlPetGestureStrip.Invalidate();
             RefreshFooterDirtyState();
         }
 
@@ -1140,31 +1166,144 @@ namespace RimeWeaselSuite
             }
         }
 
+        private void StartBackgroundPrewarm()
+        {
+            string snapPreset = _state != null ? _state.ThemePreset : "apple_sequoia";
+            bool snapSync = _state == null || _state.PetSyncSkinColor;
+            string snapSkin = _state != null ? _state.PetSkin : "3a";
+            var bgThread = new Thread(delegate()
+            {
+                try
+                {
+                    _prefetchedCloudTargets = CloudSyncDetector.DetectCloudTargets();
+                }
+                catch { }
+                try
+                {
+                    PetSpriteBank.GetFrames("3a", snapPreset, snapSync);
+                    PetSpriteBank.GetFrames("3b", snapPreset, snapSync);
+                    int fest = PetFestivalCalendar.ResolveTodayFestival();
+                    if (fest >= 0)
+                    {
+                        PetSpriteBank.GetFestivalFrame(snapSkin, fest, snapPreset, snapSync);
+                    }
+                }
+                catch { }
+                _petSpritesPrewarmed = true;
+            });
+            bgThread.IsBackground = true;
+            bgThread.Priority = ThreadPriority.BelowNormal;
+            bgThread.Start();
+
+            if (_idlePrewarmTimer != null) return;
+            _prewarmNextPage = 1;
+            _idlePrewarmTimer = new System.Windows.Forms.Timer { Interval = 120 };
+            _idlePrewarmTimer.Tick += delegate
+            {
+                if (IsDisposed || !IsHandleCreated)
+                {
+                    if (_idlePrewarmTimer != null) { _idlePrewarmTimer.Stop(); _idlePrewarmTimer.Dispose(); _idlePrewarmTimer = null; }
+                    return;
+                }
+                if (!Visible || WindowState == FormWindowState.Minimized || Thread.VolatileRead(ref _busyFlag) != 0)
+                {
+                    return;
+                }
+                _idlePrewarmTimer.Interval = 35;
+
+                int pick = -1;
+                for (int i = _prewarmNextPage; i < _pages.Count; i++)
+                {
+                    if (!_pageBuilt[i])
+                    {
+                        if (i == 5 && _prefetchedCloudTargets == null) continue;
+                        if (i == 6 && !_petSpritesPrewarmed) continue;
+                        pick = i;
+                        break;
+                    }
+                }
+                if (pick < 0)
+                {
+                    for (int i = 1; i < _pages.Count; i++)
+                    {
+                        if (!_pageBuilt[i])
+                        {
+                            if (i == 5 && _prefetchedCloudTargets == null) continue;
+                            if (i == 6 && !_petSpritesPrewarmed) continue;
+                            pick = i;
+                            break;
+                        }
+                    }
+                }
+                if (pick < 0)
+                {
+                    bool anyLeft = false;
+                    for (int i = 1; i < _pages.Count; i++)
+                    {
+                        if (!_pageBuilt[i]) { anyLeft = true; break; }
+                    }
+                    if (!anyLeft)
+                    {
+                        _idlePrewarmTimer.Stop();
+                        _idlePrewarmTimer.Dispose();
+                        _idlePrewarmTimer = null;
+                    }
+                    return;
+                }
+
+                try
+                {
+                    EnsurePageBuilt(pick);
+                }
+                catch { }
+                _prewarmNextPage = pick + 1;
+            };
+            _idlePrewarmTimer.Start();
+        }
+
         public void SelectPage(int index)
         {
             if (index < 0 || index >= _pages.Count) return;
-            EnsurePageBuilt(index);
-            if (index == 4 && _pageBuilt[4] && !_phrasesDirty)
+            bool freeze = (_pageViewport != null && _pageViewport.IsHandleCreated && Visible);
+            if (freeze)
             {
-                ReloadCustomPhrasesFromDisk();
+                SendMessage(_pageViewport.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
             }
-            if (index == 6 && _pageBuilt[6])
+            try
             {
-                ReloadCompanionRuntimeFromDisk();
-                SyncCompanionControlsFromState();
+                EnsurePageBuilt(index);
+                if (index == 4 && _pageBuilt[4] && !_phrasesDirty)
+                {
+                    ReloadCustomPhrasesFromDiskIfChanged();
+                }
+                if (index == 6 && _pageBuilt[6])
+                {
+                    if (ReloadCompanionRuntimeFromDiskIfChanged())
+                    {
+                        SyncCompanionControlsFromState();
+                    }
+                }
+                _activePageIndex = index;
+                for (int i = 0; i < _navButtons.Count; i++)
+                {
+                    _navButtons[i].Selected = (i == index);
+                }
+                for (int i = 0; i < _pages.Count; i++)
+                {
+                    _pages[i].Visible = (i == index);
+                }
+                _pageViewport.AutoScrollPosition = new Point(0, 0);
+                UpdateFooterForPage(index);
+                LayoutActivePage();
             }
-            _activePageIndex = index;
-            for (int i = 0; i < _navButtons.Count; i++)
+            finally
             {
-                _navButtons[i].Selected = (i == index);
+                if (freeze && _pageViewport != null && _pageViewport.IsHandleCreated)
+                {
+                    SendMessage(_pageViewport.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+                    RedrawWindow(_pageViewport.Handle, IntPtr.Zero, IntPtr.Zero, RDW_ALL_FOR_SWITCH);
+                }
             }
-            for (int i = 0; i < _pages.Count; i++)
-            {
-                _pages[i].Visible = (i == index);
-            }
-            _pageViewport.AutoScrollPosition = new Point(0, 0);
-            UpdateFooterForPage(index);
-            LayoutActivePage();
         }
 
         public void SetAdvPerfExpandedForPreview(bool expanded)
@@ -2052,8 +2191,8 @@ namespace RimeWeaselSuite
                 if (_lblCompPopSub != null)
                 {
                     _lblCompPopSub.Text = hasHk
-                        ? ("点击托盘图标、桌面小狼或按 " + hkDisp + " 呼出，输入过程不抢窗口焦点")
-                        : "点击托盘图标或桌面小狼呼出，输入过程不抢窗口焦点（热键已禁用）";
+                        ? ("点击托盘图标、单击桌面小狼或按 " + hkDisp + " 呼出，输入过程不抢窗口焦点")
+                        : "点击托盘图标或单击桌面小狼呼出，输入过程不抢窗口焦点（热键已禁用）";
                 }
                 bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
                 if (_chkCompanionAutoStart != null)
@@ -2086,8 +2225,8 @@ namespace RimeWeaselSuite
                 if (_lblPetCostumeSub != null)
                 {
                     _lblPetCostumeSub.Text = (costume == "auto")
-                        ? "默认触发全部 20 款日常/奇装互动，也可在此常驻任意形象"
-                        : "已锁定常驻形象 · 自动/单击仍可轮换惊喜表情后淡回";
+                        ? "移入桌宠轮换 15 款日常表情，绕身转两圈魔法变身，也可在此常驻"
+                        : "已锁定常驻形象 · 触摸与手势仍可触发惊喜表情后柔和淡回";
                 }
                 if (_cmbPetIdleFreq != null)
                 {
@@ -2098,8 +2237,13 @@ namespace RimeWeaselSuite
                 if (_lblPetIdleFreqSub != null)
                 {
                     _lblPetIdleFreqSub.Text = (idleFreq == "off")
-                        ? "已关闭自动待机与打字应援 · 仅在单击、摸头、拖拽或面板操作时回应"
-                        : "空闲自动轮换 20 款互动，中文打字时自动触发应援与歇气彩蛋";
+                        ? "已关闭自动待机与打字应援 · 移入、摸头、挠痒、转两圈与拖拽仍正常回应"
+                        : "空闲自动轮换 21 款互动，中文打字时自动触发应援与歇气彩蛋";
+                }
+                if (_pnlPetGestureStrip != null)
+                {
+                    _pnlPetGestureStrip.Visible = (mode == "pet");
+                    _pnlPetGestureStrip.Invalidate();
                 }
                 if (_chkPetFestivalEgg != null)
                 {
@@ -2137,6 +2281,7 @@ namespace RimeWeaselSuite
                         : "已关闭 · 保留「白霜」默认冰蓝与「拾光」经典松绿原色";
                 }
                 if (_pnlPetSyncSwatch != null) _pnlPetSyncSwatch.Invalidate();
+            if (_pnlPetGestureStrip != null) _pnlPetGestureStrip.Invalidate();
                 if (_lblPetEdgeDockSub != null)
                 {
                     _lblPetEdgeDockSub.Text = (mode == "pet")
@@ -2331,7 +2476,33 @@ namespace RimeWeaselSuite
                 {
                     JsonHelper.MergeCompanionRuntimeFromDisk(_state, disk, true, true);
                 }
+                try
+                {
+                    _lastCompanionStateWriteTicks = (!string.IsNullOrEmpty(_statePath) && File.Exists(_statePath))
+                        ? File.GetLastWriteTimeUtc(_statePath).Ticks
+                        : 0L;
+                }
+                catch { }
             }
+        }
+
+        private bool ReloadCompanionRuntimeFromDiskIfChanged()
+        {
+            long curTicks = 0L;
+            try
+            {
+                if (!string.IsNullOrEmpty(_statePath) && File.Exists(_statePath))
+                {
+                    curTicks = File.GetLastWriteTimeUtc(_statePath).Ticks;
+                }
+            }
+            catch { }
+            if (_lastCompanionStateWriteTicks >= 0L && curTicks == _lastCompanionStateWriteTicks)
+            {
+                return false;
+            }
+            ReloadCompanionRuntimeFromDisk();
+            return true;
         }
 
         private void SaveStateSafe()
@@ -2351,22 +2522,51 @@ namespace RimeWeaselSuite
 
         private void SyncTaskCheckboxesAsync()
         {
+            bool stateWantsAutoUpdate = _state != null && _state.AutoUpdateWeekly;
+            string snapFreq = _state != null ? _state.AutoUpdateFreq : "weekly";
+            int snapDow = _state != null ? _state.AutoUpdateDayOfWeek : 0;
+            int snapDom = _state != null ? _state.AutoUpdateDayOfMonth : 1;
+            string snapTime = _state != null ? _state.AutoUpdateTime : "12:30";
+            string selfExe = Assembly.GetExecutingAssembly().Location;
+
             var t = new Thread(delegate()
             {
                 try
                 {
-                    bool actualWeekly = SystemIntegration.IsScheduledTaskEnabled(SystemIntegration.TaskAutoUpdateName);
-                    bool actualDaily = SystemIntegration.IsScheduledTaskEnabled(SystemIntegration.TaskAutoSyncName);
+                    ScheduledTaskQueryState weeklyState = SystemIntegration.QueryScheduledTaskState(SystemIntegration.TaskAutoUpdateName);
+                    if (weeklyState == ScheduledTaskQueryState.NotFound && stateWantsAutoUpdate)
+                    {
+                        bool healed = SystemIntegration.SetScheduledTask(
+                            SystemIntegration.TaskAutoUpdateName,
+                            selfExe,
+                            "--auto-update",
+                            true,
+                            snapFreq,
+                            snapDow,
+                            snapDom,
+                            4,
+                            snapTime,
+                            null);
+                        if (healed)
+                        {
+                            weeklyState = SystemIntegration.QueryScheduledTaskState(SystemIntegration.TaskAutoUpdateName);
+                        }
+                    }
+                    ScheduledTaskQueryState dailyState = SystemIntegration.QueryScheduledTaskState(SystemIntegration.TaskAutoSyncName);
                     SafeUi(delegate
                     {
                         _hasProbedTasks = true;
+                        bool weeklyKnown = (weeklyState != ScheduledTaskQueryState.AccessDenied);
+                        bool dailyKnown = (dailyState != ScheduledTaskQueryState.AccessDenied);
+                        bool actualWeekly = weeklyKnown ? (weeklyState == ScheduledTaskQueryState.Enabled) : (_state != null && _state.AutoUpdateWeekly);
+                        bool actualDaily = dailyKnown ? (dailyState == ScheduledTaskQueryState.Enabled) : (_state != null && _state.AutoSyncDaily);
                         _probedWeeklyUpdate = actualWeekly;
                         _probedDailySync = actualDaily;
                         if (Thread.VolatileRead(ref _busyFlag) != 0) return;
                         _suppressTaskEvents = true;
                         try
                         {
-                            if (_chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked != actualWeekly)
+                            if (weeklyKnown && _chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked != actualWeekly)
                             {
                                 _chkWeeklyAutoUpdate.Checked = actualWeekly;
                                 _state.AutoUpdateWeekly = actualWeekly;
@@ -2376,11 +2576,14 @@ namespace RimeWeaselSuite
                                 SyncOverviewUpdateControlsFromState();
                                 if (_activePageIndex == 0 && !_inLayout) LayoutActivePage();
                             }
-                            bool effectiveDaily = actualDaily && _state.IsSyncConfigured();
-                            _state.AutoSyncDaily = effectiveDaily;
-                            if (_pageBuilt[5] && _chkDailySync != null && _chkDailySync.Checked != effectiveDaily)
+                            if (dailyKnown)
                             {
-                                _chkDailySync.Checked = effectiveDaily;
+                                bool effectiveDaily = actualDaily && _state.IsSyncConfigured();
+                                _state.AutoSyncDaily = effectiveDaily;
+                                if (_pageBuilt[5] && _chkDailySync != null && _chkDailySync.Checked != effectiveDaily)
+                                {
+                                    _chkDailySync.Checked = effectiveDaily;
+                                }
                             }
                             if (_pageBuilt[5]) UpdateSyncModeUi();
                         }

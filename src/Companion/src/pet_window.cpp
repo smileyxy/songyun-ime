@@ -17,6 +17,7 @@ constexpr wchar_t kPetClassName[] = L"RimeCompanionPetWindow";
 constexpr UINT_PTR kTimerPetTick = 1;
 constexpr UINT_PTR kTimerSingleClick = 2;
 constexpr UINT_PTR kTimerSaveSize = 3;
+constexpr UINT_PTR kTimerHoverEnter = 4;
 constexpr UINT kWmForegroundRecheck = WM_APP + 21;
 constexpr float kPetHeightRatio = 138.0f / 108.0f;
 
@@ -36,7 +37,12 @@ enum PetMenuId : UINT {
     IDM_PET_FESTIVAL_EGG       = 1020,
     IDM_PET_COSTUME_AUTO       = 1021,
     IDM_PET_COSTUME_BASE       = 1100,
-    IDM_PET_FREQ_BASE          = 1200
+    IDM_PET_FREQ_BASE          = 1200,
+    IDM_PET_GUIDE_HOVER        = 1300,
+    IDM_PET_GUIDE_STROKE       = 1301,
+    IDM_PET_GUIDE_TICKLE       = 1302,
+    IDM_PET_GUIDE_CIRCLE       = 1303,
+    IDM_PET_GUIDE_SHORTCUTS    = 1304
 };
 
 PetExpr CostumeKeyToRestExpr(const std::wstring& costume) {
@@ -113,11 +119,518 @@ bool RegisterPetClass() {
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = &PetWindow::WndProcStatic;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+    wc.hCursor = nullptr;
     wc.lpszClassName = kPetClassName;
     wc.style = 0;
     registered = (RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
     return registered;
+}
+
+bool Is3bSkin(const std::wstring& skin) {
+    return skin == L"3b";
+}
+
+float LerpF(float a, float b, float t) {
+    return a + (b - a) * t;
+}
+
+float ClampF(float v, float lo, float hi) {
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+int CursorSizeForDpi(UINT dpi) {
+    float s = ScaleFromDpi((dpi >= 72u) ? dpi : 96u);
+    return (std::max)(22, (std::min)(56, static_cast<int>(24.0f * s + 0.5f)));
+}
+
+// Build one continuous organic cute hand silhouette in logical [0..32] space.
+// curl=0.0: relaxed open petting hand; curl=1.0: naturally cupped grabbing hand.
+ID2D1PathGeometry* BuildCuteHandGeometry(ID2D1Factory* d2d, float curl, float u, float ox, float oy) {
+    if (!d2d) return nullptr;
+    ID2D1PathGeometry* geo = nullptr;
+    if (FAILED(d2d->CreatePathGeometry(&geo)) || !geo) return nullptr;
+    ID2D1GeometrySink* sink = nullptr;
+    if (FAILED(geo->Open(&sink)) || !sink) {
+        geo->Release();
+        return nullptr;
+    }
+
+    const float c = ClampF(curl, 0.0f, 1.0f);
+    const float sx = 1.4f; // center horizontally inside [0..32]
+    auto P = [&](float x, float y) -> D2D1_POINT_2F {
+        return D2D1::Point2F((x + sx + ox) * u, (y + oy) * u);
+    };
+
+    // Anchor: lower-left wrist heel
+    const float wristY = LerpF(26.8f, 26.8f, c);
+    sink->BeginFigure(P(LerpF(11.3f, 11.4f, c), LerpF(26.1f, 25.9f, c)), D2D1_FIGURE_BEGIN_FILLED);
+
+    // Lower-left palm -> plump thumb outer mound -> rounded thumb tip -> thumb-index webbing
+    sink->AddBezier(D2D1::BezierSegment(
+        P(LerpF(9.1f, 9.2f, c), LerpF(24.7f, 24.4f, c)),
+        P(LerpF(8.3f, 8.6f, c), LerpF(22.9f, 22.6f, c)),
+        P(LerpF(7.8f, 8.2f, c), LerpF(21.4f, 21.1f, c))));
+    sink->AddBezier(D2D1::BezierSegment(
+        P(LerpF(5.2f, 5.9f, c), LerpF(19.6f, 19.6f, c)),
+        P(LerpF(4.3f, 5.4f, c), LerpF(17.1f, 17.2f, c)),
+        P(LerpF(5.6f, 6.8f, c), LerpF(15.6f, 15.6f, c))));
+    sink->AddBezier(D2D1::BezierSegment(
+        P(LerpF(6.8f, 8.1f, c), LerpF(14.6f, 14.7f, c)),
+        P(LerpF(8.2f, 9.0f, c), LerpF(15.4f, 15.5f, c)),
+        P(LerpF(9.2f, 9.7f, c), LerpF(16.8f, 16.5f, c))));
+
+    // Helper: add one plump rounded finger lobe rising from current point up to (tipX, tipY) and descending to (endX, endY)
+    auto addFinger = [&](float curX, float curY, float tipX, float tipY, float endX, float endY, float halfW, float leanDeg) {
+        const float rad = leanDeg * 3.14159265f / 180.0f;
+        const float tx = std::sin(rad);
+        const float ty = -std::cos(rad);
+        const float nx = -ty;
+        const float ny = tx;
+        const float capH = halfW * 1.15f;
+        const float lx = tipX - nx * halfW - tx * (capH * 0.52f);
+        const float ly = tipY - ny * halfW - ty * (capH * 0.52f);
+        const float rx = tipX + nx * halfW - tx * (capH * 0.52f);
+        const float ry = tipY + ny * halfW - ty * (capH * 0.52f);
+
+        // Rising left edge
+        sink->AddBezier(D2D1::BezierSegment(
+            P(LerpF(curX, lx, 0.25f), LerpF(curY, ly, 0.45f)),
+            P(lx - tx * 1.1f, ly - ty * 1.1f),
+            P(lx, ly)));
+        // Smooth rounded dome cap
+        sink->AddBezier(D2D1::BezierSegment(
+            P(lx + tx * (capH * 1.08f), ly + ty * (capH * 1.08f)),
+            P(rx + tx * (capH * 1.08f), ry + ty * (capH * 1.08f)),
+            P(rx, ry)));
+        // Descending right edge into valley
+        sink->AddBezier(D2D1::BezierSegment(
+            P(rx - tx * 1.1f, ry - ty * 1.1f),
+            P(LerpF(rx, endX, 0.75f), LerpF(ry, endY, 0.55f)),
+            P(endX, endY)));
+    };
+
+    // Index finger (plump cute chibi proportions, deeper crisp valleys, curled hand retains rounded height)
+    const float iEndX = LerpF(12.6f, 12.9f, c);
+    const float iEndY = LerpF(13.2f, 12.6f, c);
+    addFinger(
+        LerpF(9.2f, 9.7f, c), LerpF(16.8f, 16.5f, c),
+        LerpF(10.4f, 11.2f, c), LerpF(7.6f, 9.8f, c),
+        iEndX, iEndY,
+        LerpF(1.72f, 1.76f, c),
+        LerpF(-6.5f, -2.5f, c));
+
+    // Middle finger (tallest)
+    const float mEndX = LerpF(16.2f, 16.2f, c);
+    const float mEndY = LerpF(12.6f, 12.2f, c);
+    addFinger(
+        iEndX, iEndY,
+        LerpF(14.1f, 14.5f, c), LerpF(5.9f, 8.7f, c),
+        mEndX, mEndY,
+        LerpF(1.78f, 1.82f, c),
+        LerpF(-1.5f, 0.0f, c));
+
+    // Ring finger
+    const float rEndX = LerpF(19.7f, 19.4f, c);
+    const float rEndY = LerpF(13.5f, 12.9f, c);
+    addFinger(
+        mEndX, mEndY,
+        LerpF(17.9f, 17.8f, c), LerpF(6.7f, 9.3f, c),
+        rEndX, rEndY,
+        LerpF(1.72f, 1.76f, c),
+        LerpF(3.5f, 2.0f, c));
+
+    // Pinky finger
+    const float pEndX = LerpF(23.1f, 22.3f, c);
+    const float pEndY = LerpF(17.2f, 16.6f, c);
+    addFinger(
+        rEndX, rEndY,
+        LerpF(21.4f, 20.8f, c), LerpF(9.5f, 11.2f, c),
+        pEndX, pEndY,
+        LerpF(1.60f, 1.62f, c),
+        LerpF(9.5f, 4.5f, c));
+
+    // Right plump palm curving gracefully down to rounded wrist heel
+    sink->AddBezier(D2D1::BezierSegment(
+        P(LerpF(23.6f, 23.0f, c), LerpF(20.8f, 20.4f, c)),
+        P(LerpF(22.7f, 22.3f, c), LerpF(24.2f, 24.0f, c)),
+        P(LerpF(20.4f, 20.1f, c), LerpF(25.9f, 25.6f, c))));
+    sink->AddBezier(D2D1::BezierSegment(
+        P(LerpF(18.6f, 18.4f, c), wristY + 0.1f),
+        P(LerpF(13.4f, 13.4f, c), wristY + 0.1f),
+        P(LerpF(11.3f, 11.4f, c), LerpF(26.1f, 25.9f, c))));
+
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    HRESULT hr = sink->Close();
+    sink->Release();
+    if (FAILED(hr)) {
+        geo->Release();
+        return nullptr;
+    }
+    return geo;
+}
+
+bool RenderCuteHandPixels(
+    ID2D1Factory* d2d,
+    int outSz,
+    bool is3b,
+    float curl,
+    float tiltDeg,
+    std::vector<uint8_t>& outPbgra) {
+    if (!d2d || outSz < 8 || outSz > 128) return false;
+    constexpr int kSuper = 4;
+    const int hiSz = outSz * kSuper;
+    const float u = static_cast<float>(hiSz) / 32.0f;
+    const float c = ClampF(curl, 0.0f, 1.0f);
+    const float sx = 1.4f;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = hiSz;
+    bmi.bmiHeader.biHeight = -hiSz;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screenDc = GetDC(nullptr);
+    HDC memDc = CreateCompatibleDC(screenDc);
+    void* hiBits = nullptr;
+    HBITMAP hiBmp = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &hiBits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+    if (!memDc || !hiBmp || !hiBits) {
+        if (hiBmp) DeleteObject(hiBmp);
+        if (memDc) DeleteDC(memDc);
+        return false;
+    }
+    HGDIOBJ oldBmp = SelectObject(memDc, hiBmp);
+
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+
+    ID2D1DCRenderTarget* rt = nullptr;
+    ID2D1SolidColorBrush* br = nullptr;
+    ID2D1StrokeStyle* roundStroke = nullptr;
+    ID2D1PathGeometry* handGeo = nullptr;
+    ID2D1PathGeometry* shadowGeo1 = nullptr;
+    ID2D1PathGeometry* shadowGeo2 = nullptr;
+    ID2D1GradientStopCollection* bodyStops = nullptr;
+    ID2D1RadialGradientBrush* bodyBrush = nullptr;
+    ID2D1GradientStopCollection* blushStops = nullptr;
+    ID2D1RadialGradientBrush* blushBrush = nullptr;
+    ID2D1Layer* clipLayer = nullptr;
+    bool ok = false;
+
+    D2D1_STROKE_STYLE_PROPERTIES ssp = D2D1::StrokeStyleProperties(
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+        D2D1_LINE_JOIN_ROUND, 2.0f);
+    d2d->CreateStrokeStyle(&ssp, nullptr, 0, &roundStroke);
+
+    handGeo = BuildCuteHandGeometry(d2d, c, u, 0.0f, 0.0f);
+    shadowGeo1 = BuildCuteHandGeometry(d2d, c, u, is3b ? 0.65f : 0.55f, is3b ? 1.20f : 1.25f);
+    shadowGeo2 = is3b ? nullptr : BuildCuteHandGeometry(d2d, c, u, 0.90f, 1.95f);
+
+    if (handGeo && shadowGeo1 &&
+        SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt)) && rt &&
+        SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
+        rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        RECT rc{ 0, 0, hiSz, hiSz };
+        rt->BindDC(memDc, &rc);
+        rt->BeginDraw();
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+
+        const float baseRot = (-7.0f * (1.0f - c) + 5.0f * c) + tiltDeg;
+        const D2D1_POINT_2F piv = D2D1::Point2F((15.8f + sx) * u, 18.0f * u);
+        rt->SetTransform(D2D1::Matrix3x2F::Rotation(baseRot, piv));
+
+        // 1. Soft drop shadow
+        if (!is3b && shadowGeo2) {
+            br->SetColor(D2D1::ColorF(0.07f, 0.09f, 0.13f, 0.08f));
+            rt->FillGeometry(shadowGeo2, br);
+        }
+        br->SetColor(is3b
+            ? D2D1::ColorF(0.227f, 0.149f, 0.102f, 0.22f)
+            : D2D1::ColorF(0.07f, 0.09f, 0.13f, 0.19f));
+        rt->FillGeometry(shadowGeo1, br);
+
+        // 2. Main silhouette fill
+        if (!is3b) {
+            D2D1_GRADIENT_STOP gStops[3]{};
+            gStops[0].position = 0.00f;
+            gStops[0].color = D2D1::ColorF(1.000f, 0.992f, 0.976f, 1.0f); // #FFFDF9
+            gStops[1].position = 0.58f;
+            gStops[1].color = D2D1::ColorF(0.961f, 0.941f, 0.910f, 1.0f); // #F5F0E8
+            gStops[2].position = 1.00f;
+            gStops[2].color = D2D1::ColorF(0.863f, 0.831f, 0.784f, 1.0f); // #DCD4C8
+            if (SUCCEEDED(rt->CreateGradientStopCollection(gStops, 3, &bodyStops)) && bodyStops) {
+                D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES rgp = D2D1::RadialGradientBrushProperties(
+                    D2D1::Point2F((12.8f + sx) * u, 11.4f * u),
+                    D2D1::Point2F(-1.5f * u, -1.5f * u),
+                    14.8f * u, 16.0f * u);
+                rt->CreateRadialGradientBrush(rgp, bodyStops, &bodyBrush);
+            }
+            if (bodyBrush) rt->FillGeometry(handGeo, bodyBrush);
+            else {
+                br->SetColor(D2D1::ColorF(0.961f, 0.941f, 0.910f, 1.0f));
+                rt->FillGeometry(handGeo, br);
+            }
+        } else {
+            br->SetColor(D2D1::ColorF(1.000f, 0.969f, 0.902f, 1.0f)); // #FFF7E6
+            rt->FillGeometry(handGeo, br);
+        }
+
+        // 3. Clipped interior shading, palm blush, specular highlight & realistic curled-finger creases
+        if (SUCCEEDED(rt->CreateLayer(nullptr, &clipLayer)) && clipLayer) {
+            rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), handGeo), clipLayer);
+
+            if (is3b) {
+                // 2D storybook lower-right cel-shade crescent
+                br->SetColor(D2D1::ColorF(0.941f, 0.871f, 0.753f, 1.0f)); // #F0DEC0
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((19.5f + sx) * u, 25.4f * u), 7.4f * u, 4.4f * u), br);
+                // Playful coral-peach palm blush oval
+                br->SetColor(D2D1::ColorF(0.949f, 0.596f, 0.525f, 0.44f));
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((16.0f + sx) * u, 21.3f * u), 3.2f * u, 2.15f * u), br);
+            } else {
+                // Soft radial peachy-pink blush inside palm
+                D2D1_GRADIENT_STOP bStops[2]{};
+                bStops[0].position = 0.0f;
+                bStops[0].color = D2D1::ColorF(0.957f, 0.675f, 0.675f, 0.36f);
+                bStops[1].position = 1.0f;
+                bStops[1].color = D2D1::ColorF(0.957f, 0.675f, 0.675f, 0.0f);
+                if (SUCCEEDED(rt->CreateGradientStopCollection(bStops, 2, &blushStops)) && blushStops) {
+                    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES rgp = D2D1::RadialGradientBrushProperties(
+                        D2D1::Point2F((16.0f + sx) * u, 21.2f * u),
+                        D2D1::Point2F(0.0f, 0.0f),
+                        4.5f * u, 3.2f * u);
+                    rt->CreateRadialGradientBrush(rgp, blushStops, &blushBrush);
+                }
+                if (blushBrush) {
+                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((16.0f + sx) * u, 21.2f * u), 4.5f * u, 3.2f * u), blushBrush);
+                }
+                // Soft pearly highlight along upper-left palm ridge
+                br->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.70f));
+                ID2D1PathGeometry* specGeo = nullptr;
+                if (SUCCEEDED(d2d->CreatePathGeometry(&specGeo)) && specGeo) {
+                    ID2D1GeometrySink* ss = nullptr;
+                    if (SUCCEEDED(specGeo->Open(&ss)) && ss) {
+                        ss->BeginFigure(D2D1::Point2F((10.8f + sx) * u, 16.5f * u), D2D1_FIGURE_BEGIN_HOLLOW);
+                        ss->AddQuadraticBezier(D2D1::QuadraticBezierSegment(
+                            D2D1::Point2F((12.4f + sx) * u, 14.0f * u),
+                            D2D1::Point2F((16.2f + sx) * u, 13.7f * u)));
+                        ss->EndFigure(D2D1_FIGURE_END_OPEN);
+                        if (SUCCEEDED(ss->Close())) {
+                            rt->DrawGeometry(specGeo, br, 0.90f * u, roundStroke);
+                        }
+                        ss->Release();
+                    }
+                    specGeo->Release();
+                }
+            }
+
+            // Inter-finger valley ticks when hand is relaxed open (fade cleanly as fingers curl)
+            if (c < 0.35f) {
+                const float alphaFade = 1.0f - (c / 0.35f);
+                br->SetColor(is3b
+                    ? D2D1::ColorF(0.310f, 0.208f, 0.157f, 0.78f * alphaFade)
+                    : D2D1::ColorF(0.431f, 0.376f, 0.337f, 0.50f * alphaFade));
+                const float tickLen = 1.65f * alphaFade;
+                const float vx[3] = { 12.6f, 16.2f, 19.7f };
+                const float vy[3] = { 12.6f, 12.0f, 12.9f };
+                const float vdx[3] = { 0.15f, 0.0f, -0.15f };
+                for (int k = 0; k < 3; ++k) {
+                    rt->DrawLine(
+                        D2D1::Point2F((vx[k] + sx) * u, vy[k] * u),
+                        D2D1::Point2F((vx[k] + vdx[k] + sx) * u, (vy[k] + tickLen) * u),
+                        br, (is3b ? 1.00f : 0.80f) * u, roundStroke);
+                }
+            }
+
+            // Organic scalloped curled-finger pads + subtle per-finger drop shadow + curved thumb clasp
+            if (c > 0.14f) {
+                const float ct = ClampF((c - 0.14f) / 0.86f, 0.0f, 1.0f);
+                const float smooth = ct * ct * (3.0f - 2.0f * ct);
+                const float padBaseY = LerpF(12.2f, 14.5f, smooth);
+                const float fx[4] = { 11.2f, 14.5f, 17.7f, 20.6f };
+                const float fyOff[4] = { 0.8f, -0.5f, 0.1f, 1.55f };
+                const float fHalf[4] = { 1.38f, 1.46f, 1.36f, 1.18f };
+                const float fDepth = LerpF(0.90f, 2.25f, smooth);
+
+                // Individual scalloped soft under-finger shadows (avoids stiff horizontal bar!)
+                br->SetColor(is3b
+                    ? D2D1::ColorF(0.898f, 0.808f, 0.678f, 0.72f * smooth)
+                    : D2D1::ColorF(0.510f, 0.455f, 0.412f, 0.22f * smooth));
+                for (int k = 0; k < 4; ++k) {
+                    const float cxF = fx[k] + sx;
+                    const float cyF = padBaseY + fyOff[k] + 0.55f * fDepth;
+                    rt->FillEllipse(D2D1::Ellipse(
+                        D2D1::Point2F(cxF * u, cyF * u),
+                        (fHalf[k] * 1.08f) * u, (0.95f + 0.55f * smooth) * u), br);
+                }
+
+                // 4 curved downward-cupped fingertip arcs showing plump fingers curling softly into the palm
+                br->SetColor(is3b
+                    ? D2D1::ColorF(0.310f, 0.208f, 0.157f, 0.88f * smooth)
+                    : D2D1::ColorF(0.365f, 0.318f, 0.282f, 0.62f * smooth));
+                const float foldW = (is3b ? 1.08f : 0.90f) * u;
+
+                for (int k = 0; k < 4; ++k) {
+                    const float cxF = fx[k] + sx;
+                    const float cyF = padBaseY + fyOff[k];
+                    ID2D1PathGeometry* arc = nullptr;
+                    if (SUCCEEDED(d2d->CreatePathGeometry(&arc)) && arc) {
+                        ID2D1GeometrySink* as = nullptr;
+                        if (SUCCEEDED(arc->Open(&as)) && as) {
+                            as->BeginFigure(D2D1::Point2F((cxF - fHalf[k]) * u, (cyF - 0.55f * fDepth) * u), D2D1_FIGURE_BEGIN_HOLLOW);
+                            as->AddBezier(D2D1::BezierSegment(
+                                D2D1::Point2F((cxF - fHalf[k] * 0.92f) * u, (cyF + fDepth * 1.05f) * u),
+                                D2D1::Point2F((cxF + fHalf[k] * 0.92f) * u, (cyF + fDepth * 1.05f) * u),
+                                D2D1::Point2F((cxF + fHalf[k]) * u, (cyF - 0.55f * fDepth) * u)));
+                            as->EndFigure(D2D1_FIGURE_END_OPEN);
+                            if (SUCCEEDED(as->Close())) {
+                                rt->DrawGeometry(arc, br, foldW, roundStroke);
+                            }
+                            as->Release();
+                        }
+                        arc->Release();
+                    }
+                }
+
+                // Short rounded inter-finger knuckle creases dipping down from the dorsal valleys
+                if (smooth > 0.22f) {
+                    const float ka = (smooth - 0.22f) / 0.78f;
+                    br->SetColor(is3b
+                        ? D2D1::ColorF(0.310f, 0.208f, 0.157f, 0.62f * ka)
+                        : D2D1::ColorF(0.365f, 0.318f, 0.282f, 0.42f * ka));
+                    const float kx[3] = { 12.9f, 16.2f, 19.3f };
+                    const float ky[3] = { 12.5f, 12.0f, 12.8f };
+                    for (int k = 0; k < 3; ++k) {
+                        rt->DrawLine(
+                            D2D1::Point2F((kx[k] + sx) * u, ky[k] * u),
+                            D2D1::Point2F((kx[k] + sx) * u, (ky[k] + 2.0f * ka) * u),
+                            br, (is3b ? 0.92f : 0.78f) * u, roundStroke);
+                    }
+                }
+
+                // Opposing curved thumb clasp sweeping boldly inward across the left palm
+                ID2D1PathGeometry* tArc = nullptr;
+                if (SUCCEEDED(d2d->CreatePathGeometry(&tArc)) && tArc) {
+                    ID2D1GeometrySink* ts = nullptr;
+                    if (SUCCEEDED(tArc->Open(&ts)) && ts) {
+                        ts->BeginFigure(D2D1::Point2F((9.2f + sx) * u, 21.4f * u), D2D1_FIGURE_BEGIN_HOLLOW);
+                        ts->AddBezier(D2D1::BezierSegment(
+                            D2D1::Point2F((LerpF(9.6f, 11.4f, smooth) + sx) * u, LerpF(19.0f, 17.6f, smooth) * u),
+                            D2D1::Point2F((LerpF(10.0f, 13.4f, smooth) + sx) * u, LerpF(17.8f, 17.4f, smooth) * u),
+                            D2D1::Point2F((LerpF(10.4f, 14.0f, smooth) + sx) * u, LerpF(17.4f, 18.8f, smooth) * u)));
+                        ts->EndFigure(D2D1_FIGURE_END_OPEN);
+                        if (SUCCEEDED(ts->Close())) {
+                            br->SetColor(is3b
+                                ? D2D1::ColorF(0.310f, 0.208f, 0.157f, 0.84f * smooth)
+                                : D2D1::ColorF(0.365f, 0.318f, 0.282f, 0.56f * smooth));
+                            rt->DrawGeometry(tArc, br, foldW, roundStroke);
+                        }
+                        ts->Release();
+                    }
+                    tArc->Release();
+                }
+            }
+
+            rt->PopLayer();
+        }
+
+        // 4. Unified smooth outer contour outline
+        br->SetColor(is3b
+            ? D2D1::ColorF(0.243f, 0.161f, 0.122f, 1.0f)   // #3E291F bold storybook brown
+            : D2D1::ColorF(0.361f, 0.322f, 0.286f, 1.0f)); // #5C5249 refined warm taupe
+        rt->DrawGeometry(handGeo, br, (is3b ? 1.65f : 1.25f) * u, roundStroke);
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+
+        ok = SUCCEEDED(rt->EndDraw());
+    }
+
+    if (clipLayer) clipLayer->Release();
+    if (blushBrush) blushBrush->Release();
+    if (blushStops) blushStops->Release();
+    if (bodyBrush) bodyBrush->Release();
+    if (bodyStops) bodyStops->Release();
+    if (shadowGeo2) shadowGeo2->Release();
+    if (shadowGeo1) shadowGeo1->Release();
+    if (handGeo) handGeo->Release();
+    if (roundStroke) roundStroke->Release();
+    if (br) br->Release();
+    if (rt) rt->Release();
+
+    if (ok) {
+        GdiFlush();
+        outPbgra.assign(static_cast<size_t>(outSz) * outSz * 4u, 0u);
+        const uint8_t* src = static_cast<const uint8_t*>(hiBits);
+        for (int y = 0; y < outSz; ++y) {
+            for (int x = 0; x < outSz; ++x) {
+                uint32_t sb = 0, sg = 0, sr = 0, sa = 0;
+                for (int dy = 0; dy < kSuper; ++dy) {
+                    const uint8_t* row = src + (static_cast<size_t>(y * kSuper + dy) * hiSz + x * kSuper) * 4u;
+                    for (int dx = 0; dx < kSuper; ++dx) {
+                        sb += row[dx * 4u + 0u];
+                        sg += row[dx * 4u + 1u];
+                        sr += row[dx * 4u + 2u];
+                        sa += row[dx * 4u + 3u];
+                    }
+                }
+                uint8_t* dst = outPbgra.data() + (static_cast<size_t>(y) * outSz + x) * 4u;
+                dst[0] = static_cast<uint8_t>((sb + 8u) / 16u);
+                dst[1] = static_cast<uint8_t>((sg + 8u) / 16u);
+                dst[2] = static_cast<uint8_t>((sr + 8u) / 16u);
+                dst[3] = static_cast<uint8_t>((sa + 8u) / 16u);
+            }
+        }
+    }
+
+    SelectObject(memDc, oldBmp);
+    DeleteObject(hiBmp);
+    DeleteDC(memDc);
+    return ok;
+}
+
+HCURSOR CreateCuteHandCursor(ID2D1Factory* d2d, UINT dpi, bool is3b, float curl, float tiltDeg) {
+    if (!d2d) return nullptr;
+    const int sz = CursorSizeForDpi(dpi);
+    std::vector<uint8_t> pbgra;
+    if (!RenderCuteHandPixels(d2d, sz, is3b, curl, tiltDeg, pbgra)) return nullptr;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = sz;
+    bmi.bmiHeader.biHeight = -sz;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screenDc = GetDC(nullptr);
+    void* bits = nullptr;
+    HBITMAP colorBmp = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+    if (!colorBmp || !bits) {
+        if (colorBmp) DeleteObject(colorBmp);
+        return nullptr;
+    }
+    memcpy(bits, pbgra.data(), static_cast<size_t>(sz) * sz * 4u);
+
+    HCURSOR hCur = nullptr;
+    const size_t maskBytes = static_cast<size_t>(((sz + 15) / 16) * 2 * sz);
+    std::vector<uint8_t> zeros(maskBytes, 0u);
+    HBITMAP maskBmp = CreateBitmap(sz, sz, 1, 1, zeros.data());
+    if (maskBmp) {
+        const float c = ClampF(curl, 0.0f, 1.0f);
+        ICONINFO ii{};
+        ii.fIcon = FALSE;
+        ii.xHotspot = static_cast<DWORD>(sz * (0.44f + 0.05f * c));
+        ii.yHotspot = static_cast<DWORD>(sz * (0.24f + 0.16f * c));
+        ii.hbmMask = maskBmp;
+        ii.hbmColor = colorBmp;
+        hCur = CreateIconIndirect(&ii);
+        DeleteObject(maskBmp);
+    }
+    DeleteObject(colorBmp);
+    return hCur;
 }
 
 } // namespace
@@ -133,6 +646,54 @@ bool PetWindow::IsStrictDoubleClick(DWORD firstDownMs, DWORD secondDownMs, POINT
     if (std::abs(secondPt.x - firstPt.x) > kDoubleClickMaxDistPx) return false;
     if (std::abs(secondPt.y - firstPt.y) > kDoubleClickMaxDistPx) return false;
     return true;
+}
+
+PetWindow::PetTouchZone PetWindow::ClassifyTouchZone(int y, int winH) {
+    if (winH <= 0) return PetTouchZone::Outside;
+    int topCut = static_cast<int>(winH * 0.22f);
+    int botCut = static_cast<int>(winH * 0.96f);
+    if (y < topCut || y > botCut) return PetTouchZone::Outside;
+    int midCut = static_cast<int>(winH * 0.66f);
+    return (y < midCut) ? PetTouchZone::Head : PetTouchZone::Belly;
+}
+
+bool PetWindow::StepCircleSwirlAccum(
+    float prevAngleRad,
+    float curAngleRad,
+    bool hasPrev,
+    float radiusPx,
+    float minRadiusPx,
+    DWORD gapMs,
+    float& accumRad) {
+    constexpr float kPetPi = 3.1415926535f;
+    if (radiusPx < minRadiusPx) {
+        return false;
+    }
+    if (!hasPrev || gapMs > 650u) {
+        accumRad = 0.0f;
+        return false;
+    }
+    float d = curAngleRad - prevAngleRad;
+    while (d > kPetPi) d -= 2.0f * kPetPi;
+    while (d <= -kPetPi) d += 2.0f * kPetPi;
+    if (std::fabs(d) < 0.03f) {
+        return false;
+    }
+    if (accumRad != 0.0f && (accumRad * d) < 0.0f && std::fabs(d) > 0.45f) {
+        accumRad = d;
+        return false;
+    }
+    accumRad += d;
+    return std::fabs(accumRad) >= 11.4f;
+}
+
+bool PetWindow::ShouldResetHoverVisitAfterLeave(DWORD lastLeaveMs, DWORD nowMs) {
+    return (lastLeaveMs == 0u) || ((nowMs - lastLeaveMs) >= 900u);
+}
+
+bool PetWindow::IsGestureInProgressForHover(int strokeFlips, int tickleFlips, float swirlAccumRad) {
+    // strokeFlips==1 / tickleFlips==1 is only the initial 2px linear entry seed, NOT a back-and-forth gesture.
+    return (strokeFlips >= 2) || (tickleFlips >= 2) || (std::fabs(swirlAccumRad) >= 1.8f);
 }
 
 bool PetWindow::MatchesWeaselPanelSignature(LONG style, LONG exStyle, const wchar_t* className, int titleLen) {
@@ -328,6 +889,318 @@ void PetWindow::CancelPendingSingleClick() {
     if (_hwnd) {
         KillTimer(_hwnd, kTimerSingleClick);
     }
+}
+
+void PetWindow::CancelHoverEnterTimer() {
+    if (_hoverTimerArmed && _hwnd) {
+        KillTimer(_hwnd, kTimerHoverEnter);
+    }
+    _hoverTimerArmed = false;
+}
+
+void PetWindow::ResetSwirlTracker() {
+    _swirlHasAngle = false;
+    _swirlAccumRad = 0.0f;
+    _swirlMinX = 0;
+    _swirlMaxX = 0;
+    _swirlMinY = 0;
+    _swirlMaxY = 0;
+    _swirlMidSparkleSent = false;
+}
+
+void PetWindow::ResetTouchGestures() {
+    _strokeHasPos = false;
+    _strokeFlips = 0;
+    _strokeAccumPx = 0;
+    _strokeLastDir = 0;
+    _tickleHasPos = false;
+    _tickleFlips = 0;
+    _tickleAccumPx = 0;
+    _tickleLastDirX = 0;
+    _tickleLastDirY = 0;
+    ResetSwirlTracker();
+}
+
+void PetWindow::EnsureCustomCursors(UINT dpi, bool is3b) {
+    UINT targetDpi = (dpi >= 72u) ? dpi : 96u;
+    if (_cursorDpi == targetDpi && _cursorIs3b == is3b && _cursorGrab[0] != nullptr) return;
+    ReleaseCustomCursors();
+    for (int i = 0; i < kGrabCursorFrames; ++i) {
+        float curl = static_cast<float>(i) / static_cast<float>(kGrabCursorFrames - 1);
+        _cursorGrab[i] = CreateCuteHandCursor(_d2d, targetDpi, is3b, curl, 0.0f);
+    }
+    const float petTilts[kPetCursorFrames] = { -9.5f, 0.0f, 9.5f };
+    for (int i = 0; i < kPetCursorFrames; ++i) {
+        _cursorPet[i] = CreateCuteHandCursor(_d2d, targetDpi, is3b, 0.20f, petTilts[i]);
+    }
+    _cursorDpi = targetDpi;
+    _cursorIs3b = is3b;
+}
+
+void PetWindow::ReleaseCustomCursors() {
+    for (int i = 0; i < kGrabCursorFrames; ++i) {
+        if (_cursorGrab[i]) { DestroyCursor(_cursorGrab[i]); _cursorGrab[i] = nullptr; }
+    }
+    for (int i = 0; i < kPetCursorFrames; ++i) {
+        if (_cursorPet[i]) { DestroyCursor(_cursorPet[i]); _cursorPet[i] = nullptr; }
+    }
+    _cursorDpi = 0;
+    _cursorIs3b = false;
+    _lastAppliedCursor = nullptr;
+}
+
+HCURSOR PetWindow::SelectActiveCursor(DWORD nowMs) const {
+    if (_dragging || _cursorCurl > 0.02f) {
+        int idx = static_cast<int>(_cursorCurl * static_cast<float>(kGrabCursorFrames - 1) + 0.5f);
+        idx = (std::max)(0, (std::min)(kGrabCursorFrames - 1, idx));
+        if (_cursorGrab[idx]) return _cursorGrab[idx];
+    }
+    if (nowMs < _activePetCursorUntilMs) {
+        int pose = (std::max)(0, (std::min)(kPetCursorFrames - 1, _petCursorPose));
+        if (_cursorPet[pose]) return _cursorPet[pose];
+    }
+    return _cursorGrab[0];
+}
+
+void PetWindow::ApplyActiveCursor(DWORD nowMs) {
+    EnsureCustomCursors(_dpi, Is3bSkin(_state.petSkin));
+    HCURSOR cur = SelectActiveCursor(nowMs);
+    if (!cur) cur = LoadCursorW(nullptr, IDC_HAND);
+    if (cur != _lastAppliedCursor) {
+        SetCursor(cur);
+        _lastAppliedCursor = cur;
+    }
+}
+
+void PetWindow::StepCursorAnimation(float dt, DWORD nowMs) {
+    const float target = _dragging ? 1.0f : 0.0f;
+    if (_cursorCurl < target) {
+        _cursorCurl = (std::min)(target, _cursorCurl + dt * 9.5f);
+    } else if (_cursorCurl > target) {
+        _cursorCurl = (std::max)(target, _cursorCurl - dt * 8.0f);
+    }
+    if (_dragging) {
+        ApplyActiveCursor(nowMs);
+    } else if (_mouseHover && _hwnd) {
+        POINT curPt{};
+        if (GetCursorPos(&curPt) && WindowFromPoint(curPt) == _hwnd) {
+            ApplyActiveCursor(nowMs);
+        }
+    }
+}
+
+bool PetWindow::RunCursorSelfTest(ID2D1Factory* d2d) {
+    if (!d2d) return false;
+    const UINT dpis[2] = { 96u, 144u };
+    const float curls[3] = { 0.0f, 0.5f, 1.0f };
+    for (int s = 0; s < 2; ++s) {
+        const bool is3b = (s == 1);
+        for (int d = 0; d < 2; ++d) {
+            for (int c = 0; c < 3; ++c) {
+                HCURSOR hCur = CreateCuteHandCursor(d2d, dpis[d], is3b, curls[c], 0.0f);
+                if (!hCur) return false;
+                DestroyCursor(hCur);
+            }
+        }
+    }
+
+    const int sz = CursorSizeForDpi(96u);
+    std::vector<uint8_t> open3a, grab3a, open3b;
+    if (!RenderCuteHandPixels(d2d, sz, false, 0.0f, 0.0f, open3a) ||
+        !RenderCuteHandPixels(d2d, sz, false, 1.0f, 0.0f, grab3a) ||
+        !RenderCuteHandPixels(d2d, sz, true, 0.0f, 0.0f, open3b)) {
+        return false;
+    }
+
+    auto checkBuffer = [&](const std::vector<uint8_t>& buf) -> bool {
+        int opaque = 0;
+        for (int y = 0; y < sz; ++y) {
+            for (int x = 0; x < sz; ++x) {
+                uint8_t a = buf[(static_cast<size_t>(y) * sz + x) * 4u + 3u];
+                if (a > 24u) ++opaque;
+                // Ensure outer 1px border stays clean (no clipped fingers/shadows)
+                if ((x == 0 || x == sz - 1 || y == 0 || y == sz - 1) && a > 32u) return false;
+            }
+        }
+        float ratio = static_cast<float>(opaque) / static_cast<float>(sz * sz);
+        return ratio >= 0.15f && ratio <= 0.75f;
+    };
+
+    if (!checkBuffer(open3a) || !checkBuffer(grab3a) || !checkBuffer(open3b)) return false;
+
+    auto diffRatio = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) -> float {
+        int diff = 0;
+        for (size_t i = 0; i < static_cast<size_t>(sz) * sz; ++i) {
+            size_t o = i * 4u;
+            int d = std::abs(static_cast<int>(a[o]) - static_cast<int>(b[o])) +
+                    std::abs(static_cast<int>(a[o + 1u]) - static_cast<int>(b[o + 1u])) +
+                    std::abs(static_cast<int>(a[o + 2u]) - static_cast<int>(b[o + 2u])) +
+                    std::abs(static_cast<int>(a[o + 3u]) - static_cast<int>(b[o + 3u]));
+            if (d > 24) ++diff;
+        }
+        return static_cast<float>(diff) / static_cast<float>(sz * sz);
+    };
+
+    return diffRatio(open3a, open3b) > 0.05f && diffRatio(open3a, grab3a) > 0.05f;
+}
+
+bool PetWindow::RenderCursorAuditPng(ID2D1Factory* d2d, UINT dpi, const std::wstring& outPngPath) {
+    if (!d2d || outPngPath.empty()) return false;
+    const int sz = CursorSizeForDpi(dpi);
+    const int cols = 8; // 5 grab curls + 3 pet tilts
+    const int zoom = 4;
+    const int cellW = sz * zoom + 16;
+    const int blockH = sz * zoom + sz + 26;
+    const int W = cols * cellW + 16;
+    const int H = blockH * 4 + 16; // 3a dark, 3a light, 3b dark, 3b light
+
+    std::vector<uint8_t> canvas(static_cast<size_t>(W) * H * 4u, 0u);
+    auto fillRect = [&](int rx, int ry, int rw, int rh, uint8_t b, uint8_t g, uint8_t r) {
+        for (int y = ry; y < ry + rh && y < H; ++y) {
+            for (int x = rx; x < rx + rw && x < W; ++x) {
+                if (x < 0 || y < 0) continue;
+                uint8_t* p = canvas.data() + (static_cast<size_t>(y) * W + x) * 4u;
+                p[0] = b; p[1] = g; p[2] = r; p[3] = 255u;
+            }
+        }
+    };
+    auto blit = [&](const std::vector<uint8_t>& src, int dx, int dy, int scale) {
+        for (int sy = 0; sy < sz; ++sy) {
+            for (int sx = 0; sx < sz; ++sx) {
+                const uint8_t* sp = src.data() + (static_cast<size_t>(sy) * sz + sx) * 4u;
+                const float invA = 1.0f - (static_cast<float>(sp[3]) / 255.0f);
+                for (int zy = 0; zy < scale; ++zy) {
+                    int yy = dy + sy * scale + zy;
+                    if (yy < 0 || yy >= H) continue;
+                    for (int zx = 0; zx < scale; ++zx) {
+                        int xx = dx + sx * scale + zx;
+                        if (xx < 0 || xx >= W) continue;
+                        uint8_t* dp = canvas.data() + (static_cast<size_t>(yy) * W + xx) * 4u;
+                        dp[0] = static_cast<uint8_t>((std::min)(255.0f, sp[0] + dp[0] * invA));
+                        dp[1] = static_cast<uint8_t>((std::min)(255.0f, sp[1] + dp[1] * invA));
+                        dp[2] = static_cast<uint8_t>((std::min)(255.0f, sp[2] + dp[2] * invA));
+                        dp[3] = 255u;
+                    }
+                }
+            }
+        }
+    };
+
+    const float curls[cols] = { 0.0f, 0.25f, 0.50f, 0.75f, 1.0f, 0.20f, 0.20f, 0.20f };
+    const float tilts[cols] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -9.5f, 0.0f, 9.5f };
+
+    fillRect(0, 0, W, H, 0x26, 0x1B, 0x16);
+    for (int band = 0; band < 4; ++band) {
+        const bool is3b = (band >= 2);
+        const bool dark = ((band & 1) == 0);
+        const int by = 8 + band * blockH;
+        if (dark) fillRect(0, by, W, blockH, 0x26, 0x1B, 0x16);
+        else fillRect(0, by, W, blockH, 0xF9, 0xF6, 0xF4);
+
+        // Subtle vertical divider between grab 5 frames and pet 3 frames
+        const int divX = 8 + 5 * cellW - 2;
+        if (dark) fillRect(divX, by + 6, 2, blockH - 12, 0x52, 0x42, 0x38);
+        else fillRect(divX, by + 6, 2, blockH - 12, 0xDC, 0xD2, 0xCC);
+
+        for (int c = 0; c < cols; ++c) {
+            std::vector<uint8_t> px;
+            if (!RenderCuteHandPixels(d2d, sz, is3b, curls[c], tilts[c], px)) return false;
+            const int cx = 8 + c * cellW + 8;
+            blit(px, cx, by + 8, zoom);
+            blit(px, cx + (sz * zoom - sz) / 2, by + 8 + sz * zoom + 8, 1);
+        }
+    }
+
+    return SpriteBank::SavePbgraToPngFile(outPngPath, canvas.data(), W, H, W * 4);
+}
+
+bool PetWindow::CanTriggerHoverReaction(DWORD nowMs) const {
+    if (!_mouseHover || _dragging || IsPopoverVisible() || _hoverEnteredThisVisit) return false;
+    if (_engine.HasActiveAction()) return false;
+    if (IsGestureInProgressForHover(_strokeFlips, _tickleFlips, _swirlAccumRad)) return false;
+    if (_hoverCooldownMs != 0u && (nowMs - _hoverCooldownMs) < 1800u) return false;
+    if (_gestureGlobalCooldownMs != 0u && (nowMs - _gestureGlobalCooldownMs) < 2200u) return false;
+    if (_strokeCooldownMs != 0u && (nowMs - _strokeCooldownMs) < 2200u) return false;
+    if (_tickleCooldownMs != 0u && (nowMs - _tickleCooldownMs) < 2200u) return false;
+    if (_swirlCooldownMs != 0u && (nowMs - _swirlCooldownMs) < 2200u) return false;
+    return true;
+}
+
+bool PetWindow::ProcessSwirlPoint(POINT pt, DWORD nowMs, float s, bool& outSwirlingNow) {
+    outSwirlingNow = false;
+    const float cx = static_cast<float>(_winW) * 0.50f;
+    const float cy = static_cast<float>(_winH) * 0.60f;
+    const float dxC = static_cast<float>(pt.x) - cx;
+    const float dyC = static_cast<float>(pt.y) - cy;
+    const float rad = std::sqrt(dxC * dxC + dyC * dyC);
+    const float minRad = 9.0f * s;
+    const float maxRad = static_cast<float>((std::max)(_winW, _winH)) * 1.85f;
+    if (rad < minRad || rad > maxRad) {
+        return false;
+    }
+
+    const float angle = std::atan2(dyC, dxC);
+    const DWORD gapMs = _swirlHasAngle ? (nowMs - _swirlLastMoveMs) : 0u;
+    const bool resetting = (!_swirlHasAngle || gapMs > 650u);
+    const float prevAccum = _swirlAccumRad;
+    const bool triggeredSwirl = StepCircleSwirlAccum(_swirlLastAngle, angle, _swirlHasAngle, rad, minRad, gapMs, _swirlAccumRad);
+    if (resetting || (prevAccum != 0.0f && std::fabs(_swirlAccumRad) < std::fabs(prevAccum) * 0.5f)) {
+        _swirlMinX = _swirlMaxX = pt.x;
+        _swirlMinY = _swirlMaxY = pt.y;
+        _swirlMidSparkleSent = false;
+    } else {
+        if (pt.x < _swirlMinX) _swirlMinX = pt.x;
+        if (pt.x > _swirlMaxX) _swirlMaxX = pt.x;
+        if (pt.y < _swirlMinY) _swirlMinY = pt.y;
+        if (pt.y > _swirlMaxY) _swirlMaxY = pt.y;
+    }
+    _swirlLastAngle = angle;
+    _swirlHasAngle = true;
+    _swirlLastMoveMs = nowMs;
+
+    const int spanX = _swirlMaxX - _swirlMinX;
+    const int spanY = _swirlMaxY - _swirlMinY;
+    const bool hasSpan = (spanX >= static_cast<int>(14.0f * s) && spanY >= static_cast<int>(12.0f * s));
+    const float absAccum = std::fabs(_swirlAccumRad);
+
+    if (absAccum >= 1.8f && hasSpan) {
+        const float prog = (std::min)(1.0f, absAccum / 11.4f);
+        _engine.SetSwirlCharge(prog, angle);
+        outSwirlingNow = (absAccum >= 2.4f);
+    } else {
+        _engine.SetSwirlCharge(0.0f, 0.0f);
+    }
+
+    if (!_swirlMidSparkleSent && absAccum >= 5.7f && hasSpan) {
+        _swirlMidSparkleSent = true;
+        _engine.EmitSwirlOneCirclePulse(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
+    }
+
+    if (triggeredSwirl &&
+        spanX >= static_cast<int>(18.0f * s) && spanY >= static_cast<int>(16.0f * s) &&
+        (_swirlCooldownMs == 0u || (nowMs - _swirlCooldownMs) >= 1800u) &&
+        (_gestureGlobalCooldownMs == 0u || (nowMs - _gestureGlobalCooldownMs) >= 300u)) {
+        _swirlCooldownMs = nowMs;
+        _gestureGlobalCooldownMs = nowMs;
+        _hoverEnteredThisVisit = true;
+        _activePetCursorUntilMs = nowMs + 280u;
+        _petCursorPose = 1;
+        _engine.SetSwirlCharge(0.0f, 0.0f);
+        ApplyActiveCursor(nowMs);
+        CancelHoverEnterTimer();
+        ResetTouchGestures();
+        _engine.TriggerCircleMagicReaction(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
+        return true;
+    }
+    return false;
+}
+
+bool PetWindow::IsPopoverVisible() const {
+    return _cb.getPopoverHwnd && _cb.getPopoverHwnd() != nullptr;
 }
 
 PetWindow::~PetWindow() {
@@ -708,6 +1581,13 @@ void PetWindow::StartVisible(const CompanionState& state, const ThemeColors& the
     _engine.SetIdleFreq(ParsePetIdleFreq(_state.petIdleFreq));
     RefreshActiveFestivalAndRestState(false);
     MaybeStartUpdateBubble();
+    if (!_state.petGestureHintShown && !_state.HasActiveUpdateNotice()) {
+        _gestureHintVisible = true;
+        _gestureHintStartMs = GetTickCount();
+        _state.petGestureHintShown = true;
+        _engine.TriggerAction(PetExpr::Wave, _theme, true);
+        if (_cb.onGestureHintShown) _cb.onGestureHintShown();
+    }
     RestoreSavedPosition();
     _hiddenByFullscreen = QueryIsFullscreenOnPetMonitor();
     if (!_hiddenByFullscreen && !_lockedSession && !_displayOff) {
@@ -726,6 +1606,7 @@ void PetWindow::StopAndDestroy() {
     if (_hwnd) {
         KillTimer(_hwnd, kTimerPetTick);
         KillTimer(_hwnd, kTimerSaveSize);
+        CancelHoverEnterTimer();
         FlushPendingSizeSave();
         CancelPendingSingleClick();
         if (_fgHook) {
@@ -744,10 +1625,12 @@ void PetWindow::StopAndDestroy() {
             _powerNotify = nullptr;
         }
         _menuHelper.Destroy();
+        ReleaseCustomCursors();
         ReleaseD2DSurface();
         DestroyWindow(_hwnd);
         _hwnd = nullptr;
     } else {
+        ReleaseCustomCursors();
         ReleaseD2DSurface();
     }
     _curIntervalMs = 0;
@@ -776,6 +1659,11 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
     if (_hwnd) {
         if (skinChanged || colorChanged) {
             ReleaseD2DFrameBitmaps();
+        }
+        if (skinChanged) {
+            ReleaseCustomCursors();
+            EnsureCustomCursors(_dpi, Is3bSkin(_state.petSkin));
+            if (_mouseHover || _dragging) ApplyActiveCursor(GetTickCount());
         }
         if (idleFreqChanged) {
             _engine.SetIdleFreq(ParsePetIdleFreq(_state.petIdleFreq));
@@ -865,6 +1753,7 @@ void PetWindow::ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wan
     if (!_hwnd) return;
     if (_hiddenByFullscreen || _lockedSession || _displayOff || !IsWindowVisible(_hwnd)) {
         CancelPendingSingleClick();
+        CancelHoverEnterTimer();
         if (_curIntervalMs != 0) {
             KillTimer(_hwnd, kTimerPetTick);
             _curIntervalMs = 0;
@@ -876,9 +1765,11 @@ void PetWindow::ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wan
     bool inEdgeDelay = (dockSide != 0 && !cursorInHotZone && _lastInHotZoneMs != 0 && (now - _lastInHotZoneMs) < 180u);
 
     UINT desired = 166u;
-    if (_engine.IsEdgePeekTransitioning(wantPeek)) {
+    bool cursorAnimating = (_dragging && _cursorCurl < 0.999f) || (!_dragging && _cursorCurl > 0.001f) || (now < _activePetCursorUntilMs);
+    bool swirlAnimating = (_engine.SwirlChargeVisual() > 0.01f) || (_swirlHasAngle && std::fabs(_swirlAccumRad) >= 1.0f);
+    if (_engine.IsEdgePeekTransitioning(wantPeek) || cursorAnimating || swirlAnimating) {
         desired = 16u;
-    } else if (_engine.IsBurstActive() || _dragging || _mouseHover || inEdgeDelay || _updateBubbleVisible) {
+    } else if (_engine.IsBurstActive() || _dragging || _mouseHover || inEdgeDelay || _updateBubbleVisible || _gestureHintVisible) {
         desired = 30u;
     }
     if (desired != _curIntervalMs) {
@@ -1102,6 +1993,9 @@ void PetWindow::OnAnimTick() {
     if (_updateBubbleVisible && (now - _updateBubbleStartMs) >= 4500u) {
         _updateBubbleVisible = false;
     }
+    if (_gestureHintVisible && (now - _gestureHintStartMs) >= 4500u) {
+        _gestureHintVisible = false;
+    }
     if ((now - _lastDateCheckMs) >= 60000u) {
         _lastDateCheckMs = now;
         SYSTEMTIME lt{};
@@ -1137,6 +2031,25 @@ void PetWindow::OnAnimTick() {
     bool wantPeek = (dockSide != 0 && !inHot && (_lastInHotZoneMs == 0 || (now - _lastInHotZoneMs) >= 180u));
 
     _engine.Step(dt, !_dragging, _theme);
+    StepCursorAnimation(dt, now);
+    if (!_dragging && !IsPopoverVisible() && _swirlHasAngle && std::fabs(_swirlAccumRad) >= 1.0f) {
+        if ((now - _swirlLastMoveMs) > 650u) {
+            _swirlHasAngle = false;
+            _swirlAccumRad = 0.0f;
+            _swirlMidSparkleSent = false;
+            _engine.SetSwirlCharge(0.0f, 0.0f);
+        } else if (!_mouseHover) {
+            POINT scr{};
+            if (GetCursorPos(&scr) && ScreenToClient(_hwnd, &scr)) {
+                bool dummySwirl = false;
+                if (ProcessSwirlPoint(scr, now, ScaleFromDpi(_dpi), dummySwirl)) {
+                    return;
+                }
+            }
+        }
+    } else if (!_swirlHasAngle || std::fabs(_swirlAccumRad) < 1.8f) {
+        _engine.SetSwirlCharge(0.0f, 0.0f);
+    }
     bool typingCand = (!_dragging && SanitizePetIdleFreq(_state.petIdleFreq) != L"off")
         ? ProbeWeaselCandidateVisible(now)
         : false;
@@ -1175,6 +2088,17 @@ void PetWindow::RenderAtCurrentLocation(int dockSide) {
             _rt, _brush, _bubbleFmt,
             static_cast<float>(_dibW), static_cast<float>(_dibH), _theme,
             true, _updateBubbleVisible && bAlpha > 0.01f, bAlpha, _state.BuildUpdateShortText());
+    } else if (_gestureHintVisible) {
+        float gAlpha = 1.0f;
+        DWORD el = GetTickCount() - _gestureHintStartMs;
+        if (el >= 4500u) gAlpha = 0.0f;
+        else if (el > 4000u) gAlpha = 1.0f - static_cast<float>(el - 4000u) / 500.0f;
+        if (gAlpha > 0.01f) {
+            RenderUpdateOverlay(
+                _rt, _brush, _bubbleFmt,
+                static_cast<float>(_dibW), static_cast<float>(_dibH), _theme,
+                false, true, gAlpha, L"摸头·挠痒·转两圈");
+        }
     }
     HRESULT hr = _rt->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
@@ -1220,6 +2144,23 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
         freqParent.subItems.push_back({ static_cast<UINT>(IDM_PET_FREQ_BASE + i), { fs.menuLabel, false, (curFreq == fs.key), false, true } });
     }
 
+    ThemedMenuItemData styleParent{ L"桌宠风格", false, false, false, true };
+    styleParent.subItems.push_back({ IDM_PET_SHUANG,   { L"白霜 · 温润白毛小狼", false, !is3b, false, true } });
+    styleParent.subItems.push_back({ IDM_PET_SONGQING, { L"拾光 · 手绘兜帽小狼", false, is3b, false, true } });
+
+    ThemedMenuItemData sizeParent{ L"显示尺寸", false, false, false, true };
+    sizeParent.subItems.push_back({ IDM_PET_SIZE_S, { L"小 (84px)", false, (curSz <= 95), false, true } });
+    sizeParent.subItems.push_back({ IDM_PET_SIZE_M, { L"中 (108px · 默认)", false, (curSz > 95 && curSz <= 122), false, true } });
+    sizeParent.subItems.push_back({ IDM_PET_SIZE_L, { L"大 (136px)", false, (curSz > 122), false, true } });
+
+    ThemedMenuItemData guideParent{ L"互动手势指南", false, false, false, true };
+    guideParent.subItems.push_back({ IDM_PET_GUIDE_HOVER,     { L"移入轻触 · 15 款日常随机表情（点此试看）", false, false, false, true } });
+    guideParent.subItems.push_back({ IDM_PET_GUIDE_STROKE,    { L"头部左右轻抚 · 摸头杀（点此试看）", false, false, false, true } });
+    guideParent.subItems.push_back({ IDM_PET_GUIDE_TICKLE,    { L"肚皮来回搓动 · 挠痒痒（点此试看）", false, false, false, true } });
+    guideParent.subItems.push_back({ IDM_PET_GUIDE_CIRCLE,    { L"绕身转两圈 · 魔法奇装变身（点此试看）", false, false, false, true } });
+    guideParent.subItems.push_back({ 0,                       { L"", true, false, false, true } });
+    guideParent.subItems.push_back({ IDM_PET_GUIDE_SHORTCUTS, { L"单击面板 · 双击配置 · Ctrl+滚轮缩放", false, false, false, false } });
+
     std::wstring festLabel = (_todayFestival != PetFestival::None)
         ? (std::wstring(L"节日彩蛋（当前：") + GetFestivalInfo(_todayFestival).name + L"）")
         : std::wstring(L"节日彩蛋（12 大节庆自动换装）");
@@ -1235,16 +2176,14 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     entries.push_back({ IDM_PET_POPOVER,      { popLbl, false, false, false, true } });
     entries.push_back({ IDM_PET_MANAGER,      { kOpenManagerLabelZh, false, false, !_state.HasActiveUpdateNotice(), true } });
     entries.push_back({ 0,                    { L"", true, false, false, true } });
-    entries.push_back({ IDM_PET_SHUANG,       { L"白霜 · 温润白毛小狼", false, !is3b, false, true } });
-    entries.push_back({ IDM_PET_SONGQING,     { L"拾光 · 手绘兜帽小狼", false, is3b, false, true } });
+    entries.push_back({ 0,                    std::move(styleParent) });
     entries.push_back({ 0,                    std::move(wardrobeParent) });
     entries.push_back({ 0,                    std::move(freqParent) });
+    entries.push_back({ 0,                    std::move(guideParent) });
     entries.push_back({ IDM_PET_FESTIVAL_EGG, { festLabel, false, _state.petFestivalEggEnabled, false, true } });
     entries.push_back({ IDM_PET_SYNC_COLOR,   { syncLabel, false, _state.petSyncSkinColor, false, true } });
     entries.push_back({ 0,                    { L"", true, false, false, true } });
-    entries.push_back({ IDM_PET_SIZE_S,       { L"尺寸：小 (84px)", false, (curSz <= 95), false, true } });
-    entries.push_back({ IDM_PET_SIZE_M,       { L"尺寸：中 (108px · 默认)", false, (curSz > 95 && curSz <= 122), false, true } });
-    entries.push_back({ IDM_PET_SIZE_L,       { L"尺寸：大 (136px)", false, (curSz > 122), false, true } });
+    entries.push_back({ 0,                    std::move(sizeParent) });
     entries.push_back({ IDM_PET_DOCK,         { L"靠边自动半隐藏", false, _state.petEdgeDock, false, true } });
     entries.push_back({ 0,                    { L"", true, false, false, true } });
     entries.push_back({ IDM_PET_HIDE,         { L"收起到系统托盘", false, false, false, true } });
@@ -1270,6 +2209,26 @@ void PetWindow::ShowContextMenu(POINT screenPt) {
     }
     else if (cmd >= IDM_PET_FREQ_BASE && cmd < static_cast<UINT>(IDM_PET_FREQ_BASE + kPetIdleFreqCount)) {
         if (_cb.onSelectIdleFreq) _cb.onSelectIdleFreq(kPetIdleFreqTable[cmd - IDM_PET_FREQ_BASE].key);
+    }
+    else if (cmd == IDM_PET_GUIDE_HOVER) {
+        _engine.TriggerHoverReaction(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
+    }
+    else if (cmd == IDM_PET_GUIDE_STROKE) {
+        _engine.TriggerHeadStrokeReaction(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
+    }
+    else if (cmd == IDM_PET_GUIDE_TICKLE) {
+        _engine.TriggerBellyTickleReaction(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
+    }
+    else if (cmd == IDM_PET_GUIDE_CIRCLE) {
+        _engine.TriggerCircleMagicReaction(_theme);
+        RenderLayeredFrame();
+        ApplyTickRate();
     }
     else if (cmd == IDM_PET_FESTIVAL_EGG && _cb.onToggleFestivalEgg) _cb.onToggleFestivalEgg(!_state.petFestivalEggEnabled);
     else if (cmd == IDM_PET_SYNC_COLOR && _cb.onToggleSyncSkinColor) _cb.onToggleSyncSkinColor(!_state.petSyncSkinColor);
@@ -1304,6 +2263,23 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             } else if (wParam == kTimerSaveSize) {
                 KillTimer(_hwnd, kTimerSaveSize);
                 FlushPendingSizeSave();
+            } else if (wParam == kTimerHoverEnter) {
+                CancelHoverEnterTimer();
+                if (_mouseHover && !_dragging && !IsPopoverVisible() && !_hoverEnteredThisVisit) {
+                    if (_engine.PeekProgress() >= 0.20f) {
+                        SetTimer(_hwnd, kTimerHoverEnter, 140, nullptr);
+                        _hoverTimerArmed = true;
+                    } else {
+                        DWORD now = GetTickCount();
+                        if (CanTriggerHoverReaction(now)) {
+                            _hoverEnteredThisVisit = true;
+                            _hoverCooldownMs = now;
+                            _engine.TriggerHoverReaction(_theme);
+                            RenderLayeredFrame();
+                            ApplyTickRate();
+                        }
+                    }
+                }
             }
             return 0;
 
@@ -1360,11 +2336,23 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     _anchorX = pr->left;
                     _anchorY = pr->top;
                 }
+                ReleaseCustomCursors();
+                EnsureCustomCursors(_dpi, Is3bSkin(_state.petSkin));
                 UpdateWindowSizeFromState(false, false);
                 RenderLayeredFrame();
             }
             return 0;
         }
+
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT) {
+                EnsureCustomCursors(_dpi, Is3bSkin(_state.petSkin));
+                HCURSOR cur = SelectActiveCursor(GetTickCount());
+                SetCursor(cur ? cur : LoadCursorW(nullptr, IDC_HAND));
+                _lastAppliedCursor = cur;
+                return TRUE;
+            }
+            return DefWindowProcW(_hwnd, msg, wParam, lParam);
 
         case WM_MOUSEMOVE: {
             if (!_trackingLeave) {
@@ -1373,8 +2361,18 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 _trackingLeave = true;
             }
             _lastInHotZoneMs = GetTickCount();
+            POINT ptMove{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
             if (!_mouseHover) {
+                DWORD enterNow = GetTickCount();
                 _mouseHover = true;
+                if (ShouldResetHoverVisitAfterLeave(_lastMouseLeaveMs, enterNow)) {
+                    _hoverEnteredThisVisit = false;
+                }
+                _hoverSettlePt = ptMove;
+                if (CanTriggerHoverReaction(enterNow)) {
+                    SetTimer(_hwnd, kTimerHoverEnter, 190, nullptr);
+                    _hoverTimerArmed = true;
+                }
                 ApplyTickRate();
             }
             if (_dragging) {
@@ -1401,15 +2399,60 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                 }
             } else {
-                // Gentle head-stroke detection ("摸头杀") in upper pet region without opening popover
-                POINT pt{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
-                if (pt.y >= static_cast<int>(_winH * 0.22f) && pt.y <= static_cast<int>(_winH * 0.72f)) {
+                if (IsPopoverVisible()) {
+                    CancelHoverEnterTimer();
+                    ResetTouchGestures();
+                    return 0;
+                }
+                POINT pt = ptMove;
+                DWORD now = GetTickCount();
+                float s = ScaleFromDpi(_dpi);
+                float cx = static_cast<float>(_winW) * 0.5f;
+                float normX = std::max(-1.0f, std::min(1.0f, (static_cast<float>(pt.x) - cx) / std::max(1.0f, cx)));
+                _engine.SetHoverTilt(normX * 5.5f);
+
+                // Priority 1: Wide-area 2-circle swirl gesture -> progressive vector magic halo + 1-circle pulse + costume transform
+                bool swirlingNow = false;
+                if (ProcessSwirlPoint(pt, now, s, swirlingNow)) {
+                    return 0;
+                }
+
+                if (_hoverTimerArmed) {
+                    if (IsGestureInProgressForHover(_strokeFlips, _tickleFlips, _swirlAccumRad) || _engine.HasActiveAction()) {
+                        CancelHoverEnterTimer();
+                        _hoverEnteredThisVisit = true;
+                    } else if (std::abs(pt.x - _hoverSettlePt.x) + std::abs(pt.y - _hoverSettlePt.y) >= static_cast<int>(20.0f * s)) {
+                        _hoverSettlePt = pt;
+                        SetTimer(_hwnd, kTimerHoverEnter, 190, nullptr);
+                    }
+                }
+
+                if (swirlingNow) {
+                    _strokeHasPos = false;
+                    _strokeFlips = 0;
+                    _strokeAccumPx = 0;
+                    _strokeLastDir = 0;
+                    _tickleHasPos = false;
+                    _tickleFlips = 0;
+                    _tickleAccumPx = 0;
+                    _tickleLastDirX = 0;
+                    _tickleLastDirY = 0;
+                    return 0;
+                }
+
+                // Priority 2: Anatomical Head Stroke (22%..66%) vs Belly Tickle (66%..96%)
+                PetTouchZone zone = ClassifyTouchZone(pt.y, _winH);
+                if (zone == PetTouchZone::Head) {
+                    _tickleHasPos = false;
+                    _tickleFlips = 0;
+                    _tickleAccumPx = 0;
+                    _tickleLastDirX = 0;
+                    _tickleLastDirY = 0;
                     if (_strokeHasPos) {
                         int dx = pt.x - _strokeLastX;
                         if (std::abs(dx) >= 2) {
-                            DWORD now = GetTickCount();
                             int dir = (dx > 0) ? 1 : -1;
-                            if (_strokeLastDir != 0 && dir != _strokeLastDir && (now - _strokeLastFlipMs) < 600u) {
+                            if (_strokeLastDir != 0 && dir != _strokeLastDir && (now - _strokeLastFlipMs) < 650u) {
                                 ++_strokeFlips;
                             } else if ((now - _strokeLastFlipMs) > 700u) {
                                 _strokeFlips = 1;
@@ -1418,13 +2461,25 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                             _strokeLastDir = dir;
                             _strokeLastFlipMs = now;
                             _strokeAccumPx += std::abs(dx);
-                            int distReq = static_cast<int>(45.0f * ScaleFromDpi(_dpi));
-                            if (_strokeFlips >= 3 && _strokeAccumPx >= distReq && (now - _strokeCooldownMs) > 1800u) {
+                            if (_strokeFlips >= 1) {
+                                _engine.SetPetSquish(0.045f);
+                                _activePetCursorUntilMs = now + 260u;
+                                _petCursorPose = (dir < 0) ? 0 : 2;
+                                ApplyActiveCursor(now);
+                            }
+                            int distReq = static_cast<int>(32.0f * s);
+                            if (_strokeFlips >= 2 && _strokeAccumPx >= distReq &&
+                                (_strokeCooldownMs == 0 || (now - _strokeCooldownMs) >= 1400u) &&
+                                (_gestureGlobalCooldownMs == 0 || (now - _gestureGlobalCooldownMs) >= 300u)) {
                                 _strokeCooldownMs = now;
-                                _strokeFlips = 0;
-                                _strokeAccumPx = 0;
-                                _engine.NoteDirectUserInteraction();
-                                _engine.TriggerAction(_engine.NextStrokeExpression(), _theme, true);
+                                _gestureGlobalCooldownMs = now;
+                                _hoverEnteredThisVisit = true;
+                                _activePetCursorUntilMs = now + 320u;
+                                _petCursorPose = (dir < 0) ? 0 : 2;
+                                ApplyActiveCursor(now);
+                                CancelHoverEnterTimer();
+                                ResetTouchGestures();
+                                _engine.TriggerHeadStrokeReaction(_theme);
                                 RenderLayeredFrame();
                                 ApplyTickRate();
                             }
@@ -1432,10 +2487,67 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     _strokeLastX = pt.x;
                     _strokeHasPos = true;
+                } else if (zone == PetTouchZone::Belly) {
+                    _strokeHasPos = false;
+                    _strokeFlips = 0;
+                    _strokeAccumPx = 0;
+                    _strokeLastDir = 0;
+                    if (_tickleHasPos) {
+                        int dx = pt.x - _tickleLastX;
+                        int dy = pt.y - _tickleLastY;
+                        int dirX = (std::abs(dx) >= 2) ? ((dx > 0) ? 1 : -1) : 0;
+                        int dirY = (std::abs(dy) >= 2) ? ((dy > 0) ? 1 : -1) : 0;
+                        if (dirX != 0 || dirY != 0) {
+                            bool flipped = false;
+                            if (dirX != 0 && _tickleLastDirX != 0 && dirX != _tickleLastDirX) flipped = true;
+                            if (dirY != 0 && _tickleLastDirY != 0 && dirY != _tickleLastDirY) flipped = true;
+                            if (flipped && (now - _tickleLastFlipMs) < 550u) {
+                                ++_tickleFlips;
+                            } else if ((now - _tickleLastFlipMs) > 650u) {
+                                _tickleFlips = 1;
+                                _tickleAccumPx = 0;
+                            }
+                            if (dirX != 0) _tickleLastDirX = dirX;
+                            if (dirY != 0) _tickleLastDirY = dirY;
+                            if (flipped || _tickleFlips == 1) _tickleLastFlipMs = now;
+                            _tickleAccumPx += std::abs(dx) + std::abs(dy);
+                            if (_tickleFlips >= 1) {
+                                _activePetCursorUntilMs = now + 260u;
+                                _petCursorPose = (dirX < 0) ? 0 : ((dirX > 0) ? 2 : ((_tickleFlips & 1) ? 0 : 2));
+                                ApplyActiveCursor(now);
+                                _engine.SetHoverTilt(static_cast<float>(dirX != 0 ? dirX : 1) * 4.5f);
+                            }
+                            int distReq = static_cast<int>(26.0f * s);
+                            if (_tickleFlips >= 2 && _tickleAccumPx >= distReq &&
+                                (_tickleCooldownMs == 0 || (now - _tickleCooldownMs) >= 1400u) &&
+                                (_gestureGlobalCooldownMs == 0 || (now - _gestureGlobalCooldownMs) >= 300u)) {
+                                _tickleCooldownMs = now;
+                                _gestureGlobalCooldownMs = now;
+                                _hoverEnteredThisVisit = true;
+                                _activePetCursorUntilMs = now + 320u;
+                                _petCursorPose = (dirX < 0) ? 0 : ((dirX > 0) ? 2 : ((_tickleFlips & 1) ? 0 : 2));
+                                ApplyActiveCursor(now);
+                                CancelHoverEnterTimer();
+                                ResetTouchGestures();
+                                _engine.TriggerBellyTickleReaction(_theme);
+                                RenderLayeredFrame();
+                                ApplyTickRate();
+                            }
+                        }
+                    }
+                    _tickleLastX = pt.x;
+                    _tickleLastY = pt.y;
+                    _tickleHasPos = true;
                 } else {
                     _strokeHasPos = false;
                     _strokeFlips = 0;
                     _strokeAccumPx = 0;
+                    _strokeLastDir = 0;
+                    _tickleHasPos = false;
+                    _tickleFlips = 0;
+                    _tickleAccumPx = 0;
+                    _tickleLastDirX = 0;
+                    _tickleLastDirY = 0;
                 }
             }
             return 0;
@@ -1463,10 +2575,20 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             _trackingLeave = false;
             _mouseHover = false;
+            _lastMouseLeaveMs = GetTickCount();
+            _activePetCursorUntilMs = 0;
+            _lastAppliedCursor = nullptr;
+            CancelHoverEnterTimer();
+            // Keep swirl tracker & _hoverEnteredThisVisit alive across brief edge-grazes!
             _strokeHasPos = false;
             _strokeFlips = 0;
             _strokeAccumPx = 0;
             _strokeLastDir = 0;
+            _tickleHasPos = false;
+            _tickleFlips = 0;
+            _tickleAccumPx = 0;
+            _tickleLastDirX = 0;
+            _tickleLastDirY = 0;
             if (IsCursorInEdgeHotZone()) {
                 _lastInHotZoneMs = GetTickCount();
             }
@@ -1474,6 +2596,7 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_LBUTTONDOWN: {
+            CancelHoverEnterTimer();
             POINT curPt{};
             GetCursorPos(&curPt);
             DWORD nowMs = GetTickCount();
@@ -1500,6 +2623,8 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             _dragStartScreen = curPt;
             _dragStartLoc = POINT{ _anchorX, _anchorY };
             _lastDragX = curPt.x;
+            _cursorCurl = (std::max)(_cursorCurl, 0.22f);
+            ApplyActiveCursor(nowMs);
             SetCapture(_hwnd);
             ApplyTickRate();
             return 0;
@@ -1521,8 +2646,7 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     _engine.TriggerAction(_dragDropAlt ? PetExpr::Surprised : PetExpr::Curious, _theme, true);
                     RenderLayeredFrame();
                 } else {
-                    _engine.TriggerClickReaction(_theme);
-                    RenderLayeredFrame();
+                    CancelHoverEnterTimer();
                     DWORD nowMs = GetTickCount();
                     DWORD maxDblMs = EffectiveDoubleClickMaxMs();
                     DWORD elapsed = nowMs - _firstClickDownMs;
@@ -1543,6 +2667,8 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_RBUTTONUP: {
             CancelPendingSingleClick();
+            CancelHoverEnterTimer();
+            if (_cb.onDismissPopover) _cb.onDismissPopover();
             POINT pt{};
             GetCursorPos(&pt);
             ShowContextMenu(pt);
@@ -1575,7 +2701,9 @@ bool PetWindow::RenderAuditPng(
     bool testJumpPeak,
     bool showUpdateBadge,
     bool showUpdateBubble,
-    UINT dpi) {
+    UINT dpi,
+    const wchar_t* bubbleTextOverride,
+    float auditSwirlProgress) {
     if (!d2d || !dwrite) return false;
     if (!sprites.EnsurePetSkin(petSkin, themePreset, syncSkinColor)) return false;
     bool useFest = (forceFestival != PetFestival::None) &&
@@ -1645,13 +2773,17 @@ bool PetWindow::RenderAuditPng(
         PetMotionEngine eng;
         if (testJumpPeak) eng.SetAuditJumpPeak(expr, useFest && festBmp != nullptr);
         else eng.SetStaticForAudit(expr, useFest && festBmp != nullptr);
+        if (auditSwirlProgress > 0.01f) {
+            eng.SetAuditSwirlCharge(auditSwirlProgress, -1.5707963f + auditSwirlProgress * 6.2831853f, auditSwirlProgress >= 0.50f);
+        }
         RECT rc{ 0, 0, w, h };
         rt->BindDC(mDc, &rc);
         rt->BeginDraw();
         rt->Clear(ToD2D(theme.windowBg));
         eng.Render(rt, bmps, festBmp, static_cast<float>(w), static_cast<float>(h), theme, br, pFmt, true);
         if (showUpdateBadge || showUpdateBubble) {
-            RenderUpdateOverlay(rt, br, bFmt, static_cast<float>(w), static_cast<float>(h), theme, showUpdateBadge, showUpdateBubble, 1.0f, L"松韵 v1.4.0");
+            std::wstring bTxt = (bubbleTextOverride && bubbleTextOverride[0] != L'\0') ? bubbleTextOverride : L"松韵 v1.4.0";
+            RenderUpdateOverlay(rt, br, bFmt, static_cast<float>(w), static_cast<float>(h), theme, showUpdateBadge, showUpdateBubble, 1.0f, bTxt);
         }
         if (SUCCEEDED(rt->EndDraw())) {
             bool topClear = true;

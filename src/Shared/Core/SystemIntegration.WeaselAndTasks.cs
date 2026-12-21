@@ -14,6 +14,14 @@ using Microsoft.Win32;
 
 namespace RimeWeaselSuite
 {
+    public enum ScheduledTaskQueryState
+    {
+        Enabled = 0,
+        Disabled = 1,
+        NotFound = 2,
+        AccessDenied = 3
+    }
+
     public static partial class SystemIntegration
     {
         public static int CompareVersions(string a, string b)
@@ -944,16 +952,299 @@ namespace RimeWeaselSuite
             }
         }
 
-        public static bool IsScheduledTaskEnabled(string taskName)
+        [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation", SetLastError = true)]
+        private static extern bool TaskGetTokenInformation(
+            IntPtr TokenHandle,
+            int TokenInformationClass,
+            IntPtr TokenInformation,
+            int TokenInformationLength,
+            out int ReturnLength);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TASK_SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TASK_TOKEN_USER
+        {
+            public TASK_SID_AND_ATTRIBUTES User;
+        }
+
+        private static string GetCurrentUserSid()
         {
             try
             {
-                return RunCommandHidden("schtasks.exe", "/Query /TN \"" + taskName + "\"", 8000, Path.GetTempPath()) == 0;
+                using (WindowsIdentity wi = WindowsIdentity.GetCurrent())
+                {
+                    if (wi != null && wi.User != null) return wi.User.Value ?? "";
+                }
             }
-            catch
+            catch { }
+            return "";
+        }
+
+        private static string GetInteractiveDesktopUserSid()
+        {
+            IntPtr hProc = IntPtr.Zero;
+            IntPtr hToken = IntPtr.Zero;
+            IntPtr buf = IntPtr.Zero;
+            try
             {
+                IntPtr shellWnd = GetShellWindow();
+                if (shellWnd != IntPtr.Zero)
+                {
+                    uint shellPid = 0;
+                    GetWindowThreadProcessId(shellWnd, out shellPid);
+                    if (shellPid != 0)
+                    {
+                        hProc = OpenProcess(0x1000u /* PROCESS_QUERY_LIMITED_INFORMATION */, false, shellPid);
+                        if (hProc != IntPtr.Zero && OpenProcessToken(hProc, 0x0008u /* TOKEN_QUERY */, out hToken))
+                        {
+                            int needed = 0;
+                            TaskGetTokenInformation(hToken, 1 /* TokenUser */, IntPtr.Zero, 0, out needed);
+                            if (needed > 0)
+                            {
+                                buf = Marshal.AllocHGlobal(needed);
+                                if (TaskGetTokenInformation(hToken, 1 /* TokenUser */, buf, needed, out needed))
+                                {
+                                    TASK_TOKEN_USER tu = (TASK_TOKEN_USER)Marshal.PtrToStructure(buf, typeof(TASK_TOKEN_USER));
+                                    if (tu.User.Sid != IntPtr.Zero)
+                                    {
+                                        return new SecurityIdentifier(tu.User.Sid).Value ?? "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+                if (hToken != IntPtr.Zero) CloseHandle(hToken);
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
+            return GetCurrentUserSid();
+        }
+
+        public static string BuildUserTaskSddl(string targetUserSid)
+        {
+            if (string.IsNullOrWhiteSpace(targetUserSid)) return null;
+            return "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + targetUserSid.Trim() + ")(A;;FR;;;BU)";
+        }
+
+        public static string BuildScheduledTaskPrincipalXml(string targetUserSid)
+        {
+            if (!string.IsNullOrWhiteSpace(targetUserSid))
+            {
+                return "<Principals><Principal id=\"Author\"><UserId>" +
+                    System.Security.SecurityElement.Escape(targetUserSid.Trim()) +
+                    "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>";
+            }
+            return "<Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>";
+        }
+
+        private static int ExtractComErrorCode(Exception ex)
+        {
+            Exception cur = ex;
+            while (cur is TargetInvocationException && cur.InnerException != null)
+            {
+                cur = cur.InnerException;
+            }
+            COMException comEx = cur as COMException;
+            return comEx != null ? comEx.ErrorCode : 0;
+        }
+
+        private static int RunCommandCaptureHidden(string fileName, string arguments, int timeoutMs, string workingDir, out string stdOut, out string stdErr)
+        {
+            stdOut = "";
+            stdErr = "";
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            if (!string.IsNullOrEmpty(workingDir) && Directory.Exists(workingDir))
+            {
+                psi.WorkingDirectory = workingDir;
+            }
+            var sbOut = new StringBuilder();
+            var sbErr = new StringBuilder();
+            using (var proc = new Process { StartInfo = psi })
+            {
+                proc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data != null) { lock (sbOut) { sbOut.AppendLine(e.Data); } }
+                };
+                proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data != null) { lock (sbErr) { sbErr.AppendLine(e.Data); } }
+                };
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+                if (!proc.WaitForExit(timeoutMs))
+                {
+                    try { proc.Kill(); } catch { }
+                    return -1;
+                }
+                proc.WaitForExit();
+                lock (sbOut) { stdOut = sbOut.ToString(); }
+                lock (sbErr) { stdErr = sbErr.ToString(); }
+                return proc.ExitCode;
+            }
+        }
+
+        public static ScheduledTaskQueryState QueryScheduledTaskState(string taskName)
+        {
+            if (string.IsNullOrWhiteSpace(taskName)) return ScheduledTaskQueryState.NotFound;
+
+            object service = null;
+            object rootFolder = null;
+            object task = null;
+            bool comAttempted = false;
+            try
+            {
+                Type schedType = Type.GetTypeFromProgID("Schedule.Service");
+                if (schedType != null)
+                {
+                    comAttempted = true;
+                    service = Activator.CreateInstance(schedType);
+                    schedType.InvokeMember("Connect", BindingFlags.InvokeMethod, null, service, new object[] { null, null, null, null });
+                    rootFolder = service.GetType().InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, service, new object[] { "\\" });
+                    task = rootFolder.GetType().InvokeMember("GetTask", BindingFlags.InvokeMethod, null, rootFolder, new object[] { taskName });
+                    object enabledObj = task.GetType().InvokeMember("Enabled", BindingFlags.GetProperty, null, task, null);
+                    bool enabled = (enabledObj is bool) ? (bool)enabledObj : true;
+                    return enabled ? ScheduledTaskQueryState.Enabled : ScheduledTaskQueryState.Disabled;
+                }
+            }
+            catch (Exception ex)
+            {
+                int hr = ExtractComErrorCode(ex);
+                if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003))
+                {
+                    return ScheduledTaskQueryState.NotFound;
+                }
+                if (hr == unchecked((int)0x80070005))
+                {
+                    return ScheduledTaskQueryState.AccessDenied;
+                }
+                comAttempted = false;
+            }
+            finally
+            {
+                if (task != null && Marshal.IsComObject(task)) { try { Marshal.FinalReleaseComObject(task); } catch { } }
+                if (rootFolder != null && Marshal.IsComObject(rootFolder)) { try { Marshal.FinalReleaseComObject(rootFolder); } catch { } }
+                if (service != null && Marshal.IsComObject(service)) { try { Marshal.FinalReleaseComObject(service); } catch { } }
+            }
+
+            if (comAttempted)
+            {
+                return ScheduledTaskQueryState.NotFound;
+            }
+
+            try
+            {
+                string so, se;
+                int code = RunCommandCaptureHidden("schtasks.exe", "/Query /TN \"" + taskName + "\"", 8000, Path.GetTempPath(), out so, out se);
+                string combined = (so ?? "") + "\n" + (se ?? "");
+                if (code == 0)
+                {
+                    if (combined.IndexOf("Disabled", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        combined.IndexOf("已禁用", StringComparison.Ordinal) >= 0)
+                    {
+                        return ScheduledTaskQueryState.Disabled;
+                    }
+                    return ScheduledTaskQueryState.Enabled;
+                }
+                if (combined.IndexOf("Access is denied", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    combined.IndexOf("拒绝访问", StringComparison.Ordinal) >= 0)
+                {
+                    return ScheduledTaskQueryState.AccessDenied;
+                }
+            }
+            catch { }
+            return ScheduledTaskQueryState.NotFound;
+        }
+
+        private static bool TryRegisterScheduledTaskCom(string taskName, string xml, string sddl, out int hrOut)
+        {
+            hrOut = 0;
+            object service = null;
+            object rootFolder = null;
+            object registered = null;
+            try
+            {
+                Type schedType = Type.GetTypeFromProgID("Schedule.Service");
+                if (schedType == null)
+                {
+                    hrOut = unchecked((int)0x80040154);
+                    return false;
+                }
+                service = Activator.CreateInstance(schedType);
+                schedType.InvokeMember("Connect", BindingFlags.InvokeMethod, null, service, new object[] { null, null, null, null });
+                rootFolder = service.GetType().InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, service, new object[] { "\\" });
+                object sddlArg = string.IsNullOrEmpty(sddl) ? null : (object)sddl;
+                registered = rootFolder.GetType().InvokeMember(
+                    "RegisterTask",
+                    BindingFlags.InvokeMethod,
+                    null,
+                    rootFolder,
+                    new object[] { taskName, xml, 6 /* TASK_CREATE_OR_UPDATE */, null, null, 3 /* TASK_LOGON_INTERACTIVE_TOKEN */, sddlArg });
+                return registered != null;
+            }
+            catch (Exception ex)
+            {
+                hrOut = ExtractComErrorCode(ex);
                 return false;
             }
+            finally
+            {
+                if (registered != null && Marshal.IsComObject(registered)) { try { Marshal.FinalReleaseComObject(registered); } catch { } }
+                if (rootFolder != null && Marshal.IsComObject(rootFolder)) { try { Marshal.FinalReleaseComObject(rootFolder); } catch { } }
+                if (service != null && Marshal.IsComObject(service)) { try { Marshal.FinalReleaseComObject(service); } catch { } }
+            }
+        }
+
+        private static bool TryDeleteScheduledTaskCom(string taskName)
+        {
+            object service = null;
+            object rootFolder = null;
+            try
+            {
+                Type schedType = Type.GetTypeFromProgID("Schedule.Service");
+                if (schedType == null) return false;
+                service = Activator.CreateInstance(schedType);
+                schedType.InvokeMember("Connect", BindingFlags.InvokeMethod, null, service, new object[] { null, null, null, null });
+                rootFolder = service.GetType().InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, service, new object[] { "\\" });
+                rootFolder.GetType().InvokeMember("DeleteTask", BindingFlags.InvokeMethod, null, rootFolder, new object[] { taskName, 0 });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                int hr = ExtractComErrorCode(ex);
+                if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003)) return true;
+                return false;
+            }
+            finally
+            {
+                if (rootFolder != null && Marshal.IsComObject(rootFolder)) { try { Marshal.FinalReleaseComObject(rootFolder); } catch { } }
+                if (service != null && Marshal.IsComObject(service)) { try { Marshal.FinalReleaseComObject(service); } catch { } }
+            }
+        }
+
+        public static bool IsScheduledTaskEnabled(string taskName)
+        {
+            return QueryScheduledTaskState(taskName) == ScheduledTaskQueryState.Enabled;
         }
 
         public static string BuildScheduledTaskTriggerXml(bool weekly, string triggerTimeHHmm)
@@ -1011,9 +1302,14 @@ namespace RimeWeaselSuite
         {
             if (!enabled)
             {
-                if (!IsScheduledTaskEnabled(taskName))
+                if (QueryScheduledTaskState(taskName) == ScheduledTaskQueryState.NotFound)
                 {
                     if (log != null) log("计划任务已关闭: " + taskName);
+                    return true;
+                }
+                if (TryDeleteScheduledTaskCom(taskName))
+                {
+                    if (log != null) log("已关闭计划任务: " + taskName);
                     return true;
                 }
                 int delCode = RunCommandHidden("schtasks.exe", "/Delete /TN \"" + taskName + "\" /F", 10000, Path.GetTempPath());
@@ -1027,6 +1323,10 @@ namespace RimeWeaselSuite
             }
 
             string triggerXml = BuildScheduledTaskTriggerXml(freq, dayOfWeek, dayOfMonth, intervalHours, triggerTimeHHmm);
+            bool isAdmin = IsAdministrator();
+            string targetSid = isAdmin ? GetInteractiveDesktopUserSid() : GetCurrentUserSid();
+            string principalXml = BuildScheduledTaskPrincipalXml(targetSid);
+            string sddl = isAdmin ? BuildUserTaskSddl(targetSid) : null;
 
             string escapedExe = System.Security.SecurityElement.Escape(exePath);
             string escapedArgs = System.Security.SecurityElement.Escape(args ?? "");
@@ -1036,7 +1336,7 @@ namespace RimeWeaselSuite
                 "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
                 "  <RegistrationInfo><Description>SongYun Input Suite Automation</Description></RegistrationInfo>\r\n" +
                 "  <Triggers>" + triggerXml + "</Triggers>\r\n" +
-                "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n" +
+                "  " + principalXml + "\r\n" +
                 "  <Settings>\r\n" +
                 "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
                 "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
@@ -1051,6 +1351,18 @@ namespace RimeWeaselSuite
                 "  <Actions Context=\"Author\"><Exec><Command>" + escapedExe + "</Command><Arguments>" + escapedArgs + "</Arguments><WorkingDirectory>" + escapedWorkDir + "</WorkingDirectory></Exec></Actions>\r\n" +
                 "</Task>";
 
+            int hr;
+            if (TryRegisterScheduledTaskCom(taskName, xml, sddl, out hr))
+            {
+                if (log != null) log("已启用计划任务: " + taskName);
+                return true;
+            }
+            if (isAdmin && !string.IsNullOrEmpty(sddl) && TryRegisterScheduledTaskCom(taskName, xml, null, out hr))
+            {
+                if (log != null) log("已启用计划任务（默认安全描述符）: " + taskName);
+                return true;
+            }
+
             string tmpXml = Path.Combine(Path.GetTempPath(), taskName + "_" + Guid.NewGuid().ToString("N") + ".xml");
             try
             {
@@ -1060,7 +1372,7 @@ namespace RimeWeaselSuite
                 {
                     log(code == 0
                         ? "已启用计划任务: " + taskName
-                        : "计划任务注册失败 (" + taskName + ", exit=" + code + ")");
+                        : "计划任务注册失败 (" + taskName + ", hr=0x" + hr.ToString("X8") + ", exit=" + code + ")");
                 }
                 return code == 0;
             }
@@ -1175,9 +1487,14 @@ namespace RimeWeaselSuite
         {
             if (!enabled)
             {
-                if (!IsScheduledTaskEnabled(TaskWarmupName))
+                if (QueryScheduledTaskState(TaskWarmupName) == ScheduledTaskQueryState.NotFound)
                 {
                     if (log != null) log("开机预热任务已关闭: " + TaskWarmupName);
+                    return true;
+                }
+                if (TryDeleteScheduledTaskCom(TaskWarmupName))
+                {
+                    if (log != null) log("已关闭开机预热任务: " + TaskWarmupName);
                     return true;
                 }
                 int delCode = RunCommandHidden("schtasks.exe", "/Delete /TN \"" + TaskWarmupName + "\" /F", 10000, Path.GetTempPath());
@@ -1189,6 +1506,11 @@ namespace RimeWeaselSuite
                 }
                 return delCode == 0;
             }
+
+            bool isAdmin = IsAdministrator();
+            string targetSid = isAdmin ? GetInteractiveDesktopUserSid() : GetCurrentUserSid();
+            string principalXml = BuildScheduledTaskPrincipalXml(targetSid);
+            string sddl = isAdmin ? BuildUserTaskSddl(targetSid) : null;
 
             string escapedExe = System.Security.SecurityElement.Escape(exePath);
             string escapedWorkDir = System.Security.SecurityElement.Escape(Path.GetDirectoryName(exePath) ?? "");
@@ -1204,7 +1526,7 @@ namespace RimeWeaselSuite
                     "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
                     "  <RegistrationInfo><Description>Rime Weasel OneClick Suite Cache Warmup</Description></RegistrationInfo>\r\n" +
                     "  <Triggers>" + triggerCandidates[ti] + "</Triggers>\r\n" +
-                    "  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n" +
+                    "  " + principalXml + "\r\n" +
                     "  <Settings>\r\n" +
                     "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
                     "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
@@ -1219,6 +1541,14 @@ namespace RimeWeaselSuite
                     "  <Actions Context=\"Author\"><Exec><Command>" + escapedExe + "</Command><Arguments>--warmup</Arguments><WorkingDirectory>" + escapedWorkDir + "</WorkingDirectory></Exec></Actions>\r\n" +
                     "</Task>";
 
+                int hr;
+                if (TryRegisterScheduledTaskCom(TaskWarmupName, xml, sddl, out hr) ||
+                    (isAdmin && !string.IsNullOrEmpty(sddl) && TryRegisterScheduledTaskCom(TaskWarmupName, xml, null, out hr)))
+                {
+                    if (log != null) log(ti == 0 ? "已启用开机、4小时周期及唤醒预热任务: " + TaskWarmupName : "已启用开机预热任务: " + TaskWarmupName);
+                    return true;
+                }
+
                 string tmpXml = Path.Combine(Path.GetTempPath(), TaskWarmupName + "_" + Guid.NewGuid().ToString("N") + ".xml");
                 try
                 {
@@ -1231,7 +1561,7 @@ namespace RimeWeaselSuite
                     }
                     if (ti == triggerCandidates.Length - 1)
                     {
-                        if (log != null) log("开机预热任务注册失败 (" + TaskWarmupName + ", exit=" + code + ")");
+                        if (log != null) log("开机预热任务注册失败 (" + TaskWarmupName + ", hr=0x" + hr.ToString("X8") + ", exit=" + code + ")");
                         return false;
                     }
                 }

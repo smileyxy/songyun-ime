@@ -628,18 +628,33 @@ namespace RimeWeaselSuite
                     _companionCards[i].Bounds = new Rectangle(x, curY, w, tileH);
                 }
             }
-            curY += tileH + (int)Math.Round(8f * s);
+            curY += tileH + (int)Math.Round(5f * s);
+            if (_pnlPetGestureStrip != null && _pnlPetGestureStrip.Visible)
+            {
+                string guideTxt = "触摸互动：移入随机 · 头部摸头杀 · 肚皮挠痒痒 · 转两圈变身 ｜ 单击快捷面板 · 双击配置 · 拖拽移动";
+                Font guideFnt = _lblCompPopSub != null ? _lblCompPopSub.Font : _pnlPetGestureStrip.Font;
+                int txtAvailW = Math.Max(40, cardW - (int)Math.Round(34f * s));
+                int txtH = UiDraw.MeasureWrappedHeight(_pnlPetGestureStrip, guideTxt, guideFnt, txtAvailW, 14);
+                int stripH = Math.Max((int)Math.Round(22f * s), txtH + (int)Math.Round(7f * s));
+                _pnlPetGestureStrip.Bounds = new Rectangle(padX, curY, cardW, stripH);
+                _pnlPetGestureStrip.Invalidate();
+                curY += stripH + (int)Math.Round(5f * s);
+            }
+            else
+            {
+                curY += (int)Math.Round(3f * s);
+            }
 
             _cardCompanionList.Location = new Point(padX, curY);
             _cardCompanionList.Width = cardW;
 
             int inPad = (int)Math.Round(16f * s);
             int innerW = cardW - inPad * 2;
-            int y = (int)Math.Round(6f * s);
+            int y = (int)Math.Round(4f * s);
             int titleH = Math.Max((int)Math.Round(18f * s), UiDraw.MeasureTextForControl(_lblCompPopTitle, "Ag中文Py", _lblCompPopTitle.Font, new Size(400, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height + 1);
             int subH = Math.Max((int)Math.Round(16f * s), UiDraw.MeasureTextForControl(_lblCompPopSub, "Ag中文Py", _lblCompPopSub.Font, new Size(400, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height + 1);
             int rowSpan = titleH + subH;
-            int rowGap = Math.Max(2, (int)Math.Round(2f * s));
+            int rowGap = Math.Max(1, (int)Math.Round(1f * s));
             int togW = (int)Math.Round(40f * s);
             int togH = (int)Math.Round(22f * s);
             int ctlGap = (int)Math.Round(10f * s);
@@ -754,8 +769,8 @@ namespace RimeWeaselSuite
             _lblPetUpdateNotifySub.Bounds = new Rectangle(inPad, y + titleH, txt9W, subH);
             _chkPetUpdateNotify.Bounds = new Rectangle(cardW - inPad - togW, y + Math.Max(0, (rowSpan - togH) / 2), togW, togH);
 
-            _cardCompanionList.Height = _lblPetUpdateNotifySub.Bottom + (int)Math.Round(6f * s);
-            curY = _cardCompanionList.Bottom + gap;
+            _cardCompanionList.Height = _lblPetUpdateNotifySub.Bottom + (int)Math.Round(4f * s);
+            curY = _cardCompanionList.Bottom + (int)Math.Round(6f * s);
         }
 
         private void LayoutKeysPage(int cardW, int padX, int gap, float s, ref int curY)

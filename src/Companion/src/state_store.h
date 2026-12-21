@@ -22,6 +22,7 @@ struct CompanionState {
     std::wstring petCostume = L"auto";
     std::wstring petIdleFreq = L"normal";
     bool petFestivalEggEnabled = true;
+    bool petGestureHintShown = false;
     int petPosX = -1;
     int petPosY = -1;
     int petSizePx = 108;

@@ -33,6 +33,8 @@ public:
     float PeekProgress() const { return _peekProgress; }
 
     void SetDragTilt(float velocityX);
+    void SetHoverTilt(float deg);
+    void SetPetSquish(float amount);
     void SetIdleFreq(PetIdleFreq freq);
     void NoteDirectUserInteraction();
     void UpdateTypingActivity(bool candidateVisible, float dt, bool allowAutoIdles, const ThemeColors& pal);
@@ -41,12 +43,22 @@ public:
     void TriggerAction(PetExpr expr, const ThemeColors& pal, bool emitParticles);
     void TriggerMagicTransform(const ThemeColors& pal);
     void TriggerClickReaction(const ThemeColors& pal);
+    void TriggerHoverReaction(const ThemeColors& pal);
+    void TriggerHeadStrokeReaction(const ThemeColors& pal);
+    void TriggerBellyTickleReaction(const ThemeColors& pal);
+    void TriggerCircleMagicReaction(const ThemeColors& pal);
+    void EmitSwirlHintSparkle(const ThemeColors& pal);
+    void EmitSwirlOneCirclePulse(const ThemeColors& pal);
+    void SetSwirlCharge(float targetProgress, float orbitAngleRad);
+    float SwirlChargeVisual() const { return _swirlVisAlpha; }
+    void SetAuditSwirlCharge(float progress, float orbitAngleRad, bool pulseActive);
     PetExpr NextClickExpression();
     PetExpr NextAutoExpression(PetExpr excludeExpr = PetExpr::Idle);
     PetExpr NextStrokeExpression();
     PetExpr CurrentExpr() const { return _curExpr; }
     bool CurrentIsFestival() const { return _curIsFestival; }
     bool HasActiveAction() const { return _hasAction; }
+    size_t ParticleCount() const { return _particles.size(); }
     void SetStaticForAudit(PetExpr expr, bool useFestival = false);
     void SetAuditJumpPeak(PetExpr expr, bool useFestival = false);
     void Step(float dt, bool allowAutoIdles, const ThemeColors& pal);
@@ -68,6 +80,8 @@ private:
     void EmitMagicStarburst(const ThemeColors& pal);
     void EmitFestivalParticles();
     void AddParticle(const wchar_t* text, float normX, float normY, float vx, float vy, float life, COLORREF color);
+    PetExpr PopSharedRandomExpr(PetExpr excludeExpr);
+    void MarkExprShown(PetExpr expr);
     void ComputePose(float& outOffX, float& outOffY, float& outScaleX, float& outScaleY, float& outRotDeg) const;
     float RollNextIdleWait();
     float TypingCooldownSec() const;
@@ -91,7 +105,15 @@ private:
 
     float _tiltDeg = 0.0f;
     float _targetTiltDeg = 0.0f;
+    float _petSquish = 0.0f;
+    float _targetPetSquish = 0.0f;
     float _peekProgress = 0.0f;
+    float _swirlTargetProgress = 0.0f;
+    float _swirlProgress = 0.0f;
+    float _swirlVisAlpha = 0.0f;
+    float _swirlOrbitAngle = -1.5707963f;
+    float _swirlPulseElapsed = 0.0f;
+    bool _swirlPulseActive = false;
     float _idleSinceAction = 0.0f;
     float _nextIdleWaitSec = 20.0f;
     float _typingActiveTime = 0.0f;
@@ -105,9 +127,13 @@ private:
     float _poutBiasCooldown = 0.0f;
     uint32_t _rngState = 0x9E3779B9u;
     uint32_t _clickSeq = 0;
+    uint32_t _tickleSeq = 0;
+    uint32_t _circleSeq = 0;
     uint32_t _typingReactSeq = 0;
-    std::vector<PetExpr> _clickBag;
-    std::vector<PetExpr> _autoBag;
+    PetExpr _lastCircleCostume = PetExpr::Idle;
+    PetExpr _lastRandomExpr = PetExpr::Idle;
+    std::vector<PetExpr> _sharedExprBag;
+    std::vector<PetExpr> _costumeBag;
     std::vector<PetParticle> _particles;
 };
 
