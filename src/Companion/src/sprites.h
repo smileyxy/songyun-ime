@@ -19,6 +19,14 @@ struct SpriteBuffer {
     std::vector<uint8_t> pbgra; // pre-multiplied 32-bit BGRA
 };
 
+struct RigArmPatch {
+    int canvasX = 0;
+    int canvasY = 0;
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> pbgra; // pre-multiplied 32-bit BGRA, tight bbox + 2px transparent border
+};
+
 class SpriteBank {
 public:
     SpriteBank() = default;
@@ -31,6 +39,11 @@ public:
 
     bool EnsureFestivalFrame(const std::wstring& petSkin, int festIndex, const std::wstring& themePreset = L"warm_stone", bool syncSkinColor = false);
     void ReleaseFestivalFrame();
+    bool EnsurePetRig(const std::wstring& petSkin, const std::wstring& themePreset = L"warm_stone", bool syncSkinColor = false);
+    void ReleasePetRigCpuBuffers();
+    void ReleasePetRig();
+    const SpriteBuffer* GetPetRigFrame(int rigIndex) const;
+    const RigArmPatch* GetRigArmPatch(bool isLeft) const;
     void ReleaseWicFactory();
     const SpriteBuffer* GetFestivalFrame() const;
 
@@ -49,6 +62,9 @@ private:
     SpriteBuffer _petFrames[kPetFrameCount];
     std::wstring _loadedFestKey;
     SpriteBuffer _festFrame;
+    std::wstring _loadedRigKey;
+    SpriteBuffer _rigFrames[kPetRigFrameCount];
+    RigArmPatch _rigArmPatches[2]; // 0 = left arm, 1 = right arm (~40 KB total retained for 2D skinned mesh)
     SpriteBuffer _brand;
 };
 

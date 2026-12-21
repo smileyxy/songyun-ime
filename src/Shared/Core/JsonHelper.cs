@@ -265,6 +265,19 @@ namespace RimeWeaselSuite
                     {
                         state.PetUpdateNotifyEnabled = true;
                     }
+                    if (json.IndexOf("\"AutoUpdateDictsAndModel\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        state.AutoUpdateDictsAndModel = true;
+                    }
+                    if (json.IndexOf("\"AutoUpdateSuiteSilent\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        state.AutoUpdateSuiteSilent = true;
+                    }
+                    if (json.IndexOf("\"PetTypingShowChars\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        state.PetTypingShowChars = true;
+                    }
+                    state.PetTypingSyncMode = InstalledState.SanitizePetTypingSyncMode(state.PetTypingSyncMode);
                     if (json.IndexOf("\"HotkeyDeleteCandidate\"", StringComparison.OrdinalIgnoreCase) < 0)
                     {
                         state.ResetHotkeysToDefault();
@@ -349,6 +362,8 @@ namespace RimeWeaselSuite
                 target.PetFestivalEggEnabled = disk.PetFestivalEggEnabled;
                 if (disk.PetGestureHintShown) target.PetGestureHintShown = true;
                 target.PetUpdateNotifyEnabled = disk.PetUpdateNotifyEnabled;
+                target.PetTypingSyncMode = InstalledState.SanitizePetTypingSyncMode(disk.PetTypingSyncMode);
+                target.PetTypingShowChars = disk.PetTypingShowChars;
                 target.DismissedSuiteUpdateVersion = disk.DismissedSuiteUpdateVersion ?? "";
                 target.DismissedWeaselUpdateVersion = disk.DismissedWeaselUpdateVersion ?? "";
                 target.PetSizePx = InstalledState.SanitizePetSizePx(disk.PetSizePx);

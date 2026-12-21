@@ -129,30 +129,67 @@ namespace RimeWeaselSuite
             Action<string> log = delegate(string msg) { sb.AppendLine(msg); };
             try
             {
-                bool changed;
-                string newerWeaselVersion;
-                string newerWeaselUrl;
-                long newerWeaselSize;
-                UpdateDictsAndModel(state, statePath, false, null, log, out changed, out newerWeaselVersion, out newerWeaselUrl, out newerWeaselSize);
+                bool changed = false;
+                string newerWeaselVersion = "";
+                string newerWeaselUrl = "";
+                long newerWeaselSize = 0;
+
+                if (state.AutoUpdateDictsAndModel)
+                {
+                    UpdateDictsAndModel(state, statePath, false, null, log, out changed, out newerWeaselVersion, out newerWeaselUrl, out newerWeaselSize);
+                }
+                else
+                {
+                    log("已关闭「自动更新词库与模型」，跳过词库与语法模型拉取。");
+                    string weaselLatest;
+                    bool weaselOk = UpstreamClient.CheckWeaselLatestVersionOnly(state.MirrorMode, state.CustomMirrorPrefix, out weaselLatest, log);
+                    if (weaselOk && !string.IsNullOrEmpty(weaselLatest) &&
+                        !string.IsNullOrEmpty(state.WeaselVersion) &&
+                        SystemIntegration.CompareVersions(weaselLatest, state.WeaselVersion) > 0)
+                    {
+                        newerWeaselVersion = weaselLatest;
+                        log("发现小狼毫新版本 " + weaselLatest + "（当前 " + state.WeaselVersion + "）。");
+                    }
+                }
 
                 SuiteReleaseInfo suiteInfo = UpstreamClient.CheckSuiteLatest(state.MirrorMode, state.CustomMirrorPrefix, log);
                 string newerSuiteVersion = (suiteInfo.Checked && !string.IsNullOrEmpty(suiteInfo.LatestVersion) &&
                     SystemIntegration.CompareVersions(suiteInfo.LatestVersion, ProductIdentity.SuiteVersion) > 0)
                     ? suiteInfo.LatestVersion
                     : "";
+                bool suiteSilentLaunched = false;
+
                 if (!string.IsNullOrEmpty(newerSuiteVersion))
                 {
                     log("发现" + ProductIdentity.SuiteNameZh + "新版本 v" + newerSuiteVersion + "（当前 v" + ProductIdentity.SuiteVersion + "）。");
+                    if (state.AutoUpdateSuiteSilent)
+                    {
+                        suiteSilentLaunched = TryStartSilentSuiteAutoUpgrade(state, suiteInfo, log);
+                    }
+                    else
+                    {
+                        log("已关闭「自动静默升级松韵套件」，回退为气泡提醒手动升级。");
+                    }
                 }
 
                 if (suiteInfo.Checked)
                 {
-                    state.PendingSuiteUpdateVersion = newerSuiteVersion;
+                    state.PendingSuiteUpdateVersion = suiteSilentLaunched ? "" : newerSuiteVersion;
                 }
                 state.PendingWeaselUpdateVersion = newerWeaselVersion ?? "";
                 state.LastQuietUpdateCheckUtc = DateTime.UtcNow.ToString("o");
                 JsonHelper.SaveStatePreservingCompanion(statePath, state);
                 SystemIntegration.SignalNamedEvent(SystemIntegration.CompanionReloadEventName);
+
+                if (suiteSilentLaunched)
+                {
+                    if (!string.IsNullOrEmpty(newerWeaselVersion))
+                    {
+                        ShowUpdateAvailableBalloon(state, "", newerWeaselVersion);
+                    }
+                    WriteLogFile(state, "auto-update.log", sb.ToString());
+                    return 0;
+                }
 
                 if (!string.IsNullOrEmpty(newerSuiteVersion) || !string.IsNullOrEmpty(newerWeaselVersion))
                 {
@@ -167,6 +204,124 @@ namespace RimeWeaselSuite
                 sb.AppendLine("自动更新异常: " + ex.Message);
                 WriteLogFile(state, "auto-update.log", sb.ToString());
                 return 1;
+            }
+        }
+
+        private static bool TryStartSilentSuiteAutoUpgrade(InstalledState state, SuiteReleaseInfo info, Action<string> log)
+        {
+            if (state == null || info == null || string.IsNullOrEmpty(info.LatestVersion)) return false;
+
+            if (SystemIntegration.IsNamedMutexRunning(SystemIntegration.ManagerGuiMutexName))
+            {
+                log("静默升级跳过：检测到配置中心正在运行，改为提醒用户手动确认升级。");
+                return false;
+            }
+
+            bool canWriteNoUac = SuiteUpgradeEngine.CanWriteDirectoryNoElevation(state.ManagerDir) || SystemIntegration.IsAdministrator();
+            if (!canWriteNoUac)
+            {
+                log("静默升级跳过：当前进程对程序目录缺少免提权写权限，避免弹 UAC 打断输入，改为气泡提醒。");
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(info.OnlineSetupUrl))
+            {
+                log("静默升级跳过：未找到在线安装包资产地址，改为气泡提醒。");
+                return false;
+            }
+
+            string expectedSha256 = UpstreamClient.ParseSha256Digest(info.OnlineSetupSha256);
+            if (string.IsNullOrEmpty(expectedSha256) && !string.IsNullOrEmpty(info.Sha256SumsUrl))
+            {
+                expectedSha256 = UpstreamClient.ResolveAssetSha256FromSums(
+                    info.Sha256SumsUrl,
+                    info.OnlineSetupAssetName,
+                    state.MirrorMode,
+                    state.CustomMirrorPrefix,
+                    log);
+            }
+            if (string.IsNullOrEmpty(expectedSha256))
+            {
+                log("静默升级跳过：未能获取远端升级包 SHA-256 摘要，改为气泡提醒。");
+                return false;
+            }
+
+            string safeVer = System.Text.RegularExpressions.Regex.Replace(info.LatestVersion ?? "latest", @"[^A-Za-z0-9._\-]", "");
+            if (string.IsNullOrEmpty(safeVer)) safeVer = "latest";
+            string tmpSetup = Path.Combine(Path.GetTempPath(), "SongYun-SuiteUpgrade-v" + safeVer + "-" + Guid.NewGuid().ToString("N") + ".exe");
+            string tmpUpdater = Path.Combine(Path.GetTempPath(), "SongYun-SuiteUpdater-v" + safeVer + "-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                string stubErr = "";
+                bool downloaded = UpstreamClient.DownloadFileWithFallback(
+                    info.OnlineSetupUrl,
+                    tmpSetup,
+                    info.OnlineSetupSize,
+                    state.MirrorMode,
+                    state.CustomMirrorPrefix,
+                    null,
+                    log,
+                    delegate(string path)
+                    {
+                        string pkgVer;
+                        string err;
+                        bool valid = PayloadArchive.ValidateSongYunSuiteStub(path, info.LatestVersion, out pkgVer, out err);
+                        if (!valid)
+                        {
+                            stubErr = err;
+                            log("静默升级校验失败: " + err);
+                        }
+                        return valid;
+                    },
+                    expectedSha256);
+
+                if (!downloaded)
+                {
+                    log("静默升级跳过：升级包下载或校验未通过" + (string.IsNullOrEmpty(stubErr) ? "" : ("（" + stubErr + "）")) + "，改为气泡提醒。");
+                    try { if (File.Exists(tmpSetup)) File.Delete(tmpSetup); } catch { }
+                    return false;
+                }
+
+                if (!SuiteUpgradeEngine.ExtractSelfUpdaterFromPackage(tmpSetup, tmpUpdater))
+                {
+                    log("静默升级跳过：无法从升级包解出新版升级器，改为气泡提醒。");
+                    try { if (File.Exists(tmpSetup)) File.Delete(tmpSetup); } catch { }
+                    try { if (File.Exists(tmpUpdater)) File.Delete(tmpUpdater); } catch { }
+                    return false;
+                }
+
+                string cleanRoot = !string.IsNullOrEmpty(state.RootDir) ? state.RootDir.Trim().TrimEnd('\\') : "";
+                var sbArgs = new StringBuilder();
+                sbArgs.Append("--apply-suite-upgrade --silent \"--package=").Append(tmpSetup.Replace("\"", "")).Append("\"");
+                sbArgs.Append(" \"--from-version=").Append(ProductIdentity.SuiteVersion.Replace("\"", "")).Append("\"");
+                if (!string.IsNullOrEmpty(cleanRoot))
+                {
+                    sbArgs.Append(" \"--root=").Append(cleanRoot.Replace("\"", "")).Append("\"");
+                }
+
+                Process p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = tmpUpdater,
+                    Arguments = sbArgs.ToString(),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                if (p == null)
+                {
+                    try { if (File.Exists(tmpSetup)) File.Delete(tmpSetup); } catch { }
+                    try { if (File.Exists(tmpUpdater)) File.Delete(tmpUpdater); } catch { }
+                    log("静默升级跳过：启动后台升级器返回空进程，改为气泡提醒。");
+                    return false;
+                }
+                log("已启动后台免 UAC 静默原地升级：v" + ProductIdentity.SuiteVersion + " -> v" + info.LatestVersion);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tmpSetup)) File.Delete(tmpSetup); } catch { }
+                try { if (File.Exists(tmpUpdater)) File.Delete(tmpUpdater); } catch { }
+                log("静默升级跳过：异常 " + ex.Message + "，改为气泡提醒。");
+                return false;
             }
         }
 

@@ -96,6 +96,8 @@ namespace RimeWeaselSuite
             target.MirrorMode = string.IsNullOrEmpty(portable.MirrorMode) ? "auto" : portable.MirrorMode;
             target.CustomMirrorPrefix = portable.CustomMirrorPrefix ?? "";
             target.AutoUpdateWeekly = portable.AutoUpdateWeekly;
+            target.AutoUpdateDictsAndModel = portable.AutoUpdateDictsAndModel;
+            target.AutoUpdateSuiteSilent = portable.AutoUpdateSuiteSilent;
             target.AutoUpdateFreq = portable.AutoUpdateFreq;
             target.AutoUpdateDayOfWeek = portable.AutoUpdateDayOfWeek;
             target.AutoUpdateDayOfMonth = portable.AutoUpdateDayOfMonth;
@@ -175,6 +177,8 @@ namespace RimeWeaselSuite
             target.PetIdleFreq = portable.PetIdleFreq;
             target.PetFestivalEggEnabled = portable.PetFestivalEggEnabled;
             target.PetUpdateNotifyEnabled = portable.PetUpdateNotifyEnabled;
+            target.PetTypingSyncMode = InstalledState.SanitizePetTypingSyncMode(portable.PetTypingSyncMode);
+            target.PetTypingShowChars = portable.PetTypingShowChars;
             target.CompanionAutoStart = portable.CompanionAutoStart;
             target.PetEdgeDock = portable.PetEdgeDock;
             target.PetSyncSkinColor = portable.PetSyncSkinColor;
@@ -225,6 +229,7 @@ namespace RimeWeaselSuite
             st.PetSkin = InstalledState.SanitizePetSkin(st.PetSkin);
             st.PetCostume = InstalledState.SanitizePetCostume(st.PetCostume);
             st.PetIdleFreq = InstalledState.SanitizePetIdleFreq(st.PetIdleFreq);
+            st.PetTypingSyncMode = InstalledState.SanitizePetTypingSyncMode(st.PetTypingSyncMode);
             st.PetSizePx = InstalledState.SanitizePetSizePx(st.PetSizePx);
             st.RecentSymbols = InstalledState.NormalizeRecentSymbols(st.RecentSymbols);
         }

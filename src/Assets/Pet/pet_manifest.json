@@ -491,7 +491,8 @@
       "displayName": "喝奶茶",
       "menuLabel": "",
       "category": "daily",
-      "frames": [ "daily/milk_tea.png" ],
+      "frames": [],
+      "usesRig": true,
       "frameFps": 8,
       "colorSync3a": "full",
       "colorSync3b": "full",
@@ -500,8 +501,8 @@
       "motionAmp": 5.5,
       "motionFreq": 4.5,
       "emitMagicStarburst": false,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": [
         { "text": "♥", "normX": 0.74, "normY": 0.24, "vx": 6.0, "vy": -22.0, "life": 1.10, "colorRole": "rose" },
@@ -515,7 +516,8 @@
       "displayName": "敲键盘",
       "menuLabel": "",
       "category": "daily",
-      "frames": [ "daily/typing.png" ],
+      "frames": [],
+      "usesRig": true,
       "frameFps": 8,
       "colorSync3a": "full",
       "colorSync3b": "full",
@@ -524,8 +526,8 @@
       "motionAmp": 4.5,
       "motionFreq": 6.0,
       "emitMagicStarburst": false,
-      "inClickPool": true,
-      "inAutoPool": true,
+      "inClickPool": false,
+      "inAutoPool": false,
       "inStrokePool": false,
       "particles": [
         { "text": "✦", "normX": 0.76, "normY": 0.24, "vx": 10.0, "vy": -26.0, "life": 1.00, "colorRole": "accent" },
@@ -745,5 +747,41 @@
     { "year": 2038, "cnyM": 2, "cnyD": 4,  "qmD": 5, "duanM": 6, "duanD": 7,  "qixiM": 8, "qixiD": 7,  "midM": 9,  "midD": 13 },
     { "year": 2039, "cnyM": 1, "cnyD": 24, "qmD": 5, "duanM": 5, "duanD": 27, "qixiM": 8, "qixiD": 26, "midM": 10, "midD": 2 },
     { "year": 2040, "cnyM": 2, "cnyD": 12, "qmD": 4, "duanM": 6, "duanD": 14, "qixiM": 8, "qixiD": 14, "midM": 9,  "midD": 20 }
-  ]
+  ],
+  "rigAtlas": {
+    "frames": [
+      { "id": 0, "enumName": "TypingBodyCalm",     "path": "typing/body_calm.png",     "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 1, "enumName": "TypingBodyFocused",  "path": "typing/body_focused.png",  "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 2, "enumName": "TypingBodyIntense",  "path": "typing/body_intense.png",  "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 3, "enumName": "TypingBodyOverheat", "path": "typing/body_overheat.png", "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 4, "enumName": "TypingKeyboard",     "path": "typing/keyboard.png",      "colorSync3a": "full", "colorSync3b": "none" },
+      { "id": 5, "enumName": "TypingPawLeft",      "path": "typing/paw_left.png",      "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 6, "enumName": "TypingPawRight",     "path": "typing/paw_right.png",     "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 7, "enumName": "MilkTeaSipFull",      "path": "milk_tea/sip_full.png",      "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 8, "enumName": "MilkTeaChewFull",     "path": "milk_tea/chew_full.png",     "colorSync3a": "full", "colorSync3b": "full" },
+      { "id": 9, "enumName": "TypingCollarOverlay", "path": "typing/collar_overlay.png",  "colorSync3a": "full", "colorSync3b": "full" }
+    ],
+    "typingGeom3a": {
+      "kbLeft": 0.078, "kbTop": 0.730, "kbRight": 0.922, "kbBottom": 0.961,
+      "kbTopLeftX": 0.172, "kbTopRightX": 0.828, "kbBotLeftX": 0.125, "kbBotRightX": 0.871,
+      "keysTopY": 0.746, "keysBotY": 0.895,
+      "leftPawX": 0.344, "rightPawX": 0.652, "pawRestY": 0.783, "pawTipOffY": 0.021,
+      "pawWristOffY": -0.119, "shoulderLX": 0.306, "shoulderRX": 0.690, "shoulderY": 0.664
+    },
+    "typingGeom3b": {
+      "kbLeft": 0.078, "kbTop": 0.723, "kbRight": 0.922, "kbBottom": 0.961,
+      "kbTopLeftX": 0.180, "kbTopRightX": 0.816, "kbBotLeftX": 0.125, "kbBotRightX": 0.871,
+      "keysTopY": 0.738, "keysBotY": 0.902,
+      "leftPawX": 0.330, "rightPawX": 0.666, "pawRestY": 0.789, "pawTipOffY": 0.020,
+      "pawWristOffY": -0.109, "shoulderLX": 0.300, "shoulderRX": 0.695, "shoulderY": 0.680
+    },
+    "milkTeaGeom3a": {
+      "strawCenterX": 0.502, "strawBottomY": 0.852, "strawTopY": 0.594, "strawWidth": 0.027,
+      "steamY": 0.720, "mouthX": 0.502, "mouthY": 0.594
+    },
+    "milkTeaGeom3b": {
+      "strawCenterX": 0.500, "strawBottomY": 0.828, "strawTopY": 0.563, "strawWidth": 0.025,
+      "steamY": 0.695, "mouthX": 0.500, "mouthY": 0.563
+    }
+  }
 }

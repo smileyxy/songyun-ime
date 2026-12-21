@@ -113,7 +113,7 @@ namespace RimeWeaselSuite
                 float dotX = 11f * sc;
                 int padXText = (int)Math.Round(dotX + dotSz + 7f * sc);
                 int availW = Math.Max(20, _pnlPetGestureStrip.Width - padXText - (int)Math.Round(10f * sc));
-                string guideTxt = "触摸互动：移入随机 · 头部摸头杀 · 肚皮挠痒痒 · 转两圈变身 ｜ 单击快捷面板 · 双击配置 · 拖拽移动";
+                string guideTxt = "互动：打字同步敲键盘 · 移入随机 · 摸头杀 · 挠痒痒 · 转两圈变身 ｜ 单击快捷面板 · 双击配置";
                 Font baseFnt = _lblCompPopSub != null ? _lblCompPopSub.Font : _pnlPetGestureStrip.Font;
                 int singleH = UiDraw.MeasureTextForControl(_pnlPetGestureStrip, guideTxt, baseFnt, new Size(4000, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Height;
                 int multiW = UiDraw.MeasureTextForControl(_pnlPetGestureStrip, guideTxt, baseFnt, new Size(4000, 100), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
@@ -425,7 +425,7 @@ namespace RimeWeaselSuite
             };
             _lblPetIdleFreqSub = new Label
             {
-                Text = "空闲自动轮换 21 款互动，中文打字时自动触发应援与歇气彩蛋",
+                Text = "空闲自动轮换 21 款互动；非关闭状态下打字均实时同步敲键盘",
                 Tag = "muted",
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
                 AutoEllipsis = true,
@@ -575,6 +575,71 @@ namespace RimeWeaselSuite
             _lblPetUpdateNotifyTitle.Click += toggleNotifyHandler;
             _lblPetUpdateNotifySub.Click += toggleNotifyHandler;
 
+            _compDiv9 = new Panel { Tag = "hairline", Size = new Size(634, 1) };
+
+            _lblPetTypingSyncTitle = new Label
+            {
+                Text = "打字同步动作",
+                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetTypingSyncSub = new Label
+            {
+                Text = "全键盘逐键定位敲击并弹出对应字符（密码框自动脱敏为 •）",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Regular),
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.TopLeft,
+                BackColor = Color.Transparent
+            };
+            _lblPetTypingChars = new Label
+            {
+                Text = "按键飘字",
+                Tag = "muted",
+                Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleRight,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _chkPetTypingChars = new ModernToggle
+            {
+                Checked = _state.PetTypingShowChars,
+                Size = new Size(40, 22)
+            };
+            _chkPetTypingChars.CheckedChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetTypingShowChars = _chkPetTypingChars.Checked;
+                ApplyCompanionSettingsLive(false);
+                ShowToast(_state.PetTypingShowChars
+                    ? "已开启「按键飘字」 · 密码框自动脱敏为 •，组合快捷键不显字"
+                    : "已关闭「按键飘字」 · 仍保留逐键指法敲击与键帽高亮", false);
+            };
+            _lblPetTypingChars.Click += delegate
+            {
+                if (_chkPetTypingChars.Enabled) _chkPetTypingChars.Checked = !_chkPetTypingChars.Checked;
+            };
+            _segPetTypingSync = new ModernSegmented
+            {
+                Items = new string[] { "全键盘节拍", "仅中文候选窗" },
+                Size = new Size(192, 26),
+                SelectedIndex = (InstalledState.SanitizePetTypingSyncMode(_state.PetTypingSyncMode) == "candidate_only") ? 1 : 0
+            };
+            _segPetTypingSync.SelectedIndexChanged += delegate
+            {
+                if (_suppressCompanionEvents) return;
+                _state.PetTypingSyncMode = (_segPetTypingSync.SelectedIndex == 1) ? "candidate_only" : "raw_input";
+                bool allowChars = (_state.PetTypingSyncMode == "raw_input") && (InstalledState.SanitizeCompanionMode(_state.CompanionMode) == "pet");
+                if (_chkPetTypingChars != null) _chkPetTypingChars.Enabled = allowChars;
+                if (_lblPetTypingChars != null) _lblPetTypingChars.Enabled = allowChars;
+                ApplyCompanionSettingsLive(false);
+                ShowToast(_state.PetTypingSyncMode == "candidate_only"
+                    ? "打字同步已切换为「仅中文候选窗」模式"
+                    : "打字同步已切换为「全键盘节拍」模式（支持逐键指法与可选飘字）", false);
+            };
+
             _cardCompanionList.Controls.AddRange(new Control[]
             {
                 _lblCompPopTitle, _lblCompPopSub, _btnOpenQuickPopover, _compDiv1,
@@ -583,7 +648,8 @@ namespace RimeWeaselSuite
                 _lblPetSizeTitle, _lblPetSizeSub, _sldPetSize, _compDiv4,
                 _lblPetSyncColorTitle, _lblPetSyncColorSub, _pnlPetSyncSwatch, _chkPetSyncSkinColor, _compDiv5,
                 _lblPetCostumeTitle, _lblPetCostumeSub, _cmbPetCostume, _compDiv7,
-                _lblPetIdleFreqTitle, _lblPetIdleFreqSub, _cmbPetIdleFreq, _compDiv6,
+                _lblPetIdleFreqTitle, _lblPetIdleFreqSub, _cmbPetIdleFreq, _compDiv9,
+                _lblPetTypingSyncTitle, _lblPetTypingSyncSub, _lblPetTypingChars, _chkPetTypingChars, _segPetTypingSync, _compDiv6,
                 _lblPetFestTitle, _lblPetFestSub, _pnlPetFestPill, _chkPetFestivalEgg,
                 _compDiv8, _lblPetUpdateNotifyTitle, _lblPetUpdateNotifySub, _chkPetUpdateNotify
             });

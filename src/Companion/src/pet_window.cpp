@@ -1273,6 +1273,22 @@ void PetWindow::ReleaseD2DFestivalBitmap() {
     _gpuFestKey.clear();
 }
 
+void PetWindow::ReleaseD2DRigBitmaps() {
+    for (int i = 0; i < 2; ++i) {
+        if (_dynArmBmps[i]) {
+            _dynArmBmps[i]->Release();
+            _dynArmBmps[i] = nullptr;
+        }
+    }
+    for (int i = 0; i < kPetRigFrameCount; ++i) {
+        if (_rigBmps[i]) {
+            _rigBmps[i]->Release();
+            _rigBmps[i] = nullptr;
+        }
+    }
+    _gpuRigKey.clear();
+}
+
 void PetWindow::ReleaseD2DFrameBitmaps() {
     for (int i = 0; i < kPetStripFrameCount; ++i) {
         if (_frameBmps[i]) {
@@ -1281,13 +1297,319 @@ void PetWindow::ReleaseD2DFrameBitmaps() {
         }
     }
     _gpuSkinKey.clear();
+    ReleaseD2DRigBitmaps();
     ReleaseD2DFestivalBitmap();
+}
+
+bool PetWindow::EnsureD2DRigBitmaps(const std::wstring& skin, const std::wstring& themePreset, bool syncSkinColor) {
+    if (!_rt) return false;
+    std::wstring clean = (skin == L"3b") ? L"3b" : L"3a";
+    PetSkinSyncSpec spec = GetPetSkinSyncSpec(themePreset, syncSkinColor);
+    std::wstring targetKey = clean + L"|" + (spec.enabled ? themePreset : L"orig");
+    if (_gpuRigKey == targetKey && _rigBmps[0] != nullptr) return true;
+
+    ReleaseD2DRigBitmaps();
+    if (!_sprites.EnsurePetRig(clean, themePreset, syncSkinColor)) {
+        _sprites.ReleaseWicFactory();
+        return false;
+    }
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    bool allOk = true;
+    for (int i = 0; i < kPetRigFrameCount; ++i) {
+        const SpriteBuffer* sb = _sprites.GetPetRigFrame(i);
+        if (!sb || sb->pbgra.empty()) {
+            allOk = false;
+            continue;
+        }
+        if (FAILED(_rt->CreateBitmap(D2D1::SizeU(sb->width, sb->height), sb->pbgra.data(), sb->width * 4, &bp, &_rigBmps[i]))) {
+            _rigBmps[i] = nullptr;
+            allOk = false;
+        }
+    }
+    for (int sIdx = 0; sIdx < 2; ++sIdx) {
+        if (!_dynArmBmps[sIdx]) {
+            std::vector<uint32_t> emptyTile(static_cast<size_t>(PetRigAnimator::kArmTileW) * PetRigAnimator::kArmTileH, 0u);
+            if (FAILED(_rt->CreateBitmap(
+                    D2D1::SizeU(PetRigAnimator::kArmTileW, PetRigAnimator::kArmTileH),
+                    emptyTile.data(),
+                    PetRigAnimator::kArmTileW * 4,
+                    &bp,
+                    &_dynArmBmps[sIdx]))) {
+                _dynArmBmps[sIdx] = nullptr;
+            }
+        }
+    }
+    _sprites.ReleasePetRigCpuBuffers();
+    _sprites.ReleaseWicFactory();
+    if (allOk) _gpuRigKey = targetKey;
+    return _rigBmps[0] != nullptr;
+}
+
+void PetWindow::ResetRawKeyState() {
+    _pressedKeys.fill(false);
+    _pressedKeyTicks.fill(0);
+    _lShiftDown = false;
+    _rShiftDown = false;
+    _ctrlDown = false;
+    _altDown = false;
+    _winDown = false;
+    _focusedIsPassword = false;
+    _lastPwdCheckFg = nullptr;
+    _lastPwdCheckTick = 0;
+}
+
+bool PetWindow::IsPrivacyProcessName(const wchar_t* exeName) {
+    if (!exeName || exeName[0] == L'\0') return false;
+    static const wchar_t* const kPrivacyExes[] = {
+        L"1password.exe",
+        L"bitwarden.exe",
+        L"keepass.exe",
+        L"keepassxc.exe",
+        L"enpass.exe",
+        L"dashlane.exe",
+        L"lastpass.exe",
+        L"roboform.exe",
+        L"protonpass.exe",
+        L"credentialuibroker.exe"
+    };
+    const wchar_t* base = exeName;
+    for (const wchar_t* p = exeName; *p != L'\0'; ++p) {
+        if (*p == L'\\' || *p == L'/') base = p + 1;
+    }
+    for (size_t i = 0; i < ARRAYSIZE(kPrivacyExes); ++i) {
+        if (EqualsIgnoreCase(base, kPrivacyExes[i])) return true;
+    }
+    return false;
+}
+
+bool PetWindow::IsFocusedControlPassword(bool forceRefresh) {
+    ULONGLONG now = GetTickCount64();
+    HWND fg = GetForegroundWindow();
+    if (!forceRefresh && fg == _lastPwdCheckFg && (now - _lastPwdCheckTick) < 350ULL) {
+        return _focusedIsPassword;
+    }
+    _lastPwdCheckFg = fg;
+    _lastPwdCheckTick = now;
+    _focusedIsPassword = false;
+
+    if (!fg) return false;
+
+    DWORD fgPid = 0;
+    DWORD fgTid = GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid != 0) {
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, fgPid);
+        if (hProc) {
+            wchar_t imgPath[MAX_PATH]{};
+            DWORD imgLen = MAX_PATH;
+            if (QueryFullProcessImageNameW(hProc, 0, imgPath, &imgLen) && imgLen > 0) {
+                if (IsPrivacyProcessName(imgPath)) {
+                    CloseHandle(hProc);
+                    _focusedIsPassword = true;
+                    return true;
+                }
+            }
+            CloseHandle(hProc);
+        }
+    }
+
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    if (fgTid != 0 && GetGUIThreadInfo(fgTid, &gti) && gti.hwndFocus) {
+        LONG style = GetWindowLongW(gti.hwndFocus, GWL_STYLE);
+        wchar_t cls[64]{};
+        GetClassNameW(gti.hwndFocus, cls, 64);
+        if ((EqualsIgnoreCase(cls, L"Edit") || ContainsIgnoreCase(cls, L"Edit")) && (style & ES_PASSWORD) != 0) {
+            _focusedIsPassword = true;
+            return true;
+        }
+        DWORD_PTR pwChar = 0;
+        if (SendMessageTimeoutW(gti.hwndFocus, EM_GETPASSWORDCHAR, 0, 0, SMTO_ABORTIFHUNG, 15, &pwChar) != 0 && pwChar != 0) {
+            _focusedIsPassword = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PetWindow::ClassifyRawKey(
+    USHORT makeCode,
+    USHORT flags,
+    bool shiftDown,
+    bool capsOn,
+    bool suppressChars,
+    bool maskPassword,
+    RawKeyStrike& outStrike) {
+    outStrike = RawKeyStrike{};
+    const bool isBreak = (flags & RI_KEY_BREAK) != 0;
+    const bool isE0 = (flags & RI_KEY_E0) != 0;
+    const bool isE1 = (flags & RI_KEY_E1) != 0;
+    if (isBreak || isE1 || makeCode == 0) return false;
+
+    // Ignore pure modifier holds (Shift, Ctrl, Alt, Win, Menu)
+    if (makeCode == 0x2A || makeCode == 0x36 || makeCode == 0x1D || makeCode == 0x38 ||
+        makeCode == 0x5B || makeCode == 0x5C || makeCode == 0x5D) {
+        return false;
+    }
+
+    auto setChar = [&](wchar_t ch, bool special) {
+        outStrike.label[0] = ch;
+        outStrike.label[1] = L'\0';
+        outStrike.isSpecial = special;
+    };
+    auto setLetter = [&](wchar_t lower) {
+        wchar_t ch = (shiftDown != capsOn) ? static_cast<wchar_t>(lower - L'a' + L'A') : lower;
+        setChar(ch, false);
+    };
+    auto setPair = [&](wchar_t base, wchar_t shifted) {
+        setChar(shiftDown ? shifted : base, false);
+    };
+
+    // Extended E0 keys (arrows, delete, numpad enter, numpad slash)
+    if (isE0) {
+        switch (makeCode) {
+            case 0x48: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 3; outStrike.colNorm = 13.0f / 15.0f; outStrike.widthNorm = 1.0f / 15.0f; outStrike.finger = FingerSlot::Ring;  setChar(L'↑', true); break;
+            case 0x50: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 4; outStrike.colNorm = 13.0f / 15.0f; outStrike.widthNorm = 1.0f / 15.0f; outStrike.finger = FingerSlot::Ring;  setChar(L'↓', true); break;
+            case 0x4B: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 4; outStrike.colNorm = 12.0f / 15.0f; outStrike.widthNorm = 1.0f / 15.0f; outStrike.finger = FingerSlot::Middle; setChar(L'←', true); break;
+            case 0x4D: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 4; outStrike.colNorm = 14.0f / 15.0f; outStrike.widthNorm = 1.0f / 15.0f; outStrike.finger = FingerSlot::Pinky; setChar(L'→', true); break;
+            case 0x53: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 0; outStrike.colNorm = 14.0f / 15.0f; outStrike.widthNorm = 2.0f / 15.0f; outStrike.finger = FingerSlot::Pinky; setChar(L'⌫', true); break;
+            case 0x1C: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 2; outStrike.colNorm = 13.875f / 15.0f; outStrike.widthNorm = 2.25f / 15.0f; outStrike.finger = FingerSlot::Pinky; setChar(L'↵', true); break;
+            case 0x35: outStrike.zone = KeyStrikeZone::Right; outStrike.row = 3; outStrike.colNorm = 12.25f / 15.0f; outStrike.widthNorm = 1.0f / 15.0f; outStrike.finger = FingerSlot::Pinky; setChar(L'/', false); break;
+            default:
+                outStrike.zone = KeyStrikeZone::Right;
+                outStrike.row = 4;
+                outStrike.colNorm = 0.78f;
+                outStrike.widthNorm = 1.0f / 15.0f;
+                outStrike.finger = FingerSlot::Ring;
+                break;
+        }
+    } else {
+        switch (makeCode) {
+            // Row 0: ` 1..0 - = Backspace
+            case 0x29: outStrike = { KeyStrikeZone::Left,  0, 0.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'`', L'~'); break;
+            case 0x02: outStrike = { KeyStrikeZone::Left,  0, 1.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'1', L'!'); break;
+            case 0x03: outStrike = { KeyStrikeZone::Left,  0, 2.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setPair(L'2', L'@'); break;
+            case 0x04: outStrike = { KeyStrikeZone::Left,  0, 3.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setPair(L'3', L'#'); break;
+            case 0x05: outStrike = { KeyStrikeZone::Left,  0, 4.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setPair(L'4', L'$'); break;
+            case 0x06: outStrike = { KeyStrikeZone::Left,  0, 5.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setPair(L'5', L'%'); break;
+            case 0x07: outStrike = { KeyStrikeZone::Right, 0, 6.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setPair(L'6', L'^'); break;
+            case 0x08: outStrike = { KeyStrikeZone::Right, 0, 7.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setPair(L'7', L'&'); break;
+            case 0x09: outStrike = { KeyStrikeZone::Right, 0, 8.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setPair(L'8', L'*'); break;
+            case 0x0A: outStrike = { KeyStrikeZone::Right, 0, 9.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setPair(L'9', L'('); break;
+            case 0x0B: outStrike = { KeyStrikeZone::Right, 0, 10.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'0', L')'); break;
+            case 0x0C: outStrike = { KeyStrikeZone::Right, 0, 11.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'-', L'_'); break;
+            case 0x0D: outStrike = { KeyStrikeZone::Right, 0, 12.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'=', L'+'); break;
+            case 0x0E: outStrike = { KeyStrikeZone::Right, 0, 14.0f / 15.0f, 2.0f / 15.0f, FingerSlot::Pinky };  setChar(L'⌫', true); break;
+
+            // Row 1: Tab Q..P [ ] backslash
+            case 0x0F: outStrike = { KeyStrikeZone::Left,  1, 0.75f  / 15.0f, 1.5f / 15.0f, FingerSlot::Pinky };  setChar(L'⇥', true); break;
+            case 0x10: outStrike = { KeyStrikeZone::Left,  1, 2.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setLetter(L'q'); break;
+            case 0x11: outStrike = { KeyStrikeZone::Left,  1, 3.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setLetter(L'w'); break;
+            case 0x12: outStrike = { KeyStrikeZone::Left,  1, 4.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setLetter(L'e'); break;
+            case 0x13: outStrike = { KeyStrikeZone::Left,  1, 5.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'r'); break;
+            case 0x14: outStrike = { KeyStrikeZone::Left,  1, 6.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L't'); break;
+            case 0x15: outStrike = { KeyStrikeZone::Right, 1, 7.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'y'); break;
+            case 0x16: outStrike = { KeyStrikeZone::Right, 1, 8.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'u'); break;
+            case 0x17: outStrike = { KeyStrikeZone::Right, 1, 9.0f   / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setLetter(L'i'); break;
+            case 0x18: outStrike = { KeyStrikeZone::Right, 1, 10.0f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setLetter(L'o'); break;
+            case 0x19: outStrike = { KeyStrikeZone::Right, 1, 11.0f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setLetter(L'p'); break;
+            case 0x1A: outStrike = { KeyStrikeZone::Right, 1, 12.0f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'[', L'{'); break;
+            case 0x1B: outStrike = { KeyStrikeZone::Right, 1, 13.0f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L']', L'}'); break;
+            case 0x2B: outStrike = { KeyStrikeZone::Right, 1, 14.25f / 15.0f, 1.5f / 15.0f, FingerSlot::Pinky };  setPair(L'\\', L'|'); break;
+
+            // Row 2: Caps A..L ; ' Enter
+            case 0x3A: outStrike = { KeyStrikeZone::Left,  2, 0.875f  / 15.0f, 1.75f / 15.0f, FingerSlot::Pinky }; break;
+            case 0x1E: outStrike = { KeyStrikeZone::Left,  2, 2.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Pinky };  setLetter(L'a'); break;
+            case 0x1F: outStrike = { KeyStrikeZone::Left,  2, 3.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Ring };   setLetter(L's'); break;
+            case 0x20: outStrike = { KeyStrikeZone::Left,  2, 4.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Middle }; setLetter(L'd'); break;
+            case 0x21: outStrike = { KeyStrikeZone::Left,  2, 5.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Index };  setLetter(L'f'); break;
+            case 0x22: outStrike = { KeyStrikeZone::Left,  2, 6.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Index };  setLetter(L'g'); break;
+            case 0x23: outStrike = { KeyStrikeZone::Right, 2, 7.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Index };  setLetter(L'h'); break;
+            case 0x24: outStrike = { KeyStrikeZone::Right, 2, 8.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Index };  setLetter(L'j'); break;
+            case 0x25: outStrike = { KeyStrikeZone::Right, 2, 9.25f   / 15.0f, 1.0f  / 15.0f, FingerSlot::Middle }; setLetter(L'k'); break;
+            case 0x26: outStrike = { KeyStrikeZone::Right, 2, 10.25f  / 15.0f, 1.0f  / 15.0f, FingerSlot::Ring };   setLetter(L'l'); break;
+            case 0x27: outStrike = { KeyStrikeZone::Right, 2, 11.25f  / 15.0f, 1.0f  / 15.0f, FingerSlot::Pinky };  setPair(L';', L':'); break;
+            case 0x28: outStrike = { KeyStrikeZone::Right, 2, 12.25f  / 15.0f, 1.0f  / 15.0f, FingerSlot::Pinky };  setPair(L'\'', L'"'); break;
+            case 0x1C: outStrike = { KeyStrikeZone::Right, 2, 13.875f / 15.0f, 2.25f / 15.0f, FingerSlot::Pinky };  setChar(L'↵', true); break;
+
+            // Row 3: Z..M , . /
+            case 0x2C: outStrike = { KeyStrikeZone::Left,  3, 2.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setLetter(L'z'); break;
+            case 0x2D: outStrike = { KeyStrikeZone::Left,  3, 3.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setLetter(L'x'); break;
+            case 0x2E: outStrike = { KeyStrikeZone::Left,  3, 4.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setLetter(L'c'); break;
+            case 0x2F: outStrike = { KeyStrikeZone::Left,  3, 5.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'v'); break;
+            case 0x30: outStrike = { KeyStrikeZone::Left,  3, 6.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'b'); break;
+            case 0x31: outStrike = { KeyStrikeZone::Right, 3, 7.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'n'); break;
+            case 0x32: outStrike = { KeyStrikeZone::Right, 3, 8.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setLetter(L'm'); break;
+            case 0x33: outStrike = { KeyStrikeZone::Right, 3, 9.75f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setPair(L',', L'<'); break;
+            case 0x34: outStrike = { KeyStrikeZone::Right, 3, 10.75f / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setPair(L'.', L'>'); break;
+            case 0x35: outStrike = { KeyStrikeZone::Right, 3, 11.75f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setPair(L'/', L'?'); break;
+
+            // Row 4: Space (single right paw thumb press, centered Spacebar highlight)
+            case 0x39: outStrike = { KeyStrikeZone::Right, 4, 7.5f / 15.0f, 6.0f / 15.0f, FingerSlot::Thumb }; setChar(L'␣', true); break;
+
+            // Numpad digits & operators mapped onto top-row numbers / punctuation
+            case 0x47: outStrike = { KeyStrikeZone::Right, 0, 7.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setChar(L'7', false); break;
+            case 0x48: outStrike = { KeyStrikeZone::Right, 0, 8.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setChar(L'8', false); break;
+            case 0x49: outStrike = { KeyStrikeZone::Right, 0, 9.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setChar(L'9', false); break;
+            case 0x4A: outStrike = { KeyStrikeZone::Right, 0, 11.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setChar(L'-', false); break;
+            case 0x4B: outStrike = { KeyStrikeZone::Left,  0, 4.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setChar(L'4', false); break;
+            case 0x4C: outStrike = { KeyStrikeZone::Left,  0, 5.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setChar(L'5', false); break;
+            case 0x4D: outStrike = { KeyStrikeZone::Right, 0, 6.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Index };  setChar(L'6', false); break;
+            case 0x4E: outStrike = { KeyStrikeZone::Right, 0, 12.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setChar(L'+', false); break;
+            case 0x4F: outStrike = { KeyStrikeZone::Left,  0, 1.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setChar(L'1', false); break;
+            case 0x50: outStrike = { KeyStrikeZone::Left,  0, 2.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };   setChar(L'2', false); break;
+            case 0x51: outStrike = { KeyStrikeZone::Left,  0, 3.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setChar(L'3', false); break;
+            case 0x52: outStrike = { KeyStrikeZone::Right, 0, 10.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky };  setChar(L'0', false); break;
+            case 0x53: outStrike = { KeyStrikeZone::Right, 3, 10.75f / 15.0f, 1.0f / 15.0f, FingerSlot::Ring };  setChar(L'.', false); break;
+            case 0x37: outStrike = { KeyStrikeZone::Right, 0, 8.5f  / 15.0f, 1.0f / 15.0f, FingerSlot::Middle }; setChar(L'*', false); break;
+
+            // Function keys / Escape / other non-char keys: animate paw cleanly without floating char
+            case 0x01: outStrike = { KeyStrikeZone::Left, 0, 0.5f / 15.0f, 1.0f / 15.0f, FingerSlot::Pinky }; break;
+            default:
+                outStrike = { KeyStrikeZone::Right, 2, 0.55f, 1.0f / 15.0f, FingerSlot::Middle };
+                break;
+        }
+    }
+
+    if (suppressChars) {
+        outStrike.label[0] = L'\0';
+        outStrike.isMasked = false;
+    } else if (maskPassword && !outStrike.isSpecial && outStrike.label[0] != L'\0') {
+        outStrike.label[0] = L'•';
+        outStrike.label[1] = L'\0';
+        outStrike.isMasked = true;
+    }
+    return true;
+}
+
+void PetWindow::UpdateRawInputRegistration() {
+    if (!_hwnd) return;
+    bool wantReg = (SanitizePetTypingSyncMode(_state.petTypingSyncMode) == L"raw_input") &&
+                   (SanitizePetIdleFreq(_state.petIdleFreq) != L"off");
+    if (wantReg == _rawInputRegistered) return;
+
+    RAWINPUTDEVICE rid{};
+    rid.usUsagePage = 0x01; // Generic Desktop Controls
+    rid.usUsage = 0x06;     // Keyboard
+    if (wantReg) {
+        rid.dwFlags = RIDEV_INPUTSINK;
+        rid.hwndTarget = _hwnd;
+    } else {
+        rid.dwFlags = RIDEV_REMOVE;
+        rid.hwndTarget = nullptr;
+        ResetRawKeyState();
+    }
+    if (RegisterRawInputDevices(&rid, 1, sizeof(rid)) == TRUE) {
+        _rawInputRegistered = wantReg;
+    }
 }
 
 void PetWindow::ReleaseD2DSurface() {
     ReleaseD2DFrameBitmaps();
-    if (_bubbleFmt) { _bubbleFmt->Release(); _bubbleFmt = nullptr; }
-    if (_partFmt)   { _partFmt->Release();   _partFmt = nullptr; }
+    if (_keyCharFmt) { _keyCharFmt->Release(); _keyCharFmt = nullptr; }
+    if (_bubbleFmt)  { _bubbleFmt->Release();  _bubbleFmt = nullptr; }
+    if (_partFmt)    { _partFmt->Release();    _partFmt = nullptr; }
     if (_brush)     { _brush->Release();     _brush = nullptr; }
     if (_rt)        { _rt->Release();        _rt = nullptr; }
     if (_memDc) {
@@ -1362,6 +1684,15 @@ bool PetWindow::EnsureD2DSurface(int wPx, int hPx) {
         DWRITE_TRIMMING trim{};
         trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
         _bubbleFmt->SetTrimming(&trim, nullptr);
+    }
+    float kcDip = std::max(7.2f, 8.6f * (static_cast<float>(wPx) / 108.0f));
+    if (SUCCEEDED(_dwrite->CreateTextFormat(
+            L"Microsoft YaHei UI", nullptr,
+            DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            kcDip, L"zh-CN", &_keyCharFmt)) && _keyCharFmt) {
+        _keyCharFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        _keyCharFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        _keyCharFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
     return true;
 }
@@ -1599,11 +1930,14 @@ void PetWindow::StartVisible(const CompanionState& state, const ThemeColors& the
     }
     _lastTickMs = GetTickCount();
     _lastInHotZoneMs = IsCursorInEdgeHotZone() ? _lastTickMs : 0;
+    UpdateRawInputRegistration();
     ApplyTickRate();
 }
 
 void PetWindow::StopAndDestroy() {
     if (_hwnd) {
+        _state.petTypingSyncMode = L"candidate_only";
+        UpdateRawInputRegistration();
         KillTimer(_hwnd, kTimerPetTick);
         KillTimer(_hwnd, kTimerSaveSize);
         CancelHoverEnterTimer();
@@ -1646,6 +1980,7 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
     bool colorChanged = (_state.themePreset != state.themePreset || _state.petSyncSkinColor != state.petSyncSkinColor);
     bool costumeChanged = (SanitizePetCostume(_state.petCostume) != SanitizePetCostume(state.petCostume));
     bool idleFreqChanged = (SanitizePetIdleFreq(_state.petIdleFreq) != SanitizePetIdleFreq(state.petIdleFreq));
+    bool typingModeChanged = (SanitizePetTypingSyncMode(_state.petTypingSyncMode) != SanitizePetTypingSyncMode(state.petTypingSyncMode));
     bool festToggleChanged = (_state.petFestivalEggEnabled != state.petFestivalEggEnabled);
     bool dockChanged = (_state.petEdgeDock != state.petEdgeDock);
     bool posChanged  = (_state.petPosX != state.petPosX || _state.petPosY != state.petPosY);
@@ -1655,6 +1990,7 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
     _state.petSizePx = newSz;
     _state.petCostume = SanitizePetCostume(_state.petCostume);
     _state.petIdleFreq = SanitizePetIdleFreq(_state.petIdleFreq);
+    _state.petTypingSyncMode = SanitizePetTypingSyncMode(_state.petTypingSyncMode);
     _theme = theme;
     if (_hwnd) {
         if (skinChanged || colorChanged) {
@@ -1667,6 +2003,9 @@ void PetWindow::SyncState(const CompanionState& state, const ThemeColors& theme)
         }
         if (idleFreqChanged) {
             _engine.SetIdleFreq(ParsePetIdleFreq(_state.petIdleFreq));
+        }
+        if (idleFreqChanged || typingModeChanged) {
+            UpdateRawInputRegistration();
         }
         RefreshActiveFestivalAndRestState(costumeChanged || festToggleChanged);
         MaybeStartUpdateBubble();
@@ -1767,7 +2106,7 @@ void PetWindow::ApplyTickRateCached(int dockSide, bool cursorInHotZone, bool wan
     UINT desired = 166u;
     bool cursorAnimating = (_dragging && _cursorCurl < 0.999f) || (!_dragging && _cursorCurl > 0.001f) || (now < _activePetCursorUntilMs);
     bool swirlAnimating = (_engine.SwirlChargeVisual() > 0.01f) || (_swirlHasAngle && std::fabs(_swirlAccumRad) >= 1.0f);
-    if (_engine.IsEdgePeekTransitioning(wantPeek) || cursorAnimating || swirlAnimating) {
+    if (_engine.IsEdgePeekTransitioning(wantPeek) || cursorAnimating || swirlAnimating || _engine.IsHighFpsRigActive()) {
         desired = 16u;
     } else if (_engine.IsBurstActive() || _dragging || _mouseHover || inEdgeDelay || _updateBubbleVisible || _gestureHintVisible) {
         desired = 30u;
@@ -2050,10 +2389,25 @@ void PetWindow::OnAnimTick() {
     } else if (!_swirlHasAngle || std::fabs(_swirlAccumRad) < 1.8f) {
         _engine.SetSwirlCharge(0.0f, 0.0f);
     }
-    bool typingCand = (!_dragging && SanitizePetIdleFreq(_state.petIdleFreq) != L"off")
-        ? ProbeWeaselCandidateVisible(now)
-        : false;
-    _engine.UpdateTypingActivity(typingCand, dt, !_dragging, _theme);
+    bool useCandidateMode = (SanitizePetTypingSyncMode(_state.petTypingSyncMode) == L"candidate_only") || !_rawInputRegistered;
+    if (useCandidateMode) {
+        bool typingCand = (!_dragging && SanitizePetIdleFreq(_state.petIdleFreq) != L"off")
+            ? ProbeWeaselCandidateVisible(now)
+            : false;
+        if (typingCand && _lastWeaselIoOps > _lastIoStrikeOps) {
+            _lastIoStrikeOps = _lastWeaselIoOps;
+            ++_ioFallbackStrikeSeq;
+            RawKeyStrike fb{};
+            bool left = ((_ioFallbackStrikeSeq & 1u) == 0u);
+            fb.zone = left ? KeyStrikeZone::Left : KeyStrikeZone::Right;
+            fb.row = 2;
+            fb.colNorm = left ? (0.20f + 0.14f * static_cast<float>(_ioFallbackStrikeSeq % 3u)) : (0.58f + 0.14f * static_cast<float>(_ioFallbackStrikeSeq % 3u));
+            fb.widthNorm = 1.0f / 15.0f;
+            fb.finger = left ? FingerSlot::Index : FingerSlot::Middle;
+            _engine.OnTypingKeyStrike(fb, Is3bSkin(_state.petSkin), !_dragging, _theme);
+        }
+        _engine.UpdateTypingActivity(typingCand, dt, !_dragging, _theme);
+    }
     _engine.UpdateEdgePeek(wantPeek, dt);
 
     RenderAtCurrentLocation(dockSide);
@@ -2068,6 +2422,7 @@ void PetWindow::RenderLayeredFrame() {
 
 void PetWindow::RenderAtCurrentLocation(int dockSide) {
     if (!_hwnd || !EnsureD2DSurface(_winW, _winH) || !EnsureD2DFrameBitmaps(_state.petSkin, _state.themePreset, _state.petSyncSkinColor)) return;
+    EnsureD2DRigBitmaps(_state.petSkin, _state.themePreset, _state.petSyncSkinColor);
     if (_activeFestival != PetFestival::None) {
         EnsureD2DFestivalBitmap(_state.petSkin, _activeFestival, _state.themePreset, _state.petSyncSkinColor);
     }
@@ -2076,7 +2431,7 @@ void PetWindow::RenderAtCurrentLocation(int dockSide) {
     _rt->BindDC(_memDc, &rc);
     _rt->BeginDraw();
     _rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-    _engine.Render(_rt, _frameBmps, _festBmp, static_cast<float>(_dibW), static_cast<float>(_dibH), _theme, _brush, _partFmt, true);
+    _engine.Render(_rt, _frameBmps, _festBmp, static_cast<float>(_dibW), static_cast<float>(_dibH), _theme, _brush, _partFmt, true, _rigBmps, Is3bSkin(_state.petSkin), _keyCharFmt, _sprites.GetRigArmPatch(true), _sprites.GetRigArmPatch(false), _dynArmBmps);
     if (_state.HasActiveUpdateNotice()) {
         float bAlpha = 1.0f;
         if (_updateBubbleVisible) {
@@ -2251,6 +2606,73 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
+        case WM_INPUT: {
+            if (_hiddenByFullscreen || _lockedSession || _displayOff || _dragging) return 0;
+            if (SanitizePetIdleFreq(_state.petIdleFreq) == L"off" ||
+                SanitizePetTypingSyncMode(_state.petTypingSyncMode) != L"raw_input") {
+                return 0;
+            }
+            UINT sz = 0;
+            GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, nullptr, &sz, sizeof(RAWINPUTHEADER));
+            if (sz == 0 || sz > 256u) return 0;
+            BYTE rawBuf[256]{};
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, rawBuf, &sz, sizeof(RAWINPUTHEADER)) != sz) {
+                return 0;
+            }
+            const RAWINPUT* ri = reinterpret_cast<const RAWINPUT*>(rawBuf);
+            if (ri->header.dwType == RIM_TYPEKEYBOARD) {
+                const USHORT makeCode = ri->data.keyboard.MakeCode;
+                const USHORT flags = ri->data.keyboard.Flags;
+                const bool isBreak = (flags & RI_KEY_BREAK) != 0;
+                const bool isE0 = (flags & RI_KEY_E0) != 0;
+                const bool isE1 = (flags & RI_KEY_E1) != 0;
+                if (!isE1 && makeCode != 0) {
+                    const ULONGLONG now = GetTickCount64();
+                    // Sync modifier flags (with stale guard against missed breaks)
+                    if (makeCode == 0x2A) _lShiftDown = !isBreak;
+                    else if (makeCode == 0x36) _rShiftDown = !isBreak;
+                    else if (makeCode == 0x1D) _ctrlDown = !isBreak;
+                    else if (makeCode == 0x38) _altDown = !isBreak;
+                    else if (isE0 && (makeCode == 0x5B || makeCode == 0x5C)) _winDown = !isBreak;
+                    else {
+                        if (_lShiftDown && (GetAsyncKeyState(VK_LSHIFT) & 0x8000) == 0) _lShiftDown = false;
+                        if (_rShiftDown && (GetAsyncKeyState(VK_RSHIFT) & 0x8000) == 0) _rShiftDown = false;
+                        if (_ctrlDown && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0) _ctrlDown = false;
+                        if (_altDown && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0) _altDown = false;
+                        if (_winDown && (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0 && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) _winDown = false;
+                    }
+
+                    const size_t idx = static_cast<size_t>(makeCode & 0xFFu) | (isE0 ? 256u : 0u);
+                    if (isBreak) {
+                        _pressedKeys[idx] = false;
+                        _pressedKeyTicks[idx] = 0;
+                        RawKeyStrike rel{};
+                        if (ClassifyRawKey(makeCode, static_cast<USHORT>(flags & ~RI_KEY_BREAK), false, false, true, false, rel)) {
+                            _engine.OnTypingKeyRelease(rel.zone);
+                        }
+                    } else {
+                        const bool isRepeat = _pressedKeys[idx] && (now - _pressedKeyTicks[idx] < 10000ULL);
+                        _pressedKeys[idx] = true;
+                        _pressedKeyTicks[idx] = now;
+
+                        const bool suppressChars = !_state.petTypingShowChars || _ctrlDown || _altDown || _winDown;
+                        const bool maskPwd = (!suppressChars) && IsFocusedControlPassword(false);
+                        const bool capsOn = (GetKeyState(VK_CAPITAL) & 1) != 0;
+                        RawKeyStrike strike{};
+                        if (ClassifyRawKey(makeCode, flags, (_lShiftDown || _rShiftDown), capsOn, suppressChars, maskPwd, strike)) {
+                            if (isRepeat) {
+                                _engine.OnTypingKeyHold(strike, Is3bSkin(_state.petSkin), true, _theme);
+                            } else {
+                                _engine.OnTypingKeyStrike(strike, Is3bSkin(_state.petSkin), true, _theme);
+                            }
+                            ApplyTickRate();
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+
         case WM_TIMER:
             if (wParam == kTimerPetTick) {
                 OnAnimTick();
@@ -2306,6 +2728,7 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_WTSSESSION_CHANGE:
             if (wParam == WTS_SESSION_LOCK) {
                 _lockedSession = true;
+                ResetRawKeyState();
                 ReevaluateActivityState();
             } else if (wParam == WTS_SESSION_UNLOCK) {
                 _lockedSession = false;
@@ -2321,6 +2744,7 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     DWORD dispState = *reinterpret_cast<const DWORD*>(ps->Data);
                     bool wasOff = _displayOff;
                     _displayOff = (dispState == 0);
+                    if (_displayOff) ResetRawKeyState();
                     if (wasOff && !_displayOff) RefreshActiveFestivalAndRestState(false);
                     ReevaluateActivityState();
                 }
@@ -2816,6 +3240,202 @@ bool PetWindow::RenderAuditPng(
     }
     if (bFmt) bFmt->Release();
     if (pFmt) pFmt->Release();
+    if (br) br->Release();
+    if (rt) rt->Release();
+    SelectObject(mDc, oldB);
+    DeleteObject(bmp);
+    DeleteDC(mDc);
+    return ok;
+}
+
+bool PetWindow::RenderAuditRigPng(
+    ID2D1Factory* d2d,
+    IDWriteFactory* dwrite,
+    SpriteBank& sprites,
+    const std::wstring& petSkin,
+    const std::wstring& themePreset,
+    bool syncSkinColor,
+    bool darkTheme,
+    const std::wstring& outPngPath,
+    bool isMilkTea,
+    TypingMood mood,
+    float heat,
+    float leftPress,
+    float rightPress,
+    float milkTeaElapsedSec,
+    UINT dpi) {
+    if (!d2d || !dwrite) return false;
+    if (!sprites.EnsurePetSkin(petSkin, themePreset, syncSkinColor)) return false;
+    if (!sprites.EnsurePetRig(petSkin, themePreset, syncSkinColor)) return false;
+
+    float s = ScaleFromDpi((dpi >= 72u) ? dpi : 96u);
+    const int w = static_cast<int>(144.0f * s + 0.5f);
+    const int h = static_cast<int>(184.0f * s + 0.5f);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC sDc = GetDC(nullptr);
+    HDC mDc = CreateCompatibleDC(sDc);
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(sDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, sDc);
+    if (!mDc || !bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        if (mDc) DeleteDC(mDc);
+        return false;
+    }
+    HGDIOBJ oldB = SelectObject(mDc, bmp);
+
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    ID2D1DCRenderTarget* rt = nullptr;
+    ID2D1SolidColorBrush* br = nullptr;
+    IDWriteTextFormat* pFmt = nullptr;
+    ID2D1Bitmap* bmps[kPetStripFrameCount]{};
+    ID2D1Bitmap* rigBmps[kPetRigFrameCount]{};
+    bool ok = false;
+
+    if (SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt)) && rt &&
+        SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
+        D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+        for (int i = 0; i < kPetRigFrameCount; ++i) {
+            const SpriteBuffer* sb = sprites.GetPetRigFrame(i);
+            if (sb && !sb->pbgra.empty()) {
+                rt->CreateBitmap(D2D1::SizeU(sb->width, sb->height), sb->pbgra.data(), sb->width * 4, &bp, &rigBmps[i]);
+            }
+        }
+        ThemeColors theme = ResolveThemeForSkin(darkTheme ? L"dark" : L"light", themePreset, syncSkinColor);
+        IDWriteTextFormat* kcFmt = nullptr;
+        float kcDip = std::max(7.2f, 8.6f * (static_cast<float>(w) / 108.0f));
+        if (SUCCEEDED(dwrite->CreateTextFormat(
+                L"Microsoft YaHei UI", nullptr,
+                DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                kcDip, L"zh-CN", &kcFmt)) && kcFmt) {
+            kcFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            kcFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            kcFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        PetMotionEngine eng;
+        if (isMilkTea) eng.SetAuditMilkTeaRig(milkTeaElapsedSec);
+        else eng.SetAuditTypingRig(mood, heat, leftPress, rightPress, theme, Is3bSkin(petSkin));
+
+        RECT rc{ 0, 0, w, h };
+        rt->BindDC(mDc, &rc);
+        rt->BeginDraw();
+        rt->Clear(ToD2D(theme.windowBg));
+        eng.Render(rt, bmps, nullptr, static_cast<float>(w), static_cast<float>(h), theme, br, pFmt, true, rigBmps, Is3bSkin(petSkin), kcFmt, sprites.GetRigArmPatch(true), sprites.GetRigArmPatch(false), nullptr);
+        if (SUCCEEDED(rt->EndDraw())) {
+            ok = SpriteBank::SavePbgraToPngFile(outPngPath, static_cast<const uint8_t*>(bits), w, h, w * 4);
+        }
+        if (kcFmt) kcFmt->Release();
+    }
+
+    for (int i = 0; i < kPetRigFrameCount; ++i) {
+        if (rigBmps[i]) rigBmps[i]->Release();
+    }
+    if (pFmt) pFmt->Release();
+    if (br) br->Release();
+    if (rt) rt->Release();
+    SelectObject(mDc, oldB);
+    DeleteObject(bmp);
+    DeleteDC(mDc);
+    return ok;
+}
+
+bool PetWindow::RenderAuditRigKeyPng(
+    ID2D1Factory* d2d,
+    IDWriteFactory* dwrite,
+    SpriteBank& sprites,
+    const std::wstring& petSkin,
+    const std::wstring& themePreset,
+    bool syncSkinColor,
+    bool darkTheme,
+    const std::wstring& outPngPath,
+    const RawKeyStrike& strike,
+    UINT dpi) {
+    if (!d2d || !dwrite) return false;
+    if (!sprites.EnsurePetSkin(petSkin, themePreset, syncSkinColor)) return false;
+    if (!sprites.EnsurePetRig(petSkin, themePreset, syncSkinColor)) return false;
+
+    float s = ScaleFromDpi((dpi >= 72u) ? dpi : 96u);
+    const int w = static_cast<int>(144.0f * s + 0.5f);
+    const int h = static_cast<int>(184.0f * s + 0.5f);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC sDc = GetDC(nullptr);
+    HDC mDc = CreateCompatibleDC(sDc);
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(sDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, sDc);
+    if (!mDc || !bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        if (mDc) DeleteDC(mDc);
+        return false;
+    }
+    HGDIOBJ oldB = SelectObject(mDc, bmp);
+
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    ID2D1DCRenderTarget* rt = nullptr;
+    ID2D1SolidColorBrush* br = nullptr;
+    IDWriteTextFormat* kcFmt = nullptr;
+    ID2D1Bitmap* bmps[kPetStripFrameCount]{};
+    ID2D1Bitmap* rigBmps[kPetRigFrameCount]{};
+    bool ok = false;
+
+    if (SUCCEEDED(d2d->CreateDCRenderTarget(&props, &rt)) && rt &&
+        SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
+        D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+        for (int i = 0; i < kPetRigFrameCount; ++i) {
+            const SpriteBuffer* sb = sprites.GetPetRigFrame(i);
+            if (sb && !sb->pbgra.empty()) {
+                rt->CreateBitmap(D2D1::SizeU(sb->width, sb->height), sb->pbgra.data(), sb->width * 4, &bp, &rigBmps[i]);
+            }
+        }
+        float kcDip = std::max(7.2f, 8.6f * (static_cast<float>(w) / 108.0f));
+        if (SUCCEEDED(dwrite->CreateTextFormat(
+                L"Microsoft YaHei UI", nullptr,
+                DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                kcDip, L"zh-CN", &kcFmt)) && kcFmt) {
+            kcFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            kcFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            kcFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        ThemeColors theme = ResolveThemeForSkin(darkTheme ? L"dark" : L"light", themePreset, syncSkinColor);
+        PetMotionEngine eng;
+        eng.SetAuditTypingKeyShowcase(strike, Is3bSkin(petSkin), theme);
+
+        RECT rc{ 0, 0, w, h };
+        rt->BindDC(mDc, &rc);
+        rt->BeginDraw();
+        rt->Clear(ToD2D(theme.windowBg));
+        eng.Render(rt, bmps, nullptr, static_cast<float>(w), static_cast<float>(h), theme, br, nullptr, true, rigBmps, Is3bSkin(petSkin), kcFmt, sprites.GetRigArmPatch(true), sprites.GetRigArmPatch(false), nullptr);
+        if (SUCCEEDED(rt->EndDraw())) {
+            ok = SpriteBank::SavePbgraToPngFile(outPngPath, static_cast<const uint8_t*>(bits), w, h, w * 4);
+        }
+    }
+
+    for (int i = 0; i < kPetRigFrameCount; ++i) {
+        if (rigBmps[i]) rigBmps[i]->Release();
+    }
+    if (kcFmt) kcFmt->Release();
     if (br) br->Release();
     if (rt) rt->Release();
     SelectObject(mDc, oldB);

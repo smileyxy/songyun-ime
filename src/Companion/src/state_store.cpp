@@ -396,6 +396,11 @@ std::wstring SanitizePetIdleFreq(const std::wstring& raw) {
     return L"normal";
 }
 
+std::wstring SanitizePetTypingSyncMode(const std::wstring& raw) {
+    std::wstring m = TrimLower(raw);
+    return (m == L"candidate_only") ? L"candidate_only" : L"raw_input";
+}
+
 int SanitizePetSizePx(int raw) {
     if (raw <= 0) return 108;
     if (raw < 72) return 72;
@@ -488,6 +493,8 @@ CompanionState LoadCompanionState(const std::wstring& statePath, bool* outLoaded
     if (TryGetStringField(spans, "HotkeyTraditionalize", tmpW)) st.hotkeyTraditionalize = tmpW;
     if (TryGetStringField(spans, "HotkeyAsciiPunct", tmpW)) st.hotkeyAsciiPunct = tmpW;
     TryGetBoolField(spans, "PetUpdateNotifyEnabled", st.petUpdateNotifyEnabled);
+    if (TryGetStringField(spans, "PetTypingSyncMode", tmpW)) st.petTypingSyncMode = SanitizePetTypingSyncMode(tmpW);
+    TryGetBoolField(spans, "PetTypingShowChars", st.petTypingShowChars);
     if (TryGetStringField(spans, "PendingSuiteUpdateVersion", tmpW)) st.pendingSuiteUpdateVersion = tmpW;
     if (TryGetStringField(spans, "PendingWeaselUpdateVersion", tmpW)) st.pendingWeaselUpdateVersion = tmpW;
     if (TryGetStringField(spans, "DismissedSuiteUpdateVersion", tmpW)) st.dismissedSuiteUpdateVersion = tmpW;
@@ -522,6 +529,8 @@ std::string PatchJsonObjectFieldsUtf8(const std::string& origUtf8, const Compani
         { "PetSkin", EncodeJsonString(SanitizePetSkin(state.petSkin)) },
         { "PetCostume", EncodeJsonString(SanitizePetCostume(state.petCostume)) },
         { "PetIdleFreq", EncodeJsonString(SanitizePetIdleFreq(state.petIdleFreq)) },
+        { "PetTypingSyncMode", EncodeJsonString(SanitizePetTypingSyncMode(state.petTypingSyncMode)) },
+        { "PetTypingShowChars", state.petTypingShowChars ? "true" : "false" },
         { "PetFestivalEggEnabled", state.petFestivalEggEnabled ? "true" : "false" },
         { "PetGestureHintShown", state.petGestureHintShown ? "true" : "false" },
         { "PetPosX", std::to_string(state.petPosX) },
@@ -980,6 +989,8 @@ bool RunStateStoreSelfTest() {
     st.petSkin = L"3b";
     st.petCostume = L"wizard";
     st.petIdleFreq = L"lively";
+    st.petTypingSyncMode = L"candidate_only";
+    st.petTypingShowChars = false;
     st.petFestivalEggEnabled = false;
     st.petGestureHintShown = true;
     st.petPosX = 1234;
@@ -1007,6 +1018,10 @@ bool RunStateStoreSelfTest() {
     if (!TryGetStringField(spans, "PetSkin", sW) || sW != L"3b") return false;
     if (!TryGetStringField(spans, "PetCostume", cW) || cW != L"wizard") return false;
     if (!TryGetStringField(spans, "PetIdleFreq", fW) || fW != L"lively") return false;
+    std::wstring tsW;
+    bool showChars = true;
+    if (!TryGetStringField(spans, "PetTypingSyncMode", tsW) || tsW != L"candidate_only") return false;
+    if (!TryGetBoolField(spans, "PetTypingShowChars", showChars) || showChars) return false;
     if (!TryGetBoolField(spans, "PetFestivalEggEnabled", festEgg) || festEgg) return false;
     if (!TryGetBoolField(spans, "PetGestureHintShown", hintShown) || !hintShown) return false;
     if (!TryGetStringField(spans, "ThemePreset", tW) || tW != L"peach_blossom") return false;
@@ -1032,6 +1047,9 @@ bool RunStateStoreSelfTest() {
     if (patched2.find("\"PetSyncSkinColor\":true") == std::string::npos) return false;
     if (patched2.find("\"PetCostume\":\"auto\"") == std::string::npos) return false;
     if (patched2.find("\"PetIdleFreq\":\"normal\"") == std::string::npos) return false;
+    if (patched2.find("\"PetTypingSyncMode\":\"raw_input\"") == std::string::npos) return false;
+    if (patched2.find("\"PetTypingShowChars\":true") == std::string::npos) return false;
+    if (SanitizePetTypingSyncMode(L"CANDIDATE_ONLY") != L"candidate_only" || SanitizePetTypingSyncMode(L"bad") != L"raw_input") return false;
     if (patched2.find("\"PetFestivalEggEnabled\":true") == std::string::npos) return false;
     if (patched2.find("\"PetGestureHintShown\":false") == std::string::npos) return false;
     if (SanitizePetCostume(L"REDHOOD") != L"redhood" || SanitizePetCostume(L"unknown") != L"auto") return false;

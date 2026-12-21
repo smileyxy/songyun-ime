@@ -38,6 +38,8 @@ struct CompanionState {
     std::wstring hotkeyTraditionalize = L"Control+Shift+4";
     std::wstring hotkeyAsciiPunct = L"Control+Shift+3";
     bool petUpdateNotifyEnabled = true;
+    std::wstring petTypingSyncMode = L"raw_input";
+    bool petTypingShowChars = true;
     std::wstring pendingSuiteUpdateVersion;
     std::wstring pendingWeaselUpdateVersion;
     std::wstring dismissedSuiteUpdateVersion;
@@ -69,6 +71,7 @@ std::wstring SanitizeCompanionMode(const std::wstring& raw);
 std::wstring SanitizePetSkin(const std::wstring& raw);
 std::wstring SanitizePetCostume(const std::wstring& raw);
 std::wstring SanitizePetIdleFreq(const std::wstring& raw);
+std::wstring SanitizePetTypingSyncMode(const std::wstring& raw);
 int SanitizePetSizePx(int raw);
 std::wstring SanitizeUiThemeMode(const std::wstring& raw);
 std::wstring SanitizeThemePreset(const std::wstring& raw);

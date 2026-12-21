@@ -679,8 +679,8 @@ namespace RimeWeaselSuite
                     throw new InvalidOperationException("Companion sanitizer failed");
                 if (PetManifest.Expressions.Length != 21 || PetManifest.CostumeKeys.Length != 5 ||
                     PetManifest.Festivals.Length != 12 || PetManifest.LunarTable.Length != 16 ||
-                    PetSpriteBank.FrameCount != PetManifest.StripFrameCount || PetSpriteBank.FrameCount != 21 || !PetSpriteBank.AreBothSkinsLoaded())
-                    throw new InvalidOperationException("PetManifest / 21-frame PetStrip3A.png / PetStrip3B.png invariant check failed");
+                    PetSpriteBank.FrameCount != PetManifest.StripFrameCount || PetSpriteBank.FrameCount != 19 || !PetSpriteBank.AreBothSkinsLoaded())
+                    throw new InvalidOperationException("PetManifest / 19-frame PetStrip3A.png / PetStrip3B.png invariant check failed");
                 for (int mi = 0; mi < PetManifest.Expressions.Length; mi++)
                 {
                     PetExpressionMeta em = PetManifest.Expressions[mi];
@@ -695,9 +695,9 @@ namespace RimeWeaselSuite
                 }
                 Bitmap[] orig3a = PetSpriteBank.GetFrames("3a", "warm_stone", false);
                 Bitmap[] peach3a = PetSpriteBank.GetFrames("3a", "peach_blossom", true);
-                if (orig3a == null || peach3a == null || orig3a.Length != 21 || peach3a.Length != 21 ||
+                if (orig3a == null || peach3a == null || orig3a.Length != 19 || peach3a.Length != 19 ||
                     orig3a[0] == null || peach3a[0] == null || orig3a[0].Width != 256 || orig3a[0].Height != 256)
-                    throw new InvalidOperationException("PetSpriteBank 256x256 21-frame skin sync retrieval failed");
+                    throw new InvalidOperationException("PetSpriteBank 256x256 19-frame skin sync retrieval failed");
                 if (peach3a[0].GetPixel(0, 0).A != 0)
                     throw new InvalidOperationException("Recolored pet corner pixel must remain transparent");
                 int colorDiffPx = 0;
@@ -1802,6 +1802,51 @@ namespace RimeWeaselSuite
                 }
                 if (!foundTickle)
                     throw new InvalidOperationException("PetManifest missing tickle expression with TickleSquirm preset");
+
+                // 23. Dual auto-update sub-switches, PetTypingSyncMode, PetTypingShowChars & rig-only manifest guards
+                InstalledState defSt = InstalledState.CreateDefault(tmpDir);
+                if (!defSt.AutoUpdateWeekly || !defSt.AutoUpdateDictsAndModel || !defSt.AutoUpdateSuiteSilent ||
+                    defSt.PetTypingSyncMode != "raw_input" || !defSt.PetTypingShowChars)
+                {
+                    throw new InvalidOperationException("Expected dual auto-update switches=true, PetTypingSyncMode=raw_input and PetTypingShowChars=true by default");
+                }
+                if (InstalledState.SanitizePetTypingSyncMode("CANDIDATE_ONLY") != "candidate_only" ||
+                    InstalledState.SanitizePetTypingSyncMode("invalid") != "raw_input")
+                {
+                    throw new InvalidOperationException("SanitizePetTypingSyncMode failed");
+                }
+                string legacySubJsonPath = Path.Combine(tmpDir, "legacy-sub-switches.json");
+                File.WriteAllText(legacySubJsonPath, "{\"RootDir\":\"" + tmpDir.Replace("\\", "\\\\") + "\",\"ConfigSchemaVersion\":10,\"AutoUpdateWeekly\":true}", new UTF8Encoding(false));
+                InstalledState legSub = JsonHelper.LoadState(legacySubJsonPath);
+                if (legSub == null || !legSub.AutoUpdateDictsAndModel || !legSub.AutoUpdateSuiteSilent ||
+                    legSub.PetTypingSyncMode != "raw_input" || !legSub.PetTypingShowChars)
+                {
+                    throw new InvalidOperationException("Legacy state.json missing new auto-update / typing sync fields should default safely");
+                }
+                defSt.AutoUpdateDictsAndModel = false;
+                defSt.AutoUpdateSuiteSilent = false;
+                defSt.PetTypingSyncMode = "candidate_only";
+                defSt.PetTypingShowChars = false;
+                InstalledState portCopy = ConfigBackupHelper.CreatePortableStateSnapshot(defSt);
+                InstalledState tgtCopy = InstalledState.CreateDefault(tmpDir);
+                ConfigBackupHelper.ApplyPortableStateToTarget(tgtCopy, portCopy);
+                if (tgtCopy.AutoUpdateDictsAndModel || tgtCopy.AutoUpdateSuiteSilent ||
+                    tgtCopy.PetTypingSyncMode != "candidate_only" || tgtCopy.PetTypingShowChars)
+                {
+                    throw new InvalidOperationException("Portable backup failed to preserve dual auto-update switches / PetTypingSyncMode / PetTypingShowChars");
+                }
+                if (PetManifest.StripFrameCount != 19)
+                {
+                    throw new InvalidOperationException("Expected PetManifest.StripFrameCount == 19 after rig-only cleanup, got " + PetManifest.StripFrameCount);
+                }
+                for (int pi = 0; pi < PetManifest.PreviewCycleActions.Length; pi++)
+                {
+                    PetExpressionMeta pm = PetManifest.GetExpression(PetManifest.PreviewCycleActions[pi]);
+                    if (pm.FirstFrame < 0 || pm.UsesRig)
+                    {
+                        throw new InvalidOperationException("PreviewCycleActions must not contain rig-only expression: " + pm.Key);
+                    }
+                }
 
                 sb.AppendLine("SELF-TEST PASS");
                 sb.AppendLine("AsciiTip assertions: OK (sanitizers, multi-res-png-ico, win32-LoadImage, bilingual/dot/hidden-yaml)");

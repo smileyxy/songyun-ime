@@ -392,6 +392,7 @@ $compCppFiles = @(
     "src\Companion\src\theme.cpp",
     "src\Companion\src\sprites.cpp",
     "src\Companion\src\menu_draw.cpp",
+    "src\Companion\src\pet_rig.cpp",
     "src\Companion\src\pet_engine.cpp",
     "src\Companion\src\pet_window.cpp",
     "src\Companion\src\popover_window.cpp",

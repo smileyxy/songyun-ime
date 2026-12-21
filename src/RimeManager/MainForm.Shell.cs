@@ -149,6 +149,12 @@ namespace RimeWeaselSuite
         private Label _lblPetUpdateNotifyTitle;
         private Label _lblPetUpdateNotifySub;
         private ModernToggle _chkPetUpdateNotify;
+        private Label _lblPetTypingSyncTitle;
+        private Label _lblPetTypingSyncSub;
+        private ModernSegmented _segPetTypingSync;
+        private Label _lblPetTypingChars;
+        private ModernToggle _chkPetTypingChars;
+        private Panel _compDiv9;
         private bool _suppressCompanionEvents = false;
         private EventWaitHandle _showWindowEvent;
         private EventWaitHandle _checkUpdateEvent;
@@ -169,6 +175,10 @@ namespace RimeWeaselSuite
         private Label _lblWeeklyTitle;
         private Label _lblWeeklySub;
         private ModernToggle _chkWeeklyAutoUpdate;
+        private ModernToggle _chkAutoUpdateDicts;
+        private Label _lblAutoUpdateDicts;
+        private ModernToggle _chkAutoUpdateSuite;
+        private Label _lblAutoUpdateSuite;
         private Label _lblUpdateSchedCap;
         private ModernSelect _cmbUpdateFreq;
         private ModernSelect _cmbUpdateDay;
@@ -2237,8 +2247,8 @@ namespace RimeWeaselSuite
                 if (_lblPetIdleFreqSub != null)
                 {
                     _lblPetIdleFreqSub.Text = (idleFreq == "off")
-                        ? "已关闭自动待机与打字应援 · 移入、摸头、挠痒、转两圈与拖拽仍正常回应"
-                        : "空闲自动轮换 21 款互动，中文打字时自动触发应援与歇气彩蛋";
+                        ? "已关闭自动待机与打字敲键盘 · 移入、摸头、挠痒、转两圈与拖拽仍正常回应"
+                        : "空闲自动轮换 21 款互动；非关闭状态下打字均实时同步敲键盘";
                 }
                 if (_pnlPetGestureStrip != null)
                 {
@@ -2254,6 +2264,21 @@ namespace RimeWeaselSuite
                 {
                     _chkPetUpdateNotify.Enabled = (mode != "off") && notBusy;
                     _chkPetUpdateNotify.Checked = _state.PetUpdateNotifyEnabled;
+                }
+                if (_segPetTypingSync != null)
+                {
+                    string syncMode = InstalledState.SanitizePetTypingSyncMode(_state.PetTypingSyncMode);
+                    _segPetTypingSync.SelectedIndex = (syncMode == "candidate_only") ? 1 : 0;
+                    _segPetTypingSync.Enabled = (mode == "pet") && notBusy;
+                    if (_chkPetTypingChars != null)
+                    {
+                        _chkPetTypingChars.Checked = _state.PetTypingShowChars;
+                        _chkPetTypingChars.Enabled = (mode == "pet") && notBusy && (syncMode == "raw_input");
+                    }
+                    if (_lblPetTypingChars != null)
+                    {
+                        _lblPetTypingChars.Enabled = (mode == "pet") && notBusy && (syncMode == "raw_input");
+                    }
                 }
                 if (_pnlPetFestPill != null)
                 {
@@ -2669,6 +2694,8 @@ namespace RimeWeaselSuite
             if (_btnUpgradeSuite != null) _btnUpgradeSuite.Enabled = enabled;
             if (_chkWeeklyAutoUpdate != null) _chkWeeklyAutoUpdate.Enabled = enabled;
             bool updSchedOn = enabled && _chkWeeklyAutoUpdate != null && _chkWeeklyAutoUpdate.Checked;
+            if (_chkAutoUpdateDicts != null) _chkAutoUpdateDicts.Enabled = updSchedOn;
+            if (_chkAutoUpdateSuite != null) _chkAutoUpdateSuite.Enabled = updSchedOn;
             if (_cmbUpdateFreq != null) _cmbUpdateFreq.Enabled = updSchedOn;
             if (_cmbUpdateDay != null) _cmbUpdateDay.Enabled = updSchedOn;
             if (_dtpUpdateTime != null) _dtpUpdateTime.Enabled = updSchedOn;

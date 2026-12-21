@@ -35,6 +35,11 @@ namespace RimeWeaselSuite
             PetIdleFreq = "normal";
             PetFestivalEggEnabled = true;
             PetUpdateNotifyEnabled = true;
+            PetTypingSyncMode = "raw_input";
+            PetTypingShowChars = true;
+            AutoUpdateWeekly = true;
+            AutoUpdateDictsAndModel = true;
+            AutoUpdateSuiteSilent = true;
             AutoUpdateFreq = "weekly";
             AutoUpdateDayOfWeek = 0;
             AutoUpdateDayOfMonth = 1;
@@ -107,6 +112,8 @@ namespace RimeWeaselSuite
         public string AsciiTipStyle { get; set; }
         public int AsciiTipDurationMs { get; set; }
         public bool AutoUpdateWeekly { get; set; }
+        public bool AutoUpdateDictsAndModel { get; set; }
+        public bool AutoUpdateSuiteSilent { get; set; }
         public string AutoUpdateFreq { get; set; }
         public int AutoUpdateDayOfWeek { get; set; }
         public int AutoUpdateDayOfMonth { get; set; }
@@ -150,6 +157,8 @@ namespace RimeWeaselSuite
         public bool PetFestivalEggEnabled { get; set; }
         public bool PetGestureHintShown { get; set; }
         public bool PetUpdateNotifyEnabled { get; set; }
+        public string PetTypingSyncMode { get; set; }
+        public bool PetTypingShowChars { get; set; }
         public string PendingSuiteUpdateVersion { get; set; }
         public string PendingWeaselUpdateVersion { get; set; }
         public string DismissedSuiteUpdateVersion { get; set; }
@@ -232,6 +241,8 @@ namespace RimeWeaselSuite
                 AsciiTipStyle = "bilingual",
                 AsciiTipDurationMs = 500,
                 AutoUpdateWeekly = true,
+                AutoUpdateDictsAndModel = true,
+                AutoUpdateSuiteSilent = true,
                 AutoUpdateFreq = "weekly",
                 AutoUpdateDayOfWeek = 0,
                 AutoUpdateDayOfMonth = 1,
@@ -252,6 +263,8 @@ namespace RimeWeaselSuite
                 PetFestivalEggEnabled = true,
                 PetGestureHintShown = false,
                 PetUpdateNotifyEnabled = true,
+                PetTypingSyncMode = "raw_input",
+                PetTypingShowChars = true,
                 PendingSuiteUpdateVersion = "",
                 PendingWeaselUpdateVersion = "",
                 DismissedSuiteUpdateVersion = "",
@@ -868,6 +881,13 @@ namespace RimeWeaselSuite
         {
             string f = (raw ?? "").Trim().ToLowerInvariant();
             return PetManifest.IsValidIdleFreqKey(f) ? f : "normal";
+        }
+
+        public static string SanitizePetTypingSyncMode(string raw)
+        {
+            string m = (raw ?? "").Trim().ToLowerInvariant();
+            if (m == "candidate_only") return "candidate_only";
+            return "raw_input";
         }
 
         public static int SanitizePetSizePx(int raw)

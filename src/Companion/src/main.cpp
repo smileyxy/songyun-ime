@@ -126,6 +126,17 @@ int RunSelfTest() {
                 return 1;
             }
         }
+        if (!sprites.EnsurePetRig(skins[s], L"warm_stone", false)) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: pet rig decode\n");
+            return 1;
+        }
+        for (int rf = 0; rf < rime::kPetRigFrameCount; ++rf) {
+            const rime::SpriteBuffer* rb = sprites.GetPetRigFrame(rf);
+            if (!rb || rb->width != 256 || rb->height != 256 || rb->pbgra.empty()) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: expected 256x256 rig sprite frame\n");
+                return 1;
+            }
+        }
         for (int ff = 0; ff < rime::kPetFestivalCount; ++ff) {
             if (!sprites.EnsureFestivalFrame(skins[s], ff)) {
                 WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: festival frame decode\n");
@@ -186,8 +197,10 @@ int RunSelfTest() {
             return 1;
         }
     }
-    if (dailyPoolCount != 15) {
-        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: expected exactly 15 daily expressions in shared pool\n");
+    if (dailyPoolCount != 13 ||
+        rime::GetPetExprSpec(rime::PetExpr::Typing).inClickPool ||
+        rime::GetPetExprSpec(rime::PetExpr::MilkTea).inClickPool) {
+        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: expected 13 daily expressions excluding Typing and MilkTea\n");
         return 1;
     }
     rime::PetMotionEngine bagTest;
@@ -367,80 +380,255 @@ int RunSelfTest() {
         }
     }
     {
-        rime::PetMotionEngine typeEng;
-        typeEng.SetIdleFreq(rime::PetIdleFreq::Normal);
-        typeEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::Christmas, testPal, false);
-        bool fastTriggered = false;
-        bool stayedActiveDuringTyping = true;
-        for (int i = 0; i < 4; ++i) {
-            typeEng.Step(0.1f, true, testPal);
-            bool wasAct = typeEng.HasActiveAction();
-            typeEng.UpdateTypingActivity(true, 0.1f, true, testPal);
-            if (!wasAct && typeEng.HasActiveAction() &&
-                (typeEng.CurrentExpr() == rime::PetExpr::Typing || typeEng.CurrentExpr() == rime::PetExpr::Music) &&
-                !typeEng.CurrentIsFestival()) {
-                fastTriggered = true;
+        // Verify manifest rig-only cleanup (19 strip frames, 10 rig frames, MilkTea/Typing use rig)
+        if (rime::kPetStripFrameCount != 19 || rime::kPetRigFrameCount != 10 ||
+            !rime::GetPetExprSpec(rime::PetExpr::MilkTea).usesRig ||
+            rime::GetPetExprSpec(rime::PetExpr::MilkTea).firstFrame != -1 ||
+            !rime::GetPetExprSpec(rime::PetExpr::Typing).usesRig ||
+            rime::GetPetExprSpec(rime::PetExpr::Typing).firstFrame != -1) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: manifest rig-only invariant check\n");
+            return 1;
+        }
+        // Verify zero-overhead privacy process basename filter
+        if (!rime::PetWindow::IsPrivacyProcessName(L"C:\\Program Files\\1Password\\1Password.exe") ||
+            !rime::PetWindow::IsPrivacyProcessName(L"Bitwarden.exe") ||
+            !rime::PetWindow::IsPrivacyProcessName(L"KeePassXC.exe") ||
+            !rime::PetWindow::IsPrivacyProcessName(L"CredentialUIBroker.exe") ||
+            rime::PetWindow::IsPrivacyProcessName(L"notepad.exe") ||
+            rime::PetWindow::IsPrivacyProcessName(L"chrome.exe")) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: IsPrivacyProcessName check\n");
+            return 1;
+        }
+        // Verify Spring1D stability across large wake-up dt spikes (prevents NaN head/paw loss)
+        {
+            rime::Spring1D sp;
+            sp.vel = 40.0f;
+            sp.Step(0.12f, 520.0f, 25.0f);
+            sp.Step(0.35f, 520.0f, 25.0f);
+            sp.Step(1.50f, 220.0f, 16.0f);
+            if (!std::isfinite(sp.pos) || !std::isfinite(sp.vel) || std::fabs(sp.pos) > 5.0f) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Spring1D large-dt instability\n");
+                return 1;
+            }
+            rime::PetMotionEngine wakeEng;
+            wakeEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+            wakeEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+            rime::RawKeyStrike ws{};
+            rime::PetWindow::ClassifyRawKey(0x19, 0, false, false, false, false, ws);
+            wakeEng.OnTypingKeyStrike(ws, false, true, testPal);
+            wakeEng.Step(0.12f, true, testPal);
+            wakeEng.Step(0.12f, true, testPal);
+            wakeEng.Step(0.25f, true, testPal);
+            if (!std::isfinite(wakeEng.Rig().LastRightPawPress()) ||
+                !std::isfinite(wakeEng.Rig().RightPawOffX()) ||
+                std::fabs(wakeEng.Rig().RightPawOffX()) > 1.0f) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: rig spring diverged after wake-up dt\n");
+                return 1;
             }
         }
-        for (int i = 0; i < 30; ++i) {
-            typeEng.Step(0.1f, true, testPal);
-            typeEng.UpdateTypingActivity(true, 0.1f, true, testPal);
-            if (!typeEng.HasActiveAction()) stayedActiveDuringTyping = false;
-        }
-        for (int i = 0; i < 48; ++i) {
-            typeEng.Step(0.1f, true, testPal);
-            typeEng.UpdateTypingActivity(false, 0.1f, true, testPal);
-        }
-        bool returnedFest = (!typeEng.HasActiveAction() && typeEng.CurrentIsFestival());
-        bool cdRepeated = false;
-        for (int i = 0; i < 20; ++i) {
-            typeEng.Step(0.1f, true, testPal);
-            bool wasAct = typeEng.HasActiveAction();
-            typeEng.UpdateTypingActivity(true, 0.1f, true, testPal);
-            if (!wasAct && typeEng.HasActiveAction()) cdRepeated = true;
-        }
-        bool secondBurst = false;
-        for (int i = 0; i < 45; ++i) {
-            typeEng.Step(0.1f, true, testPal);
-            bool wasAct = typeEng.HasActiveAction();
-            typeEng.UpdateTypingActivity(true, 0.1f, true, testPal);
-            if (!wasAct && typeEng.HasActiveAction()) secondBurst = true;
-        }
-        if (!fastTriggered || !stayedActiveDuringTyping || !returnedFest || cdRepeated || !secondBurst) {
-            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: real-time follow-along typing trigger/hold/fade/6s-cooldown\n");
+
+        // Verify Raw Input 5-row ANSI scan-code classification, Shift/Caps, password masking & suppression
+        rime::RawKeyStrike ks{};
+        if (!rime::PetWindow::ClassifyRawKey(0x10, 0, false, false, false, false, ks) ||
+            ks.row != 1 || ks.zone != rime::KeyStrikeZone::Left || ks.finger != rime::FingerSlot::Pinky || ks.label[0] != L'q' ||
+            !rime::PetWindow::ClassifyRawKey(0x19, 0, false, false, false, false, ks) ||
+            ks.row != 1 || ks.zone != rime::KeyStrikeZone::Right || ks.finger != rime::FingerSlot::Pinky || ks.label[0] != L'p' ||
+            !rime::PetWindow::ClassifyRawKey(0x02, 0, true, false, false, false, ks) || ks.label[0] != L'!' ||
+            !rime::PetWindow::ClassifyRawKey(0x1E, 0, true, false, false, false, ks) || ks.label[0] != L'A' ||
+            !rime::PetWindow::ClassifyRawKey(0x1E, 0, false, true, false, false, ks) || ks.label[0] != L'A' ||
+            !rime::PetWindow::ClassifyRawKey(0x1C, 0, false, false, false, false, ks) || ks.label[0] != L'↵' || !ks.isSpecial ||
+            !rime::PetWindow::ClassifyRawKey(0x39, 0, false, false, false, false, ks) || ks.zone != rime::KeyStrikeZone::Right || ks.label[0] != L'␣' ||
+            !rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, true, false, ks) || ks.label[0] != L'\0' ||
+            !rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, false, true, ks) || ks.label[0] != L'•' || !ks.isMasked ||
+            rime::PetWindow::ClassifyRawKey(0x1E, RI_KEY_BREAK, false, false, false, false, ks) ||
+            rime::PetWindow::ClassifyRawKey(0x2A, 0, false, false, false, false, ks) ||
+            rime::PetWindow::ClassifyRawKey(0x1D, 0, false, false, false, false, ks)) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: ClassifyRawKey check\n");
             return 1;
         }
     }
     {
-        rime::PetMotionEngine varEng;
-        varEng.SetIdleFreq(rime::PetIdleFreq::Hyper);
-        varEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
-        bool sawTyping = false, sawMusic = false, sawMilkTea = false;
-        for (int burst = 0; burst < 18 && !(sawTyping && sawMusic && sawMilkTea); ++burst) {
-            for (int i = 0; i < 32; ++i) {
-                varEng.Step(0.1f, true, testPal);
-                bool wasAct = varEng.HasActiveAction();
-                varEng.UpdateTypingActivity(true, 0.1f, true, testPal);
-                if (!wasAct && varEng.HasActiveAction()) {
-                    if (varEng.CurrentExpr() == rime::PetExpr::Typing) sawTyping = true;
-                    if (varEng.CurrentExpr() == rime::PetExpr::Music) sawMusic = true;
-                }
-            }
-            for (int i = 0; i < 30; ++i) {
-                varEng.Step(0.1f, true, testPal);
-                bool wasAct = varEng.HasActiveAction();
-                varEng.UpdateTypingActivity(false, 0.1f, true, testPal);
-                if (!wasAct && varEng.HasActiveAction() && varEng.CurrentExpr() == rime::PetExpr::MilkTea) {
-                    sawMilkTea = true;
-                }
-            }
-            for (int i = 0; i < 300; ++i) {
-                varEng.Step(0.1f, true, testPal);
-                varEng.UpdateTypingActivity(false, 0.1f, true, testPal);
+        // Verify hold-key immunity (zero tier/heat/char spam on key repeat)
+        rime::PetMotionEngine holdEng;
+        holdEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+        holdEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+        rime::RawKeyStrike holdKey{};
+        rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, false, false, holdKey);
+        holdEng.OnTypingKeyStrike(holdKey, false, true, testPal);
+        for (int i = 0; i < 40; ++i) {
+            holdEng.OnTypingKeyHold(holdKey, false, true, testPal);
+            holdEng.Step(0.05f, true, testPal);
+        }
+        if (holdEng.Rig().CurrentTypingMood() != rime::TypingMood::Calm ||
+            holdEng.Rig().TypingHeat() >= 0.05f ||
+            holdEng.Rig().KeyCharFxCount() > 1u) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: hold-key repeat raised tier/heat or spammed KeyChar\n");
+            return 1;
+        }
+    }
+    {
+        // Verify gradual 4-mood progression, zero-delay preemption of MilkTea, and clean reset to Calm after stop
+        rime::PetMotionEngine typeEng;
+        typeEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+        typeEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::Christmas, testPal, false);
+        bool fastTriggered = false;
+        bool stayedTyping = true;
+        bool sawFocused = false, sawIntense = false, sawOverheat = false;
+        for (int i = 0; i < 4; ++i) {
+            typeEng.Step(0.1f, true, testPal);
+            typeEng.UpdateTypingActivity(true, 0.1f, true, testPal);
+            if (typeEng.HasActiveAction() && typeEng.CurrentExpr() == rime::PetExpr::Typing && !typeEng.CurrentIsFestival()) {
+                fastTriggered = true;
             }
         }
-        if (!sawTyping || !sawMusic || !sawMilkTea) {
-            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Typing/Music/MilkTea reactions incomplete\n");
+        // First 8 casual strikes MUST stay Calm
+        for (int i = 0; i < 8; ++i) {
+            rime::RawKeyStrike ks{};
+            rime::PetWindow::ClassifyRawKey(static_cast<USHORT>(0x1E + (i % 6)), 0, false, false, false, false, ks);
+            typeEng.OnTypingKeyStrike(ks, false, true, testPal);
+            typeEng.Step(0.28f, true, testPal);
+        }
+        if (typeEng.Rig().CurrentTypingMood() != rime::TypingMood::Calm) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: casual 8 strikes escalated out of Calm too fast\n");
+            return 1;
+        }
+        // Sustained rapid burst gradually ramps Calm -> Focused -> Intense -> Overheat
+        for (int i = 0; i < 120; ++i) {
+            rime::RawKeyStrike ks{};
+            USHORT code = (i % 5 == 0) ? 0x39 : static_cast<USHORT>(0x10 + (i % 10));
+            rime::PetWindow::ClassifyRawKey(code, 0, false, false, false, false, ks);
+            typeEng.OnTypingKeyStrike(ks, false, true, testPal);
+            typeEng.Step(0.095f, true, testPal);
+            if (typeEng.CurrentExpr() != rime::PetExpr::Typing) stayedTyping = false;
+            auto m = typeEng.Rig().CurrentTypingMood();
+            if (m == rime::TypingMood::Focused) sawFocused = true;
+            if (m == rime::TypingMood::Intense) sawIntense = true;
+            if (m == rime::TypingMood::Overheat) sawOverheat = true;
+        }
+        if (!fastTriggered || !stayedTyping) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: fixed Typing rig entry/hold\n");
+            return 1;
+        }
+        // Verify inverted vertical row projection (Spacebar row 4 higher on screen than Number row 0; Q left of P)
+        {
+            float qx = 0, qy = 0, qw = 0, qh = 0, px = 0, py = 0, pw = 0, ph = 0, sx = 0, sy = 0, sw = 0, sh = 0, nx = 0, ny = 0, nw = 0, nh = 0;
+            rime::PetRigAnimator::ProjectKeyToSprite(rime::kPetTypingGeom3a, 1, 2.0f / 15.0f, 1.0f / 15.0f, qx, qy, qw, qh);
+            rime::PetRigAnimator::ProjectKeyToSprite(rime::kPetTypingGeom3a, 1, 11.0f / 15.0f, 1.0f / 15.0f, px, py, pw, ph);
+            rime::PetRigAnimator::ProjectKeyToSprite(rime::kPetTypingGeom3a, 4, 7.5f / 15.0f, 6.0f / 15.0f, sx, sy, sw, sh);
+            rime::PetRigAnimator::ProjectKeyToSprite(rime::kPetTypingGeom3a, 0, 5.5f / 15.0f, 1.0f / 15.0f, nx, ny, nw, nh);
+            if (!(sy < ny && qx < px)) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: inverted keyboard row projection\n");
+                return 1;
+            }
+        }
+        // Verify real-time spring press impulse physics produces crisp tap while keyboard stays 100% stationary
+        {
+            rime::PetMotionEngine tapEng;
+            tapEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+            tapEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+            rime::RawKeyStrike kA{};
+            rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, false, false, kA);
+            tapEng.OnTypingKeyStrike(kA, false, true, testPal);
+            float maxPawPress = 0.0f;
+            bool kbMoved = false;
+            for (int i = 0; i < 6; ++i) {
+                tapEng.Step(0.016f, true, testPal);
+                if (tapEng.Rig().LastLeftPawPress() > maxPawPress) maxPawPress = tapEng.Rig().LastLeftPawPress();
+                if (std::fabs(tapEng.Rig().KbDip()) >= 0.001f) kbMoved = true;
+            }
+            if (maxPawPress < 0.35f || kbMoved) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: live key strike impulse too weak or keyboard moved\n");
+                return 1;
+            }
+        }
+        // Verify compact CPU arm patches survive ReleasePetRigCpuBuffers() & 12x12 skinned mesh never folds on extreme keys
+        {
+            const USHORT kExtremes[] = { 0x10, 0x2C, 0x02, 0x22, 0x39, 0x19, 0x1C, 0x0E }; // Q, Z, 1, G, Space, P, Enter, Backspace
+            const wchar_t* rSkinsMesh[2] = { L"3a", L"3b" };
+            for (int si = 0; si < 2; ++si) {
+                bool is3bMesh = (si == 1);
+                if (!sprites.EnsurePetRig(rSkinsMesh[si], L"apple_sequoia", true)) {
+                    WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: EnsurePetRig for skinned mesh test\n");
+                    return 1;
+                }
+                sprites.ReleasePetRigCpuBuffers();
+                const rime::RigArmPatch* lp = sprites.GetRigArmPatch(true);
+                const rime::RigArmPatch* rp = sprites.GetRigArmPatch(false);
+                if (!lp || !rp || lp->pbgra.empty() || rp->pbgra.empty()) {
+                    WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: RigArmPatch not retained after ReleasePetRigCpuBuffers\n");
+                    return 1;
+                }
+                const rime::PetTypingRigGeom& gm = is3bMesh ? rime::kPetTypingGeom3b : rime::kPetTypingGeom3a;
+                for (USHORT sc : kExtremes) {
+                    rime::RawKeyStrike ks{};
+                    rime::PetWindow::ClassifyRawKey(sc, 0, false, false, false, false, ks);
+                    float kx = 0, ky = 0, kw = 0, kh = 0;
+                    rime::PetRigAnimator::ProjectKeyToSprite(gm, ks.row, ks.colNorm, ks.widthNorm, kx, ky, kw, kh);
+                    bool isLeft = (ks.zone != rime::KeyStrikeZone::Right);
+                    bool isSpace = (ks.finger == rime::FingerSlot::Thumb && ks.widthNorm > 0.25f);
+                    float restTipY = gm.pawRestY + gm.pawTipOffY;
+                    float ty = (ky - kh * (isSpace ? 0.36f : 0.44f)) - restTipY;
+                    float dx = ((isSpace ? (kx + 0.055f) : kx) - (isLeft ? gm.leftPawX : gm.rightPawX)) * 0.78f;
+                    const rime::RigArmPatch& pUse = isLeft ? *lp : *rp;
+                    float aimT = isLeft ? 8.0f : -8.0f;
+                    if (!rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f, aimT) ||
+                        !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.85f, aimT)) {
+                        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: 12x12 skinned arm mesh fold or NaN on extreme key\n");
+                        return 1;
+                    }
+                }
+            }
+        }
+        // Verify center key (G) & Spacebar keep body shift and paw reach strictly bounded (anti-stretch)
+        {
+            rime::PetMotionEngine reachEng;
+            reachEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+            reachEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+            rime::RawKeyStrike kG{}, kSp{};
+            rime::PetWindow::ClassifyRawKey(0x22, 0, false, false, false, false, kG);
+            rime::PetWindow::ClassifyRawKey(0x39, 0, false, false, false, false, kSp);
+            reachEng.OnTypingKeyStrike(kG, false, true, testPal);
+            for (int i = 0; i < 20; ++i) reachEng.Step(0.03f, true, testPal);
+            if (!std::isfinite(reachEng.Rig().BodyShiftX()) ||
+                std::fabs(reachEng.Rig().BodyShiftX()) > 0.045f ||
+                std::fabs(reachEng.Rig().LeftPawOffX()) > 0.14f) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: center-key G arm stretch/shift out of bounds\n");
+                return 1;
+            }
+            reachEng.OnTypingKeyStrike(kSp, false, true, testPal);
+            for (int i = 0; i < 20; ++i) reachEng.Step(0.03f, true, testPal);
+            if (!std::isfinite(reachEng.Rig().RightPawOffX()) ||
+                std::fabs(reachEng.Rig().RightPawOffX()) > 0.14f) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Spacebar paw reach out of bounds\n");
+                return 1;
+            }
+        }
+        if (!sawFocused || !sawIntense || !sawOverheat || !typeEng.ShouldOfferMilkTeaAfterTyping() ||
+            typeEng.Rig().FxCount() == 0 || typeEng.Rig().SweatFxCount() < 4u) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: gradual typing 4-mood heat progression, smoke/spark or dense Option-C sweat FX\n");
+            return 1;
+        }
+        // Stop typing -> exits Typing after 1.4s tail AND resets heat/mood cleanly back to Calm!
+        for (int i = 0; i < 20; ++i) {
+            typeEng.Step(0.1f, true, testPal);
+        }
+        if (typeEng.CurrentExpr() == rime::PetExpr::Typing ||
+            typeEng.Rig().TypingHeat() > 0.001f ||
+            typeEng.Rig().CurrentTypingMood() != rime::TypingMood::Calm) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Typing did not exit or failed to reset heat/mood to Calm\n");
+            return 1;
+        }
+        // Verify instant zero-delay preemption of MilkTea by a single keystrike starts fresh at Calm
+        typeEng.TriggerAction(rime::PetExpr::MilkTea, testPal, true);
+        if (typeEng.CurrentExpr() != rime::PetExpr::MilkTea) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: MilkTea action entry\n");
+            return 1;
+        }
+        rime::RawKeyStrike firstKey{};
+        rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, false, false, firstKey);
+        typeEng.OnTypingKeyStrike(firstKey, false, true, testPal);
+        if (typeEng.CurrentExpr() != rime::PetExpr::Typing || typeEng.Rig().CurrentTypingMood() != rime::TypingMood::Calm) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: fresh keystroke failed to preempt MilkTea at Calm\n");
             return 1;
         }
     }
@@ -448,6 +636,13 @@ int RunSelfTest() {
         rime::PetMotionEngine offEng;
         offEng.SetIdleFreq(rime::PetIdleFreq::Off);
         offEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+        rime::RawKeyStrike ks{};
+        rime::PetWindow::ClassifyRawKey(0x1E, 0, false, false, false, false, ks);
+        offEng.OnTypingKeyStrike(ks, false, true, testPal);
+        if (offEng.HasActiveAction()) {
+            WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Off mode triggered on OnTypingKeyStrike\n");
+            return 1;
+        }
         for (int i = 0; i < 100; ++i) {
             offEng.Step(0.1f, true, testPal);
             offEng.UpdateTypingActivity(true, 0.1f, true, testPal);
@@ -829,6 +1024,33 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
     ok &= rime::PopoverWindow::RenderAuditPng(d2d, dwrite, sprites, stUpd, false, p8, dpi) && FileHasBytes(p8);
     ok &= rime::PetWindow::RenderCursorAuditPng(d2d, dpi, p9) && FileHasBytes(p9);
     ok &= rime::PetWindow::RenderAuditPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, true, p10, rime::PetExpr::Idle, rime::PetFestival::None, false, false, false, dpi, nullptr, 0.68f) && FileHasBytes(p10);
+
+    // Rig audit sheets for dual-style Typing (key targeting + 4 moods) & MilkTea (sip occlusion + chew)
+    {
+        rime::RawKeyStrike kQ{}, kP{}, kG{}, kSp{};
+        rime::PetWindow::ClassifyRawKey(0x10, 0, true, false, false, false, kQ);
+        rime::PetWindow::ClassifyRawKey(0x19, 0, true, false, false, false, kP);
+        rime::PetWindow::ClassifyRawKey(0x22, 0, true, false, false, false, kG);
+        rime::PetWindow::ClassifyRawKey(0x39, 0, false, false, false, false, kSp);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_q.png", kQ, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_p.png", kP, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_g.png", kG, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_space.png", kSp, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_q.png", kQ, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_g.png", kG, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_space.png", kSp, 192u);
+    }
+    const wchar_t* rSkins[2] = { L"3a", L"3b" };
+    for (int si = 0; si < 2; ++si) {
+        std::wstring sk = rSkins[si];
+        bool dark = (si == 1);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_typing_calm.png",     false, rime::TypingMood::Calm,     0.12f, 0.85f, 0.00f, 0.0f, 192u);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_typing_focused.png",  false, rime::TypingMood::Focused,  0.40f, 0.00f, 0.85f, 0.0f, 192u);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_typing_intense.png",  false, rime::TypingMood::Intense,  0.70f, 0.90f, 0.10f, 0.0f, 192u);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_typing_overheat.png", false, rime::TypingMood::Overheat, 0.96f, 0.45f, 0.95f, 0.0f, 192u);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_milktea_sip.png",     true,  rime::TypingMood::Calm,     0.00f, 0.00f, 0.00f, 0.55f, 192u);
+        ok &= rime::PetWindow::RenderAuditRigPng(d2d, dwrite, sprites, sk, L"apple_sequoia", true, dark, outDir + L"\\rig_" + sk + L"_milktea_chew.png",    true,  rime::TypingMood::Calm,     0.00f, 0.00f, 0.00f, 1.56f, 192u);
+    }
 
     dwrite->Release();
     d2d->Release();

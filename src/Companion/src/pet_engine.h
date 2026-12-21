@@ -2,6 +2,7 @@
 
 #include "festival_calendar.h"
 #include "pet_manifest_gen.h"
+#include "pet_rig.h"
 #include "theme.h"
 #include <d2d1.h>
 #include <dwrite.h>
@@ -10,6 +11,8 @@
 #include <vector>
 
 namespace rime {
+
+struct RigArmPatch;
 
 PetIdleFreq ParsePetIdleFreq(const std::wstring& key);
 
@@ -29,6 +32,7 @@ public:
     PetMotionEngine();
 
     bool IsBurstActive() const;
+    bool IsHighFpsRigActive() const { return _rig.IsHighFpsActive(); }
     bool IsEdgePeekTransitioning(bool targetPeeking) const;
     float PeekProgress() const { return _peekProgress; }
 
@@ -38,6 +42,12 @@ public:
     void SetIdleFreq(PetIdleFreq freq);
     void NoteDirectUserInteraction();
     void UpdateTypingActivity(bool candidateVisible, float dt, bool allowAutoIdles, const ThemeColors& pal);
+    void OnTypingKeyStrike(const RawKeyStrike& strike, bool is3b, bool allowTyping, const ThemeColors& pal);
+    void OnTypingKeyHold(const RawKeyStrike& strike, bool is3b, bool allowTyping, const ThemeColors& pal);
+    void OnTypingKeyRelease(KeyStrikeZone zone);
+    bool ShouldOfferMilkTeaAfterTyping() const;
+    const PetRigAnimator& Rig() const { return _rig; }
+    PetRigAnimator& RigMutable() { return _rig; }
     static bool IsCandidateWindowRect(int widthPx, int heightPx, float dpiScale);
     void SetRestState(PetExpr restCostumeExpr, PetFestival activeFestival, const ThemeColors& pal, bool triggerStarburst);
     void TriggerAction(PetExpr expr, const ThemeColors& pal, bool emitParticles);
@@ -61,6 +71,9 @@ public:
     size_t ParticleCount() const { return _particles.size(); }
     void SetStaticForAudit(PetExpr expr, bool useFestival = false);
     void SetAuditJumpPeak(PetExpr expr, bool useFestival = false);
+    void SetAuditTypingRig(TypingMood mood, float heat, float leftPress, float rightPress, const ThemeColors& pal, bool is3b = false);
+    void SetAuditTypingKeyShowcase(const RawKeyStrike& strike, bool is3b, const ThemeColors& pal);
+    void SetAuditMilkTeaRig(float elapsedSec);
     void Step(float dt, bool allowAutoIdles, const ThemeColors& pal);
     void UpdateEdgePeek(bool peeking, float dt);
 
@@ -73,7 +86,13 @@ public:
         const ThemeColors& pal,
         ID2D1SolidColorBrush* sharedBrush,
         IDWriteTextFormat* particleFmt,
-        bool drawShadow) const;
+        bool drawShadow,
+        ID2D1Bitmap* const rigBmps[kPetRigFrameCount] = nullptr,
+        bool is3b = false,
+        IDWriteTextFormat* keyCharFmt = nullptr,
+        const RigArmPatch* leftArmPatch = nullptr,
+        const RigArmPatch* rightArmPatch = nullptr,
+        ID2D1Bitmap* const dynArmBmps[2] = nullptr) const;
 
 private:
     bool IsRestingInFestival() const { return _restExpr == PetExpr::Idle && _activeFestival != PetFestival::None; }
@@ -135,6 +154,7 @@ private:
     std::vector<PetExpr> _sharedExprBag;
     std::vector<PetExpr> _costumeBag;
     std::vector<PetParticle> _particles;
+    PetRigAnimator _rig;
 };
 
 } // namespace rime

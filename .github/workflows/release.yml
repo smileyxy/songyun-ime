@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -68,7 +68,7 @@ jobs:
           }
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/SongYun-Setup-Online-v*.exe
@@ -82,7 +82,7 @@ jobs:
           powershell -ExecutionPolicy Bypass -File .\scripts\extract-release-notes.ps1 -ShaSumsPath .\dist\SHA256SUMS.txt -OutFile .\build\release-notes.md -Quiet
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "松韵输入套件 ${{ github.ref_name }}"
           body_path: build/release-notes.md

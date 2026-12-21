@@ -96,6 +96,7 @@ PetMotionEngine::PetMotionEngine() {
 bool PetMotionEngine::IsBurstActive() const {
     if (_fadeElapsed < kFadeDuration) return true;
     if (_hasAction) return true;
+    if (_rig.IsHighFpsActive()) return true;
     if (std::fabs(_tiltDeg) > 0.2f || std::fabs(_targetTiltDeg) > 0.2f) return true;
     if (_petSquish > 0.004f || _targetPetSquish > 0.004f) return true;
     if (_swirlVisAlpha > 0.01f || _swirlPulseActive) return true;
@@ -165,6 +166,7 @@ void PetMotionEngine::SetIdleFreq(PetIdleFreq freq) {
     if (freq == PetIdleFreq::Off) {
         _isTypingCompanionActive = false;
         _typingCompanionElapsed = 0.0f;
+        _rig.EndTypingSession();
     }
 }
 
@@ -264,7 +266,16 @@ void PetMotionEngine::TriggerAction(PetExpr expr, const ThemeColors& pal, bool e
     _hasAction = true;
     _actionExpr = spec.id;
     _actionElapsed = 0.0f;
-    _actionDuration = spec.durationSec;
+    _actionDuration = (spec.id == PetExpr::MilkTea) ? PetRigAnimator::kMilkTeaDurationSec : spec.durationSec;
+
+    if (spec.id == PetExpr::MilkTea) {
+        _rig.BeginMilkTea();
+    } else if (spec.id == PetExpr::Typing) {
+        _rig.BeginTypingSession();
+    } else {
+        _rig.EndMilkTea();
+        _rig.EndTypingSession();
+    }
 
     if (emitParticles) {
         if (spec.emitMagicStarburst) {
@@ -482,6 +493,10 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
     _typingBreakCooldown = std::max(0.0f, _typingBreakCooldown - dt);
     _poutBiasCooldown = std::max(0.0f, _poutBiasCooldown - dt);
 
+    bool typingRigNow = _isTypingCompanionActive && _curExpr == PetExpr::Typing;
+    bool milkTeaRigNow = _hasAction && _curExpr == PetExpr::MilkTea;
+    _rig.Step(dt, typingRigNow, milkTeaRigNow, pal);
+
     _breathT = std::fmod(_breathT + dt, 6283.1853f);
     if (_fadeElapsed < kFadeDuration) {
         _fadeElapsed = std::min(kFadeDuration, _fadeElapsed + dt);
@@ -516,31 +531,50 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
     if (_hasAction) {
         if (_isTypingCompanionActive) {
             _typingCompanionElapsed += dt;
+            _typingGapTime += dt;
+            if (_typingGapTime >= 1.40f) {
+                bool offerMilkTea = ShouldOfferMilkTeaAfterTyping();
+                float sessPeakHeat = _rig.TypingPeakHeat();
+                float sessDur = _rig.TypingSessionDuration();
+                _isTypingCompanionActive = false;
+                _typingCompanionElapsed = 0.0f;
+                _typingGapTime = 0.0f;
+                _typingActiveTime = 0.0f;
+                _typingSessionPeakTime = 0.0f;
+                _idleSinceAction = 0.0f;
+                _rig.EndTypingSession();
+                if (offerMilkTea && (NextRand(_rngState) % 100u) < 85u) {
+                    (void)sessPeakHeat;
+                    (void)sessDur;
+                    TriggerAction(PetExpr::MilkTea, pal, true);
+                    _typingBreakCooldown = 18.0f;
+                } else {
+                    _hasAction = false;
+                    bool targetFest = IsRestingInFestival();
+                    if (_curExpr != _restExpr || _curIsFestival != targetFest) {
+                        _prevExpr = _curExpr;
+                        _prevIsFestival = _curIsFestival;
+                        _curExpr = _restExpr;
+                        _curIsFestival = targetFest;
+                        _fadeElapsed = 0.0f;
+                    }
+                }
+            }
+            return;
         }
         _actionElapsed += dt;
         if (_actionElapsed >= _actionDuration) {
-            if (_isTypingCompanionActive && allowAutoIdles && _idleFreq != PetIdleFreq::Off &&
-                _typingGapTime < kPetInteractionConfig.typingGapContinueSec &&
-                _typingCompanionElapsed < kPetInteractionConfig.typingCompanionMaxSec) {
-                _actionElapsed = 0.0f;
-                const wchar_t* glyph = (_actionExpr == PetExpr::Music) ? L"♪" : L"✦";
-                AddParticle(glyph, 0.72f, 0.24f, 6.0f, -24.0f, 0.90f, pal.accent);
-            } else {
-                if (_isTypingCompanionActive) {
-                    _isTypingCompanionActive = false;
-                    _typingCompanionElapsed = 0.0f;
-                    _typingReactCooldown = TypingCooldownSec();
-                    _idleSinceAction = 0.0f;
-                }
-                _hasAction = false;
-                bool targetFest = IsRestingInFestival();
-                if (_curExpr != _restExpr || _curIsFestival != targetFest) {
-                    _prevExpr = _curExpr;
-                    _prevIsFestival = _curIsFestival;
-                    _curExpr = _restExpr;
-                    _curIsFestival = targetFest;
-                    _fadeElapsed = 0.0f;
-                }
+            if (_curExpr == PetExpr::MilkTea) {
+                _rig.EndMilkTea();
+            }
+            _hasAction = false;
+            bool targetFest = IsRestingInFestival();
+            if (_curExpr != _restExpr || _curIsFestival != targetFest) {
+                _prevExpr = _curExpr;
+                _prevIsFestival = _curIsFestival;
+                _curExpr = _restExpr;
+                _curIsFestival = targetFest;
+                _fadeElapsed = 0.0f;
             }
         }
     } else if (allowAutoIdles && _idleFreq != PetIdleFreq::Off) {
@@ -579,50 +613,155 @@ void PetMotionEngine::Step(float dt, bool allowAutoIdles, const ThemeColors& pal
     }
 }
 
+bool PetMotionEngine::ShouldOfferMilkTeaAfterTyping() const {
+    return (_rig.TypingSessionDuration() >= 12.0f || _rig.TypingPeakHeat() >= 0.55f) &&
+           _typingBreakCooldown <= 0.0f;
+}
+
+void PetMotionEngine::OnTypingKeyStrike(const RawKeyStrike& strike, bool is3b, bool allowTyping, const ThemeColors& pal) {
+    if (!allowTyping || _idleFreq == PetIdleFreq::Off) return;
+    NoteDirectUserInteraction();
+    _typingGapTime = 0.0f;
+    _idleSinceAction = 0.0f;
+
+    bool alreadyTyping = (_isTypingCompanionActive && _hasAction && _curExpr == PetExpr::Typing && !_curIsFestival);
+    if (!alreadyTyping) {
+        _prevExpr = _curExpr;
+        _prevIsFestival = _curIsFestival;
+        _curExpr = PetExpr::Typing;
+        _curIsFestival = false;
+        _fadeElapsed = 0.0f;
+        _hasAction = true;
+        _actionExpr = PetExpr::Typing;
+        _actionElapsed = 0.0f;
+        _actionDuration = 1.45f;
+        _isTypingCompanionActive = true;
+        _typingCompanionElapsed = 0.0f;
+        _rig.EndMilkTea();
+        _rig.BeginTypingSession();
+    } else {
+        _actionElapsed = 0.0f;
+    }
+    _rig.OnTypingKeyStrike(strike, is3b, pal);
+}
+
+void PetMotionEngine::OnTypingKeyHold(const RawKeyStrike& strike, bool is3b, bool allowTyping, const ThemeColors& pal) {
+    if (!allowTyping || _idleFreq == PetIdleFreq::Off) return;
+    NoteDirectUserInteraction();
+    _typingGapTime = 0.0f;
+    _idleSinceAction = 0.0f;
+
+    bool alreadyTyping = (_isTypingCompanionActive && _hasAction && _curExpr == PetExpr::Typing && !_curIsFestival);
+    if (!alreadyTyping) {
+        _prevExpr = _curExpr;
+        _prevIsFestival = _curIsFestival;
+        _curExpr = PetExpr::Typing;
+        _curIsFestival = false;
+        _fadeElapsed = 0.0f;
+        _hasAction = true;
+        _actionExpr = PetExpr::Typing;
+        _actionElapsed = 0.0f;
+        _actionDuration = 1.45f;
+        _isTypingCompanionActive = true;
+        _typingCompanionElapsed = 0.0f;
+        _rig.EndMilkTea();
+        _rig.BeginTypingSession();
+    } else {
+        _actionElapsed = 0.0f;
+    }
+    _rig.OnTypingKeyHold(strike, is3b, pal);
+}
+
+void PetMotionEngine::OnTypingKeyRelease(KeyStrikeZone zone) {
+    _rig.OnTypingKeyRelease(zone);
+}
+
+void PetMotionEngine::SetAuditTypingRig(TypingMood mood, float heat, float leftPress, float rightPress, const ThemeColors& pal, bool is3b) {
+    _isTypingCompanionActive = true;
+    _typingCompanionElapsed = 2.0f;
+    _curExpr = PetExpr::Typing;
+    _prevExpr = PetExpr::Typing;
+    _curIsFestival = false;
+    _prevIsFestival = false;
+    _fadeElapsed = kFadeDuration;
+    _hasAction = true;
+    _actionExpr = PetExpr::Typing;
+    _actionElapsed = 0.2f;
+    _actionDuration = 1.45f;
+    _breathT = 0.2f;
+    _tiltDeg = 0.0f;
+    _targetTiltDeg = 0.0f;
+    _particles.clear();
+    _rig.SetAuditTypingState(mood, heat, leftPress, rightPress, pal, is3b);
+}
+
+void PetMotionEngine::SetAuditTypingKeyShowcase(const RawKeyStrike& strike, bool is3b, const ThemeColors& pal) {
+    _isTypingCompanionActive = true;
+    _typingCompanionElapsed = 1.0f;
+    _curExpr = PetExpr::Typing;
+    _prevExpr = PetExpr::Typing;
+    _curIsFestival = false;
+    _prevIsFestival = false;
+    _fadeElapsed = kFadeDuration;
+    _hasAction = true;
+    _actionExpr = PetExpr::Typing;
+    _actionElapsed = 0.1f;
+    _actionDuration = 1.45f;
+    _breathT = 0.2f;
+    _tiltDeg = 0.0f;
+    _targetTiltDeg = 0.0f;
+    _particles.clear();
+    _rig.SetAuditTypingKeyShowcase(strike, is3b, pal);
+}
+
+void PetMotionEngine::SetAuditMilkTeaRig(float elapsedSec) {
+    _isTypingCompanionActive = false;
+    _typingCompanionElapsed = 0.0f;
+    _curExpr = PetExpr::MilkTea;
+    _prevExpr = PetExpr::MilkTea;
+    _curIsFestival = false;
+    _prevIsFestival = false;
+    _fadeElapsed = kFadeDuration;
+    _hasAction = true;
+    _actionExpr = PetExpr::MilkTea;
+    _actionElapsed = elapsedSec;
+    _actionDuration = PetRigAnimator::kMilkTeaDurationSec;
+    _breathT = 0.2f;
+    _tiltDeg = 0.0f;
+    _targetTiltDeg = 0.0f;
+    _particles.clear();
+    _rig.SetAuditMilkTeaState(elapsedSec);
+}
+
 void PetMotionEngine::UpdateTypingActivity(bool candidateVisible, float dt, bool allowAutoIdles, const ThemeColors& pal) {
     if (dt <= 0.0f) dt = 0.03f;
     if (dt > 0.25f) dt = 0.25f;
 
     if (!allowAutoIdles || _idleFreq == PetIdleFreq::Off) {
         _typingActiveTime = 0.0f;
-        _typingGapTime = 0.0f;
         _typingSessionPeakTime = 0.0f;
-        _isTypingCompanionActive = false;
-        _typingCompanionElapsed = 0.0f;
         return;
     }
 
     if (candidateVisible) {
-        _typingGapTime = 0.0f;
         _typingActiveTime += dt;
         if (_typingActiveTime > _typingSessionPeakTime) {
             _typingSessionPeakTime = _typingActiveTime;
         }
-        if (!_hasAction && !_isTypingCompanionActive &&
-            _typingActiveTime >= kPetInteractionConfig.typingTriggerSec && _typingReactCooldown <= 0.0f) {
+        if (!_isTypingCompanionActive && _typingActiveTime >= kPetInteractionConfig.typingTriggerSec) {
             ++_typingReactSeq;
-            PetExpr pick = ((_typingReactSeq % 3u) == 0u) ? PetExpr::Music : PetExpr::Typing;
-            TriggerAction(pick, pal, true);
-            _isTypingCompanionActive = true;
-            _typingCompanionElapsed = 0.0f;
-            _idleSinceAction = 0.0f;
+            RawKeyStrike fb{};
+            bool left = ((_typingReactSeq & 1u) == 0u);
+            fb.zone = left ? KeyStrikeZone::Left : KeyStrikeZone::Right;
+            fb.row = 2;
+            fb.colNorm = left ? 0.28f : 0.68f;
+            fb.widthNorm = 0.067f;
+            fb.finger = FingerSlot::Index;
+            OnTypingKeyStrike(fb, false, true, pal);
         }
-    } else {
+    } else if (!_isTypingCompanionActive) {
         _typingGapTime += dt;
-        if (!_hasAction && !_isTypingCompanionActive &&
-            _typingSessionPeakTime >= kPetInteractionConfig.typingBreakPeakSec &&
-            _typingGapTime >= kPetInteractionConfig.typingBreakGapSec && _typingBreakCooldown <= 0.0f) {
-            _typingSessionPeakTime = 0.0f;
-            _typingActiveTime = 0.0f;
-            if ((NextRand(_rngState) % 2u) == 0u) {
-                TriggerAction(PetExpr::MilkTea, pal, true);
-                _typingBreakCooldown = std::max(18.0f, TypingCooldownSec() * 3.0f);
-                _idleSinceAction = 0.0f;
-            } else {
-                _typingBreakCooldown = std::max(8.0f, TypingCooldownSec() * 1.2f);
-            }
-        }
-        if (!_isTypingCompanionActive && _typingGapTime >= kPetInteractionConfig.typingResetGapSec) {
+        if (_typingGapTime >= kPetInteractionConfig.typingResetGapSec) {
             _typingActiveTime = 0.0f;
             _typingSessionPeakTime = 0.0f;
         }
@@ -793,7 +932,13 @@ void PetMotionEngine::Render(
     const ThemeColors& pal,
     ID2D1SolidColorBrush* sharedBrush,
     IDWriteTextFormat* particleFmt,
-    bool drawShadow) const {
+    bool drawShadow,
+    ID2D1Bitmap* const rigBmps[kPetRigFrameCount],
+    bool is3b,
+    IDWriteTextFormat* keyCharFmt,
+    const RigArmPatch* leftArmPatch,
+    const RigArmPatch* rightArmPatch,
+    ID2D1Bitmap* const dynArmBmps[2]) const {
     if (!rt || !sharedBrush || width <= 2.0f || height <= 2.0f) return;
 
     float offX = 0.0f, offY = 0.0f, sx = 1.0f, sy = 1.0f, rotDeg = 0.0f;
@@ -817,39 +962,50 @@ void PetMotionEngine::Render(
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rx, ry), sharedBrush);
     }
 
-    float pivotX = spriteX + spriteSize * 0.5f;
-    float pivotY = spriteY + spriteSize * 0.92f;
-    D2D1::Matrix3x2F mat =
-        D2D1::Matrix3x2F::Translation(-pivotX, -pivotY) *
-        D2D1::Matrix3x2F::Scale(sx, sy) *
-        D2D1::Matrix3x2F::Rotation(rotDeg) *
-        D2D1::Matrix3x2F::Translation(pivotX + offX * unitScale, pivotY + offY * unitScale);
-    rt->SetTransform(mat);
+    bool useTypingRig = (!_curIsFestival && _curExpr == PetExpr::Typing && rigBmps != nullptr && rigBmps[0] != nullptr);
+    bool useMilkTeaRig = (!_curIsFestival && _curExpr == PetExpr::MilkTea && rigBmps != nullptr && rigBmps[static_cast<int>(PetRigFrame::MilkTeaSipFull)] != nullptr);
 
-    const PetExprSpec& curSpec = GetPetExprSpec(_curExpr);
-    int sub = (curSpec.frameCount > 1 && curSpec.frameFps > 0 && _hasAction)
-        ? (static_cast<int>(_actionElapsed * static_cast<float>(curSpec.frameFps)) % curSpec.frameCount)
-        : 0;
-    int curIdx = std::max(0, std::min(kPetStripFrameCount - 1, curSpec.firstFrame + sub));
+    if (useTypingRig) {
+        _rig.RenderTyping(rt, rigBmps, is3b, spriteX, spriteY, spriteSize, _breathT, _tiltDeg, pal, sharedBrush, keyCharFmt, leftArmPatch, rightArmPatch, dynArmBmps);
+    } else if (useMilkTeaRig) {
+        _rig.RenderMilkTea(rt, rigBmps, is3b, spriteX, spriteY, spriteSize, _breathT, _tiltDeg, pal, sharedBrush);
+    } else {
+        float pivotX = spriteX + spriteSize * 0.5f;
+        float pivotY = spriteY + spriteSize * 0.92f;
+        D2D1::Matrix3x2F mat =
+            D2D1::Matrix3x2F::Translation(-pivotX, -pivotY) *
+            D2D1::Matrix3x2F::Scale(sx, sy) *
+            D2D1::Matrix3x2F::Rotation(rotDeg) *
+            D2D1::Matrix3x2F::Translation(pivotX + offX * unitScale, pivotY + offY * unitScale);
+        rt->SetTransform(mat);
 
-    const PetExprSpec& prevSpec = GetPetExprSpec(_prevExpr);
-    int prevIdx = std::max(0, std::min(kPetStripFrameCount - 1, prevSpec.firstFrame));
+        const PetExprSpec& curSpec = GetPetExprSpec(_curExpr);
+        int sub = (curSpec.frameCount > 1 && curSpec.frameFps > 0 && _hasAction)
+            ? (static_cast<int>(_actionElapsed * static_cast<float>(curSpec.frameFps)) % curSpec.frameCount)
+            : 0;
+        int curBase = (curSpec.firstFrame < 0) ? 0 : curSpec.firstFrame;
+        int curIdx = std::max(0, std::min(kPetStripFrameCount - 1, curBase + sub));
 
-    ID2D1Bitmap* curBmp = (_curIsFestival && festivalBmp) ? festivalBmp : (frameBmps[curIdx] ? frameBmps[curIdx] : frameBmps[0]);
-    ID2D1Bitmap* prevBmp = (_prevIsFestival && festivalBmp) ? festivalBmp : (frameBmps[prevIdx] ? frameBmps[prevIdx] : curBmp);
-    D2D1_RECT_F destRect = D2D1::RectF(spriteX, spriteY, spriteX + spriteSize, spriteY + spriteSize);
-    float alpha = (_fadeElapsed >= kFadeDuration) ? 1.0f : std::max(0.0f, std::min(1.0f, _fadeElapsed / kFadeDuration));
+        const PetExprSpec& prevSpec = GetPetExprSpec(_prevExpr);
+        int prevBase = (prevSpec.firstFrame < 0) ? 0 : prevSpec.firstFrame;
+        int prevIdx = std::max(0, std::min(kPetStripFrameCount - 1, prevBase));
 
-    if (alpha < 0.99f && prevBmp && prevBmp != curBmp) {
-        rt->DrawBitmap(prevBmp, destRect, 1.0f - alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-        if (curBmp) {
-            rt->DrawBitmap(curBmp, destRect, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        ID2D1Bitmap* curBmp = (_curIsFestival && festivalBmp) ? festivalBmp : (frameBmps[curIdx] ? frameBmps[curIdx] : frameBmps[0]);
+        ID2D1Bitmap* prevBmp = (_prevIsFestival && festivalBmp) ? festivalBmp : (frameBmps[prevIdx] ? frameBmps[prevIdx] : curBmp);
+        D2D1_RECT_F destRect = D2D1::RectF(spriteX, spriteY, spriteX + spriteSize, spriteY + spriteSize);
+        float alpha = (_fadeElapsed >= kFadeDuration) ? 1.0f : std::max(0.0f, std::min(1.0f, _fadeElapsed / kFadeDuration));
+
+        if (alpha < 0.99f && prevBmp && prevBmp != curBmp) {
+            rt->DrawBitmap(prevBmp, destRect, 1.0f - alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (curBmp) {
+                rt->DrawBitmap(curBmp, destRect, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
+        } else if (curBmp) {
+            rt->DrawBitmap(curBmp, destRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
-    } else if (curBmp) {
-        rt->DrawBitmap(curBmp, destRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    }
 
-    rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
 
     // Direct2D progressive orbital magic charge halo for 2-circle transform
     if (_swirlVisAlpha > 0.01f || _swirlPulseActive) {

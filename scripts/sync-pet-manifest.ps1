@@ -15,6 +15,7 @@ $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $PetRoot = Join-Path $RootDir "src\Assets\Pet"
 $ManifestPath = Join-Path $PetRoot "pet_manifest.json"
 $FramesRoot = Join-Path $PetRoot "frames"
+$RigsRoot = Join-Path $PetRoot "rigs"
 $AtlasOutDir = Join-Path $RootDir "build\pet_atlas"
 $CppGenPath = Join-Path $RootDir "src\Companion\src\pet_manifest_gen.h"
 $CsGenPath = Join-Path $RootDir "src\Shared\Core\PetManifest.g.cs"
@@ -263,7 +264,7 @@ if ($UnpackLegacy) {
 }
 
 # Validate manifest invariants & all referenced PNGs
-if ($expressions.Count -ne 20) {
+if ($expressions.Count -lt 20) {
     Write-Warning "Expression count is $($expressions.Count) (default layout checks expect >= 20)"
 }
 $seenExprKeys = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
@@ -278,7 +279,8 @@ foreach ($ex in $expressions) {
     if (-not $seenExprKeys.Add([string]$ex.key)) { throw "Duplicate expression key: $($ex.key)" }
     if (-not $seenExprEnum.Add([string]$ex.enumName)) { throw "Duplicate expression enumName: $($ex.enumName)" }
     $frames = @($ex.frames)
-    if ($frames.Count -lt 1) { throw "Expression '$($ex.key)' has zero frames" }
+    $usesRig = ($null -ne $ex.usesRig) -and ([bool]$ex.usesRig)
+    if ($frames.Count -lt 1 -and -not $usesRig) { throw "Expression '$($ex.key)' has zero frames and usesRig is false" }
     if ([string]$ex.category -eq "costume") {
         if ([string]$ex.colorSync3a -eq "full") { throw "Red-line violation: costume '$($ex.key)' cannot use colorSync3a='full'" }
         if ([string]$ex.colorSync3b -ne "none") { throw "Red-line violation: costume '$($ex.key)' must keep colorSync3b='none'" }
@@ -334,8 +336,38 @@ foreach ($fe in $festivals) {
     $fIdx++
 }
 
+$rigAtlas = $manifest.rigAtlas
+$rigFrames = if ($null -ne $rigAtlas -and $null -ne $rigAtlas.frames) { @($rigAtlas.frames) } else { @() }
+$rigFrameRefs3a = New-Object System.Collections.Generic.List[string]
+$rigFrameRefs3b = New-Object System.Collections.Generic.List[string]
+$rigFrameSync3a = New-Object System.Collections.Generic.List[string]
+$rigFrameSync3b = New-Object System.Collections.Generic.List[string]
+$rIdx = 0
+foreach ($rf in $rigFrames) {
+    if ([int]$rf.id -ne $rIdx) { throw "Rig frame ID must be sequential ($rIdx != $($rf.id))" }
+    $rel = ([string]$rf.path).Replace('/', '\')
+    $p3a = Join-Path (Join-Path $RigsRoot "3a") $rel
+    $p3b = Join-Path (Join-Path $RigsRoot "3b") $rel
+    foreach ($p in @($p3a, $p3b)) {
+        if (-not (Test-Path $p)) { throw "Missing rig source frame: $p" }
+        $w = 0; $h = 0; $bad = $null
+        [PetAtlasHelper]::GetPngInfo($p, [ref]$w, [ref]$h, [ref]$bad)
+        if ($w -ne $frameSize -or $h -ne $frameSize) {
+            throw "Rig frame '$p' has size ${w}x${h}, expected ${frameSize}x${frameSize}"
+        }
+        if ($null -ne $bad) {
+            throw "Rig frame '$p' contains unstripped metadata chunk '$bad'"
+        }
+    }
+    $rigFrameRefs3a.Add($p3a)
+    $rigFrameRefs3b.Add($p3b)
+    $rigFrameSync3a.Add([string]$rf.colorSync3a)
+    $rigFrameSync3b.Add([string]$rf.colorSync3b)
+    $rIdx++
+}
+
 if ($CheckOnly) {
-    Write-Host ("Pet manifest check passed ({0} expressions, {1} strip frames/skin, {2} festivals, {3} lunar years)." -f $expressions.Count, $stripFrameRefs3a.Count, $festivals.Count, $lunarYears.Count) -ForegroundColor Green
+    Write-Host ("Pet manifest check passed ({0} expressions, {1} strip frames/skin, {2} rig frames/skin, {3} festivals, {4} lunar years)." -f $expressions.Count, $stripFrameRefs3a.Count, $rigFrameRefs3a.Count, $festivals.Count, $lunarYears.Count) -ForegroundColor Green
     exit 0
 }
 
@@ -420,6 +452,7 @@ $cpp = New-Object System.Text.StringBuilder
 [void]$cpp.AppendLine("constexpr int kPetFrameSizePx = $frameSize;")
 [void]$cpp.AppendLine("constexpr int kPetExprCount = $($expressions.Count);")
 [void]$cpp.AppendLine("constexpr int kPetStripFrameCount = $($stripFrameRefs3a.Count);")
+[void]$cpp.AppendLine("constexpr int kPetRigFrameCount = $($rigFrameRefs3a.Count);")
 [void]$cpp.AppendLine("constexpr int kPetFestivalCount = $($festivals.Count);")
 [void]$cpp.AppendLine("constexpr int kPetIdleFreqCount = $($idleFreqs.Count);")
 [void]$cpp.AppendLine("constexpr int kPetLunarYearCount = $($lunarYears.Count);")
@@ -537,6 +570,7 @@ for ($i = 0; $i -lt $flatParticles.Count; $i++) {
 [void]$cpp.AppendLine("    const wchar_t* displayName;")
 [void]$cpp.AppendLine("    const wchar_t* menuLabel;")
 [void]$cpp.AppendLine("    bool isCostume;")
+[void]$cpp.AppendLine("    bool usesRig;")
 [void]$cpp.AppendLine("    int firstFrame;")
 [void]$cpp.AppendLine("    int frameCount;")
 [void]$cpp.AppendLine("    int frameFps;")
@@ -560,6 +594,8 @@ $costumes = New-Object System.Collections.Generic.List[object]
 for ($i = 0; $i -lt $expressions.Count; $i++) {
     $ex = $expressions[$i]
     $fCnt = @($ex.frames).Count
+    $usesRigStr = if (($null -ne $ex.usesRig) -and ([bool]$ex.usesRig)) { "true" } else { "false" }
+    $firstFrameVal = if ($fCnt -gt 0) { $frameOffset } else { -1 }
     $isCostumeBool = ([string]$ex.category -eq "costume")
     if ($isCostumeBool) { $costumes.Add($ex) }
     $isCostumeStr = if ($isCostumeBool) { "true" } else { "false" }
@@ -570,7 +606,7 @@ for ($i = 0; $i -lt $expressions.Count; $i++) {
     $pStart = $exprParticleStart[$ex.id]
     $pCount = $exprParticleCount[$ex.id]
     $comma = if ($i + 1 -lt $expressions.Count) { "," } else { "" }
-    [void]$cpp.AppendLine("    { PetExpr::$($ex.enumName), L`"$(Escape-QuotedString $ex.key)`", L`"$(Escape-QuotedString $ex.displayName)`", L`"$(Escape-QuotedString $ex.menuLabel)`", $isCostumeStr, $frameOffset, $fCnt, $([int]$ex.frameFps), PetColorSyncPolicy::$(Map-SyncEnum $ex.colorSync3a), PetColorSyncPolicy::$(Map-SyncEnum $ex.colorSync3b), $(Format-Float $ex.durationSec), PetMotionPreset::$(Map-MotionEnum $ex.motionPreset), $(Format-Float $ex.motionAmp), $(Format-Float $ex.motionFreq), $starStr, $clickStr, $autoStr, $strokeStr, $pStart, $pCount }$comma")
+    [void]$cpp.AppendLine("    { PetExpr::$($ex.enumName), L`"$(Escape-QuotedString $ex.key)`", L`"$(Escape-QuotedString $ex.displayName)`", L`"$(Escape-QuotedString $ex.menuLabel)`", $isCostumeStr, $usesRigStr, $firstFrameVal, $fCnt, $([int]$ex.frameFps), PetColorSyncPolicy::$(Map-SyncEnum $ex.colorSync3a), PetColorSyncPolicy::$(Map-SyncEnum $ex.colorSync3b), $(Format-Float $ex.durationSec), PetMotionPreset::$(Map-MotionEnum $ex.motionPreset), $(Format-Float $ex.motionAmp), $(Format-Float $ex.motionFreq), $starStr, $clickStr, $autoStr, $strokeStr, $pStart, $pCount }$comma")
     $frameOffset += $fCnt
 }
 [void]$cpp.AppendLine("};")
@@ -604,6 +640,59 @@ for ($i = 0; $i -lt $stripFrameSync3b.Count; $i++) {
 [void]$cpp.AppendLine("    return is3a ? kStripFrameSync3a[frameIndex] : kStripFrameSync3b[frameIndex];")
 [void]$cpp.AppendLine("}")
 [void]$cpp.AppendLine("")
+if ($rigFrames.Count -gt 0) {
+    [void]$cpp.AppendLine("enum class PetRigFrame : int {")
+    for ($i = 0; $i -lt $rigFrames.Count; $i++) {
+        $comma = if ($i + 1 -lt $rigFrames.Count) { "," } else { "" }
+        [void]$cpp.AppendLine("    $($rigFrames[$i].enumName) = $([int]$rigFrames[$i].id)$comma")
+    }
+    [void]$cpp.AppendLine("};")
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("inline constexpr PetColorSyncPolicy kRigFrameSync3a[kPetRigFrameCount] = {")
+    [void]$cpp.Append("    ")
+    for ($i = 0; $i -lt $rigFrameSync3a.Count; $i++) {
+        $comma = if ($i + 1 -lt $rigFrameSync3a.Count) { ", " } else { "" }
+        [void]$cpp.Append("PetColorSyncPolicy::$(Map-SyncEnum $rigFrameSync3a[$i])$comma")
+    }
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("};")
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("inline constexpr PetColorSyncPolicy kRigFrameSync3b[kPetRigFrameCount] = {")
+    [void]$cpp.Append("    ")
+    for ($i = 0; $i -lt $rigFrameSync3b.Count; $i++) {
+        $comma = if ($i + 1 -lt $rigFrameSync3b.Count) { ", " } else { "" }
+        [void]$cpp.Append("PetColorSyncPolicy::$(Map-SyncEnum $rigFrameSync3b[$i])$comma")
+    }
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("};")
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("inline PetColorSyncPolicy GetRigFrameColorSyncPolicy(int frameIndex, bool is3a) {")
+    [void]$cpp.AppendLine("    if (frameIndex < 0 || frameIndex >= kPetRigFrameCount) return PetColorSyncPolicy::None;")
+    [void]$cpp.AppendLine("    return is3a ? kRigFrameSync3a[frameIndex] : kRigFrameSync3b[frameIndex];")
+    [void]$cpp.AppendLine("}")
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("struct PetTypingRigGeom {")
+    [void]$cpp.AppendLine("    float kbLeft, kbTop, kbRight, kbBottom;")
+    [void]$cpp.AppendLine("    float kbTopLeftX, kbTopRightX, kbBotLeftX, kbBotRightX;")
+    [void]$cpp.AppendLine("    float keysTopY, keysBotY;")
+    [void]$cpp.AppendLine("    float leftPawX, rightPawX, pawRestY, pawTipOffY;")
+    [void]$cpp.AppendLine("    float pawWristOffY, shoulderLX, shoulderRX, shoulderY;")
+    [void]$cpp.AppendLine("};")
+    [void]$cpp.AppendLine("")
+    $t3a = $rigAtlas.typingGeom3a; $t3b = $rigAtlas.typingGeom3b
+    [void]$cpp.AppendLine("inline constexpr PetTypingRigGeom kPetTypingGeom3a { $(Format-Float $t3a.kbLeft), $(Format-Float $t3a.kbTop), $(Format-Float $t3a.kbRight), $(Format-Float $t3a.kbBottom), $(Format-Float $t3a.kbTopLeftX), $(Format-Float $t3a.kbTopRightX), $(Format-Float $t3a.kbBotLeftX), $(Format-Float $t3a.kbBotRightX), $(Format-Float $t3a.keysTopY), $(Format-Float $t3a.keysBotY), $(Format-Float $t3a.leftPawX), $(Format-Float $t3a.rightPawX), $(Format-Float $t3a.pawRestY), $(Format-Float $t3a.pawTipOffY), $(Format-Float $t3a.pawWristOffY), $(Format-Float $t3a.shoulderLX), $(Format-Float $t3a.shoulderRX), $(Format-Float $t3a.shoulderY) };")
+    [void]$cpp.AppendLine("inline constexpr PetTypingRigGeom kPetTypingGeom3b { $(Format-Float $t3b.kbLeft), $(Format-Float $t3b.kbTop), $(Format-Float $t3b.kbRight), $(Format-Float $t3b.kbBottom), $(Format-Float $t3b.kbTopLeftX), $(Format-Float $t3b.kbTopRightX), $(Format-Float $t3b.kbBotLeftX), $(Format-Float $t3b.kbBotRightX), $(Format-Float $t3b.keysTopY), $(Format-Float $t3b.keysBotY), $(Format-Float $t3b.leftPawX), $(Format-Float $t3b.rightPawX), $(Format-Float $t3b.pawRestY), $(Format-Float $t3b.pawTipOffY), $(Format-Float $t3b.pawWristOffY), $(Format-Float $t3b.shoulderLX), $(Format-Float $t3b.shoulderRX), $(Format-Float $t3b.shoulderY) };")
+    [void]$cpp.AppendLine("")
+    [void]$cpp.AppendLine("struct PetMilkTeaRigGeom {")
+    [void]$cpp.AppendLine("    float strawCenterX, strawBottomY, strawTopY, strawWidth, steamY;")
+    [void]$cpp.AppendLine("    float mouthX, mouthY;")
+    [void]$cpp.AppendLine("};")
+    [void]$cpp.AppendLine("")
+    $m3a = $rigAtlas.milkTeaGeom3a; $m3b = $rigAtlas.milkTeaGeom3b
+    [void]$cpp.AppendLine("inline constexpr PetMilkTeaRigGeom kPetMilkTeaGeom3a { $(Format-Float $m3a.strawCenterX), $(Format-Float $m3a.strawBottomY), $(Format-Float $m3a.strawTopY), $(Format-Float $m3a.strawWidth), $(Format-Float $m3a.steamY), $(Format-Float $m3a.mouthX), $(Format-Float $m3a.mouthY) };")
+    [void]$cpp.AppendLine("inline constexpr PetMilkTeaRigGeom kPetMilkTeaGeom3b { $(Format-Float $m3b.strawCenterX), $(Format-Float $m3b.strawBottomY), $(Format-Float $m3b.strawTopY), $(Format-Float $m3b.strawWidth), $(Format-Float $m3b.steamY), $(Format-Float $m3b.mouthX), $(Format-Float $m3b.mouthY) };")
+    [void]$cpp.AppendLine("")
+}
 [void]$cpp.AppendLine("constexpr int kPetCostumeCount = $($costumes.Count);")
 [void]$cpp.AppendLine("struct PetCostumeSpec {")
 [void]$cpp.AppendLine("    const wchar_t* key;")
@@ -719,6 +808,7 @@ for ($i = 0; $i -lt $expressions.Count; $i++) {
 [void]$cs.AppendLine("        public readonly string Key;")
 [void]$cs.AppendLine("        public readonly string DisplayName;")
 [void]$cs.AppendLine("        public readonly bool IsCostume;")
+[void]$cs.AppendLine("        public readonly bool UsesRig;")
 [void]$cs.AppendLine("        public readonly int FirstFrame;")
 [void]$cs.AppendLine("        public readonly int FrameCount;")
 [void]$cs.AppendLine("        public readonly int FrameFps;")
@@ -734,9 +824,9 @@ for ($i = 0; $i -lt $expressions.Count; $i++) {
 [void]$cs.AppendLine("        public readonly bool InStrokePool;")
 [void]$cs.AppendLine("        public readonly PetParticleSpec[] Particles;")
 [void]$cs.AppendLine("")
-[void]$cs.AppendLine("        public PetExpressionMeta(PetExpression id, string key, string displayName, bool isCostume, int firstFrame, int frameCount, int frameFps, PetColorSyncPolicy colorSync3a, PetColorSyncPolicy colorSync3b, float durationSec, PetMotionPreset motionPreset, float motionAmp, float motionFreq, bool emitMagicStarburst, bool inClickPool, bool inAutoPool, bool inStrokePool, PetParticleSpec[] particles)")
+[void]$cs.AppendLine("        public PetExpressionMeta(PetExpression id, string key, string displayName, bool isCostume, bool usesRig, int firstFrame, int frameCount, int frameFps, PetColorSyncPolicy colorSync3a, PetColorSyncPolicy colorSync3b, float durationSec, PetMotionPreset motionPreset, float motionAmp, float motionFreq, bool emitMagicStarburst, bool inClickPool, bool inAutoPool, bool inStrokePool, PetParticleSpec[] particles)")
 [void]$cs.AppendLine("        {")
-[void]$cs.AppendLine("            Id = id; Key = key; DisplayName = displayName; IsCostume = isCostume; FirstFrame = firstFrame; FrameCount = frameCount; FrameFps = frameFps;")
+[void]$cs.AppendLine("            Id = id; Key = key; DisplayName = displayName; IsCostume = isCostume; UsesRig = usesRig; FirstFrame = firstFrame; FrameCount = frameCount; FrameFps = frameFps;")
 [void]$cs.AppendLine("            ColorSync3a = colorSync3a; ColorSync3b = colorSync3b; DurationSec = durationSec; MotionPreset = motionPreset; MotionAmp = motionAmp; MotionFreq = motionFreq;")
 [void]$cs.AppendLine("            EmitMagicStarburst = emitMagicStarburst; InClickPool = inClickPool; InAutoPool = inAutoPool; InStrokePool = inStrokePool; Particles = particles;")
 [void]$cs.AppendLine("        }")
@@ -804,6 +894,8 @@ $frameOffset = 0
 for ($i = 0; $i -lt $expressions.Count; $i++) {
     $ex = $expressions[$i]
     $fCnt = @($ex.frames).Count
+    $usesRigStr = if (($null -ne $ex.usesRig) -and ([bool]$ex.usesRig)) { "true" } else { "false" }
+    $firstFrameVal = if ($fCnt -gt 0) { $frameOffset } else { -1 }
     $isCostumeStr = if ([string]$ex.category -eq "costume") { "true" } else { "false" }
     $starStr = if ([bool]$ex.emitMagicStarburst) { "true" } else { "false" }
     $clickStr = if ([bool]$ex.inClickPool) { "true" } else { "false" }
@@ -820,7 +912,7 @@ for ($i = 0; $i -lt $expressions.Count; $i++) {
         "new PetParticleSpec[] { " + ($pItems -join ", ") + " }"
     }
     $comma = if ($i + 1 -lt $expressions.Count) { "," } else { "" }
-    [void]$cs.AppendLine("            new PetExpressionMeta(PetExpression.$($ex.enumName), `"$(Escape-QuotedString $ex.key)`", `"$(Escape-QuotedString $ex.displayName)`", $isCostumeStr, $frameOffset, $fCnt, $([int]$ex.frameFps), PetColorSyncPolicy.$(Map-SyncEnum $ex.colorSync3a), PetColorSyncPolicy.$(Map-SyncEnum $ex.colorSync3b), $(Format-Float $ex.durationSec), PetMotionPreset.$(Map-MotionEnum $ex.motionPreset), $(Format-Float $ex.motionAmp), $(Format-Float $ex.motionFreq), $starStr, $clickStr, $autoStr, $strokeStr, $pLiteral)$comma")
+    [void]$cs.AppendLine("            new PetExpressionMeta(PetExpression.$($ex.enumName), `"$(Escape-QuotedString $ex.key)`", `"$(Escape-QuotedString $ex.displayName)`", $isCostumeStr, $usesRigStr, $firstFrameVal, $fCnt, $([int]$ex.frameFps), PetColorSyncPolicy.$(Map-SyncEnum $ex.colorSync3a), PetColorSyncPolicy.$(Map-SyncEnum $ex.colorSync3b), $(Format-Float $ex.durationSec), PetMotionPreset.$(Map-MotionEnum $ex.motionPreset), $(Format-Float $ex.motionAmp), $(Format-Float $ex.motionFreq), $starStr, $clickStr, $autoStr, $strokeStr, $pLiteral)$comma")
     $frameOffset += $fCnt
 }
 [void]$cs.AppendLine("        };")
@@ -897,7 +989,7 @@ for ($i = 0; $i -lt $lunarYears.Count; $i++) {
 [void]$cs.AppendLine("")
 [void]$cs.AppendLine("        public static readonly PetExpression[] PreviewCycleActions = new PetExpression[]")
 [void]$cs.AppendLine("        {")
-$previewOrder = @("Happy", "Wave", "Excited", "Curious", "Wink", "Shy", "Cool", "Surprised", "Cheer", "Snuggle", "RedHood", "Wizard", "Detective", "Astronaut", "Music", "Pout", "MilkTea", "Typing")
+$previewOrder = @("Happy", "Wave", "Excited", "Curious", "Wink", "Shy", "Cool", "Surprised", "Cheer", "Snuggle", "RedHood", "Wizard", "Detective", "Astronaut", "Music", "Pout")
 [void]$cs.AppendLine("            " + ((@($previewOrder | ForEach-Object { "PetExpression.$_" })) -join ", "))
 [void]$cs.AppendLine("        };")
 [void]$cs.AppendLine("")
@@ -947,6 +1039,8 @@ try {
     $hashInputs.AddRange($stripFrameRefs3b)
     $hashInputs.AddRange($festFrameRefs3a)
     $hashInputs.AddRange($festFrameRefs3b)
+    $hashInputs.AddRange($rigFrameRefs3a)
+    $hashInputs.AddRange($rigFrameRefs3b)
     $fpSb = New-Object System.Text.StringBuilder
     foreach ($hp in $hashInputs) {
         $b = [System.IO.File]::ReadAllBytes($hp)
@@ -967,7 +1061,9 @@ $atlasFiles = @(
     (Join-Path $AtlasOutDir "PetStrip3A.png"),
     (Join-Path $AtlasOutDir "PetStrip3B.png"),
     (Join-Path $AtlasOutDir "PetFest3A.png"),
-    (Join-Path $AtlasOutDir "PetFest3B.png")
+    (Join-Path $AtlasOutDir "PetFest3B.png"),
+    (Join-Path $AtlasOutDir "PetRig3A.png"),
+    (Join-Path $AtlasOutDir "PetRig3B.png")
 )
 $allAtlasExist = ($atlasFiles | Where-Object { -not (Test-Path $_) } | Measure-Object).Count -eq 0
 $prevFp = if (Test-Path $fpFile) { ([System.IO.File]::ReadAllText($fpFile, $Utf8NoBom)).Trim() } else { "" }
@@ -981,7 +1077,11 @@ if (-not $Force -and $allAtlasExist -and $prevFp -eq $totalFingerprint -and -not
 [PetAtlasHelper]::PackStrip($stripFrameRefs3b.ToArray(), $atlasFiles[1], $frameSize)
 [PetAtlasHelper]::PackStrip($festFrameRefs3a.ToArray(), $atlasFiles[2], $frameSize)
 [PetAtlasHelper]::PackStrip($festFrameRefs3b.ToArray(), $atlasFiles[3], $frameSize)
+if ($rigFrameRefs3a.Count -gt 0) {
+    [PetAtlasHelper]::PackStrip($rigFrameRefs3a.ToArray(), $atlasFiles[4], $frameSize)
+    [PetAtlasHelper]::PackStrip($rigFrameRefs3b.ToArray(), $atlasFiles[5], $frameSize)
+}
 [System.IO.File]::WriteAllText($fpFile, $totalFingerprint, $Utf8NoBom)
 
-Write-Host ("    Pet pipeline synced: {0} strip frames/skin, {1} festivals, atlases packed to build\pet_atlas\" -f $stripFrameRefs3a.Count, $festivals.Count) -ForegroundColor Green
+Write-Host ("    Pet pipeline synced: {0} strip frames/skin, {1} rig frames/skin, {2} festivals, atlases packed to build\pet_atlas\" -f $stripFrameRefs3a.Count, $rigFrameRefs3a.Count, $festivals.Count) -ForegroundColor Green
 exit 0

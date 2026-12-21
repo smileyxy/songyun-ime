@@ -795,8 +795,11 @@ namespace RimeWeaselSuite
                 int sub = (curMeta.FrameCount > 1 && curMeta.FrameFps > 0 && _actionExpr.HasValue)
                     ? ((int)(_actionElapsed * curMeta.FrameFps) % curMeta.FrameCount)
                     : 0;
-                int curIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, curMeta.FirstFrame + sub));
-                int prevIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, PetManifest.GetExpression(_prevExpr).FirstFrame));
+                int curBase = (curMeta.FirstFrame < 0) ? 0 : curMeta.FirstFrame;
+                int curIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, curBase + sub));
+                PetExpressionMeta prevMeta = PetManifest.GetExpression(_prevExpr);
+                int prevBase = (prevMeta.FirstFrame < 0) ? 0 : prevMeta.FirstFrame;
+                int prevIdx = Math.Max(0, Math.Min(PetSpriteBank.FrameCount - 1, prevBase));
                 Bitmap curBmp = frames[curIdx] ?? frames[0];
                 Bitmap prevBmp = frames[prevIdx] ?? curBmp;
                 RectangleF destRect = new RectangleF(spriteX, spriteY, spriteSize, spriteSize);

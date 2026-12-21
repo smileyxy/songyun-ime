@@ -134,6 +134,43 @@ void RecolorPbgraBaseHeadFeatures(std::vector<uint8_t>& pbgra, int width, int he
     }
 }
 
+void ExtractArmPatch(const SpriteBuffer& src, RigArmPatch& outPatch) {
+    outPatch = RigArmPatch{};
+    if (src.width <= 0 || src.height <= 0 || src.pbgra.size() < static_cast<size_t>(src.width) * src.height * 4u) {
+        return;
+    }
+    int minX = src.width, minY = src.height, maxX = -1, maxY = -1;
+    int stride = src.width * 4;
+    for (int y = 0; y < src.height; ++y) {
+        const uint8_t* row = src.pbgra.data() + static_cast<size_t>(y) * stride;
+        for (int x = 0; x < src.width; ++x) {
+            if (row[x * 4 + 3] >= 4) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY) return;
+    int x0 = std::max(0, minX - 2);
+    int y0 = std::max(0, minY - 2);
+    int x1 = std::min(src.width - 1, maxX + 2);
+    int y1 = std::min(src.height - 1, maxY + 2);
+    int pw = x1 - x0 + 1;
+    int ph = y1 - y0 + 1;
+    outPatch.canvasX = x0;
+    outPatch.canvasY = y0;
+    outPatch.width = pw;
+    outPatch.height = ph;
+    outPatch.pbgra.resize(static_cast<size_t>(pw) * ph * 4u, 0u);
+    for (int y = 0; y < ph; ++y) {
+        const uint8_t* srcRow = src.pbgra.data() + static_cast<size_t>(y0 + y) * stride + static_cast<size_t>(x0) * 4u;
+        uint8_t* dstRow = outPatch.pbgra.data() + static_cast<size_t>(y) * pw * 4u;
+        std::memcpy(dstRow, srcRow, static_cast<size_t>(pw) * 4u);
+    }
+}
+
 } // namespace
 
 SpriteBank::~SpriteBank() {
@@ -317,6 +354,7 @@ void SpriteBank::ReleaseWicFactory() {
 
 void SpriteBank::ReleasePets() {
     ReleasePetCpuBuffers();
+    ReleasePetRig();
     ReleaseFestivalFrame();
 }
 
@@ -365,6 +403,80 @@ void SpriteBank::ReleaseFestivalFrame() {
 
 const SpriteBuffer* SpriteBank::GetFestivalFrame() const {
     return (_festFrame.width > 0 && !_festFrame.pbgra.empty()) ? &_festFrame : nullptr;
+}
+
+bool SpriteBank::EnsurePetRig(const std::wstring& petSkin, const std::wstring& themePreset, bool syncSkinColor) {
+    std::wstring clean = (petSkin == L"3b") ? L"3b" : L"3a";
+    PetSkinSyncSpec spec = GetPetSkinSyncSpec(themePreset, syncSkinColor);
+    std::wstring targetKey = clean + L"|" + (spec.enabled ? themePreset : L"orig");
+    if (_loadedRigKey == targetKey && _rigFrames[0].width > 0) {
+        return true;
+    }
+    ReleasePetRigCpuBuffers();
+
+    SpriteBuffer strip;
+    bool is3a = (clean == L"3a");
+    UINT resId = is3a ? IDR_PET_RIG_3A_PNG : IDR_PET_RIG_3B_PNG;
+    if (!DecodeResourcePng(resId, strip)) return false;
+
+    int frameW = std::max(1, strip.width / kPetRigFrameCount);
+    int frameH = std::max(1, strip.height);
+    int stripStride = strip.width * 4;
+    int frameStride = frameW * 4;
+
+    for (int f = 0; f < kPetRigFrameCount; ++f) {
+        _rigFrames[f].width = frameW;
+        _rigFrames[f].height = frameH;
+        _rigFrames[f].pbgra.resize(static_cast<size_t>(frameStride) * frameH);
+        int srcXByte = f * frameW * 4;
+        for (int y = 0; y < frameH; ++y) {
+            const uint8_t* srcRow = strip.pbgra.data() + static_cast<size_t>(y) * stripStride + srcXByte;
+            uint8_t* dstRow = _rigFrames[f].pbgra.data() + static_cast<size_t>(y) * frameStride;
+            std::memcpy(dstRow, srcRow, static_cast<size_t>(frameStride));
+        }
+        if (spec.enabled) {
+            PetColorSyncPolicy pol = GetRigFrameColorSyncPolicy(f, is3a);
+            if (pol == PetColorSyncPolicy::Full) {
+                RecolorPbgraAccessories(_rigFrames[f].pbgra, spec);
+            } else if (pol == PetColorSyncPolicy::HeadOnly) {
+                RecolorPbgraBaseHeadFeatures(_rigFrames[f].pbgra, frameW, frameH, spec);
+            }
+        }
+    }
+    ExtractArmPatch(_rigFrames[static_cast<int>(PetRigFrame::TypingPawLeft)], _rigArmPatches[0]);
+    ExtractArmPatch(_rigFrames[static_cast<int>(PetRigFrame::TypingPawRight)], _rigArmPatches[1]);
+    _loadedRigKey = targetKey;
+    return true;
+}
+
+void SpriteBank::ReleasePetRigCpuBuffers() {
+    for (int i = 0; i < kPetRigFrameCount; ++i) {
+        _rigFrames[i].width = 0;
+        _rigFrames[i].height = 0;
+        std::vector<uint8_t>().swap(_rigFrames[i].pbgra);
+    }
+    _loadedRigKey.clear();
+}
+
+void SpriteBank::ReleasePetRig() {
+    ReleasePetRigCpuBuffers();
+    for (int i = 0; i < 2; ++i) {
+        _rigArmPatches[i].canvasX = 0;
+        _rigArmPatches[i].canvasY = 0;
+        _rigArmPatches[i].width = 0;
+        _rigArmPatches[i].height = 0;
+        std::vector<uint8_t>().swap(_rigArmPatches[i].pbgra);
+    }
+}
+
+const SpriteBuffer* SpriteBank::GetPetRigFrame(int rigIndex) const {
+    if (rigIndex < 0 || rigIndex >= kPetRigFrameCount) return nullptr;
+    return (_rigFrames[rigIndex].width > 0) ? &_rigFrames[rigIndex] : nullptr;
+}
+
+const RigArmPatch* SpriteBank::GetRigArmPatch(bool isLeft) const {
+    const RigArmPatch& p = _rigArmPatches[isLeft ? 0 : 1];
+    return (p.width > 0 && p.height > 0 && !p.pbgra.empty()) ? &p : nullptr;
 }
 
 bool SpriteBank::EnsureBrandMark() {
@@ -440,6 +552,43 @@ bool SpriteBank::SavePbgraToPngFile(const std::wstring& path, const uint8_t* pbg
     if (stream) stream->Release();
     wic->Release();
     return ok;
+}
+
+void ExtractArmPatch(const SpriteBuffer& src, RigArmPatch& outPatch) {
+    outPatch = RigArmPatch{};
+    if (src.width <= 0 || src.height <= 0 || src.pbgra.size() < static_cast<size_t>(src.width) * src.height * 4u) {
+        return;
+    }
+    int minX = src.width, minY = src.height, maxX = -1, maxY = -1;
+    int stride = src.width * 4;
+    for (int y = 0; y < src.height; ++y) {
+        const uint8_t* row = src.pbgra.data() + static_cast<size_t>(y) * stride;
+        for (int x = 0; x < src.width; ++x) {
+            if (row[x * 4 + 3] >= 4) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY) return;
+    int x0 = std::max(0, minX - 2);
+    int y0 = std::max(0, minY - 2);
+    int x1 = std::min(src.width - 1, maxX + 2);
+    int y1 = std::min(src.height - 1, maxY + 2);
+    int pw = x1 - x0 + 1;
+    int ph = y1 - y0 + 1;
+    outPatch.canvasX = x0;
+    outPatch.canvasY = y0;
+    outPatch.width = pw;
+    outPatch.height = ph;
+    outPatch.pbgra.resize(static_cast<size_t>(pw) * ph * 4u, 0u);
+    for (int y = 0; y < ph; ++y) {
+        const uint8_t* srcRow = src.pbgra.data() + static_cast<size_t>(y0 + y) * stride + static_cast<size_t>(x0) * 4u;
+        uint8_t* dstRow = outPatch.pbgra.data() + static_cast<size_t>(y) * pw * 4u;
+        std::memcpy(dstRow, srcRow, static_cast<size_t>(pw) * 4u);
+    }
 }
 
 } // namespace rime

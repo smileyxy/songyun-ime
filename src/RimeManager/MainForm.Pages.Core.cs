@@ -188,6 +188,66 @@ namespace RimeWeaselSuite
             };
             _chkWeeklyAutoUpdate.CheckedChanged += OnWeeklyTaskChanged;
 
+            _chkAutoUpdateDicts = new ModernToggle
+            {
+                Checked = _state.AutoUpdateDictsAndModel,
+                Size = new Size(34, 19)
+            };
+            _chkAutoUpdateDicts.CheckedChanged += delegate
+            {
+                if (_suppressTaskEvents) return;
+                _state.AutoUpdateDictsAndModel = _chkAutoUpdateDicts.Checked;
+                try { SaveStateSafe(); } catch { }
+                UpdateUpdateScheduleDirtyUi();
+                ShowToast(_state.AutoUpdateDictsAndModel
+                    ? "已开启「自动更新词库与模型」"
+                    : "已关闭「自动更新词库与模型」（仅保留检查提醒）", false);
+            };
+            _lblAutoUpdateDicts = new Label
+            {
+                Text = "自动更新词库与模型",
+                Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Regular),
+                AutoEllipsis = false,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblAutoUpdateDicts.Click += delegate
+            {
+                if (_chkAutoUpdateDicts != null && _chkAutoUpdateDicts.Enabled) _chkAutoUpdateDicts.Checked = !_chkAutoUpdateDicts.Checked;
+            };
+            _toolTip.SetToolTip(_lblAutoUpdateDicts, "按上方计划自动拉取并部署雾凇词库与万象语法模型；关闭后跳过自动拉取");
+
+            _chkAutoUpdateSuite = new ModernToggle
+            {
+                Checked = _state.AutoUpdateSuiteSilent,
+                Size = new Size(34, 19)
+            };
+            _chkAutoUpdateSuite.CheckedChanged += delegate
+            {
+                if (_suppressTaskEvents) return;
+                _state.AutoUpdateSuiteSilent = _chkAutoUpdateSuite.Checked;
+                try { SaveStateSafe(); } catch { }
+                UpdateUpdateScheduleDirtyUi();
+                ShowToast(_state.AutoUpdateSuiteSilent
+                    ? "已开启「自动静默升级松韵套件」（仅免 UAC 且配置中心关闭时执行）"
+                    : "已关闭「自动静默升级松韵套件」（发现新版将气泡提醒）", false);
+            };
+            _lblAutoUpdateSuite = new Label
+            {
+                Text = "自动静默升级松韵套件",
+                Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Regular),
+                AutoEllipsis = false,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            _lblAutoUpdateSuite.Click += delegate
+            {
+                if (_chkAutoUpdateSuite != null && _chkAutoUpdateSuite.Enabled) _chkAutoUpdateSuite.Checked = !_chkAutoUpdateSuite.Checked;
+            };
+            _toolTip.SetToolTip(_lblAutoUpdateSuite, "仅在程序目录支持免 UAC 写入且配置中心未打开时后台原地升级；不满足条件时自动回退为气泡提醒，小狼毫引擎始终需手动确认");
+
             _lblUpdateSchedCap = new Label
             {
                 Text = "计划：",
@@ -311,6 +371,7 @@ namespace RimeWeaselSuite
                 _pnlUpdateStatusPill, _btnUpgradeSuite, _btnUpgradeWeasel, _btnCheckUpdate,
                 _lblWeeklyTitle, _lblWeeklySub, _chkWeeklyAutoUpdate,
                 _lblUpdateSchedCap, _cmbUpdateFreq, _cmbUpdateDay, _dtpUpdateTime, _btnApplyUpdateSched,
+                _chkAutoUpdateDicts, _lblAutoUpdateDicts, _chkAutoUpdateSuite, _lblAutoUpdateSuite,
                 _updateDiv1,
                 _lblMirrorTitle, _lblMirrorSub, _segMirrorMode,
                 _lblCustomMirror, _txtCustomMirror
@@ -415,6 +476,10 @@ namespace RimeWeaselSuite
             if (_cmbUpdateDay != null) _cmbUpdateDay.Visible = showDay;
             if (_dtpUpdateTime != null) _dtpUpdateTime.Visible = showRow;
             if (_btnApplyUpdateSched != null) _btnApplyUpdateSched.Visible = showRow;
+            if (_chkAutoUpdateDicts != null) _chkAutoUpdateDicts.Visible = showRow;
+            if (_lblAutoUpdateDicts != null) _lblAutoUpdateDicts.Visible = showRow;
+            if (_chkAutoUpdateSuite != null) _chkAutoUpdateSuite.Visible = showRow;
+            if (_lblAutoUpdateSuite != null) _lblAutoUpdateSuite.Visible = showRow;
 
             bool dirty = false;
             if (enabled && _state != null)
@@ -428,6 +493,8 @@ namespace RimeWeaselSuite
             _updateSchedDirty = dirty;
 
             bool notBusy = Thread.VolatileRead(ref _busyFlag) == 0;
+            if (_chkAutoUpdateDicts != null) _chkAutoUpdateDicts.Enabled = notBusy && enabled;
+            if (_chkAutoUpdateSuite != null) _chkAutoUpdateSuite.Enabled = notBusy && enabled;
             if (_cmbUpdateFreq != null) _cmbUpdateFreq.Enabled = notBusy && enabled;
             if (_cmbUpdateDay != null) _cmbUpdateDay.Enabled = notBusy && showDay;
             if (_dtpUpdateTime != null) _dtpUpdateTime.Enabled = notBusy && enabled;
@@ -441,14 +508,19 @@ namespace RimeWeaselSuite
             {
                 if (!enabled)
                 {
-                    _lblWeeklySub.Text = "已关闭 · 开启后可自定义每天、每周或每月后台静默检查更新";
+                    _lblWeeklySub.Text = "已关闭 · 开启后可按每天、每周或每月后台静默检查更新";
                 }
                 else
                 {
                     string summary = InstalledState.FormatUpdateScheduleSummary(freq, dow, dom, timeHHmm);
+                    bool dOn = _chkAutoUpdateDicts == null || _chkAutoUpdateDicts.Checked;
+                    bool sOn = _chkAutoUpdateSuite == null || _chkAutoUpdateSuite.Checked;
+                    string actionNote = (dOn && sOn)
+                        ? "自动更新词库与静默升级套件（小狼毫仅提醒）"
+                        : (dOn ? "自动更新词库，套件与小狼毫仅提醒" : (sOn ? "静默升级套件，词库与小狼毫仅提醒" : "仅检查并提醒新版"));
                     _lblWeeklySub.Text = dirty
                         ? ("待生效计划：" + summary + "（请点击右侧「应用计划」写入系统任务）")
-                        : ("当前计划：" + summary + " 自动拉取词库与模型，发现新版引擎仅提示");
+                        : ("当前计划：" + summary + " · " + actionNote);
                 }
             }
         }
@@ -474,6 +546,14 @@ namespace RimeWeaselSuite
                 if (_chkWeeklyAutoUpdate != null && _state != null)
                 {
                     _chkWeeklyAutoUpdate.Checked = _state.AutoUpdateWeekly;
+                }
+                if (_chkAutoUpdateDicts != null && _state != null)
+                {
+                    _chkAutoUpdateDicts.Checked = _state.AutoUpdateDictsAndModel;
+                }
+                if (_chkAutoUpdateSuite != null && _state != null)
+                {
+                    _chkAutoUpdateSuite.Checked = _state.AutoUpdateSuiteSilent;
                 }
                 string freq = _state != null ? InstalledState.SanitizeUpdateFreq(_state.AutoUpdateFreq) : "weekly";
                 int dow = _state != null ? InstalledState.SanitizeDayOfWeek(_state.AutoUpdateDayOfWeek) : 0;

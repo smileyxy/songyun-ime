@@ -5,6 +5,7 @@
 #include "sprites.h"
 #include "state_store.h"
 #include "theme.h"
+#include <array>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <functional>
@@ -65,6 +66,43 @@ public:
         const wchar_t* bubbleTextOverride = nullptr,
         float auditSwirlProgress = 0.0f);
 
+    static bool RenderAuditRigPng(
+        ID2D1Factory* d2d,
+        IDWriteFactory* dwrite,
+        SpriteBank& sprites,
+        const std::wstring& petSkin,
+        const std::wstring& themePreset,
+        bool syncSkinColor,
+        bool darkTheme,
+        const std::wstring& outPngPath,
+        bool isMilkTea,
+        TypingMood mood,
+        float heat,
+        float leftPress,
+        float rightPress,
+        float milkTeaElapsedSec,
+        UINT dpi = 144);
+    static bool RenderAuditRigKeyPng(
+        ID2D1Factory* d2d,
+        IDWriteFactory* dwrite,
+        SpriteBank& sprites,
+        const std::wstring& petSkin,
+        const std::wstring& themePreset,
+        bool syncSkinColor,
+        bool darkTheme,
+        const std::wstring& outPngPath,
+        const RawKeyStrike& strike,
+        UINT dpi = 192);
+    static bool ClassifyRawKey(
+        USHORT makeCode,
+        USHORT flags,
+        bool shiftDown,
+        bool capsOn,
+        bool suppressChars,
+        bool maskPassword,
+        RawKeyStrike& outStrike);
+    static bool IsPrivacyProcessName(const wchar_t* exeName);
+
     enum class PetTouchZone { Outside = 0, Head = 1, Belly = 2 };
     static PetTouchZone ClassifyTouchZone(int y, int winH);
     static bool StepCircleSwirlAccum(float prevAngleRad, float curAngleRad, bool hasPrev, float radiusPx, float minRadiusPx, DWORD gapMs, float& accumRad);
@@ -89,9 +127,14 @@ private:
     bool EnsureD2DSurface(int wPx, int hPx);
     void ReleaseD2DSurface();
     bool EnsureD2DFrameBitmaps(const std::wstring& skin, const std::wstring& themePreset, bool syncSkinColor);
+    bool EnsureD2DRigBitmaps(const std::wstring& skin, const std::wstring& themePreset, bool syncSkinColor);
     bool EnsureD2DFestivalBitmap(const std::wstring& skin, PetFestival activeFest, const std::wstring& themePreset, bool syncSkinColor);
     void ReleaseD2DFestivalBitmap();
+    void ReleaseD2DRigBitmaps();
     void ReleaseD2DFrameBitmaps();
+    void UpdateRawInputRegistration();
+    void ResetRawKeyState();
+    bool IsFocusedControlPassword(bool forceRefresh);
     void RefreshActiveFestivalAndRestState(bool triggerStarburst);
 
     void RenderLayeredFrame();
@@ -172,10 +215,27 @@ private:
     ID2D1SolidColorBrush* _brush = nullptr;
     IDWriteTextFormat* _partFmt = nullptr;
     IDWriteTextFormat* _bubbleFmt = nullptr;
+    IDWriteTextFormat* _keyCharFmt = nullptr;
     ID2D1Bitmap* _frameBmps[kPetStripFrameCount]{};
+    ID2D1Bitmap* _rigBmps[kPetRigFrameCount]{};
+    ID2D1Bitmap* _dynArmBmps[2]{};
     ID2D1Bitmap* _festBmp = nullptr;
     std::wstring _gpuSkinKey;
+    std::wstring _gpuRigKey;
     std::wstring _gpuFestKey;
+    bool _rawInputRegistered = false;
+    std::array<bool, 512> _pressedKeys{};
+    std::array<ULONGLONG, 512> _pressedKeyTicks{};
+    bool _lShiftDown = false;
+    bool _rShiftDown = false;
+    bool _ctrlDown = false;
+    bool _altDown = false;
+    bool _winDown = false;
+    bool _focusedIsPassword = false;
+    HWND _lastPwdCheckFg = nullptr;
+    ULONGLONG _lastPwdCheckTick = 0;
+    uint32_t _ioFallbackStrikeSeq = 0;
+    ULONGLONG _lastIoStrikeOps = 0;
     PetFestival _todayFestival = PetFestival::None;
     PetFestival _activeFestival = PetFestival::None;
     int _lastCheckedYmd = 0;
