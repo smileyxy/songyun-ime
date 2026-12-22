@@ -566,14 +566,15 @@ int RunSelfTest() {
                     rime::PetRigAnimator::ProjectKeyToSprite(gm, ks.row, ks.colNorm, ks.widthNorm, kx, ky, kw, kh);
                     bool isLeft = (ks.zone != rime::KeyStrikeZone::Right);
                     bool isSpace = (ks.finger == rime::FingerSlot::Thumb && ks.widthNorm > 0.25f);
-                    bool isOuterOrWide = !isSpace && (ks.widthNorm > 0.080f || ks.colNorm <= 0.11f || ks.colNorm >= 0.89f);
                     float restTipY = gm.pawRestY + gm.pawTipOffY;
-                    float rimFactor = isSpace ? 0.12f : (isOuterOrWide ? 0.06f : 0.24f);
+                    float rimFactor = isSpace ? 0.08f : 0.06f;
                     float ty = (ky - kh * rimFactor) - restTipY;
                     float targetX = isSpace ? (kx + 0.045f) : kx;
                     float rawDx = targetX - (isLeft ? gm.leftPawX : gm.rightPawX);
                     float bShift = (rawDx * 0.24f < -0.036f) ? -0.036f : ((rawDx * 0.24f > 0.036f) ? 0.036f : rawDx * 0.24f);
                     float dx = rawDx - bShift;
+                    if (dx < -0.215f) dx = -0.215f;
+                    if (dx >  0.215f) dx =  0.215f;
                     const rime::RigArmPatch& pUse = isLeft ? *lp : *rp;
                     if (!rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f, -6.5f) ||
                         !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f,  6.5f) ||
@@ -585,13 +586,13 @@ int RunSelfTest() {
                 }
             }
         }
-        // Verify outer/wide keys (CapsLock, Backspace, Enter) land squarely within 3px (0.012f) of key center
+        // Verify wide & regular 1u keys land squarely within 2px (0.008f) of key center after body tilt
         {
-            const USHORT kOuterCenter[] = { 0x3A, 0x0E, 0x1C };
+            const USHORT kCenterKeys[] = { 0x3A, 0x0E, 0x1C, 0x0F, 0x10, 0x22 }; // CapsLock, Backspace, Enter, Tab, Q, G
             for (int si = 0; si < 2; ++si) {
                 bool is3bChk = (si == 1);
                 const rime::PetTypingRigGeom& gm = is3bChk ? rime::kPetTypingGeom3b : rime::kPetTypingGeom3a;
-                for (USHORT sc : kOuterCenter) {
+                for (USHORT sc : kCenterKeys) {
                     rime::PetMotionEngine outerEng;
                     outerEng.SetIdleFreq(rime::PetIdleFreq::Normal);
                     outerEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
@@ -602,10 +603,12 @@ int RunSelfTest() {
                     float kx = 0, ky = 0, kw = 0, kh = 0;
                     rime::PetRigAnimator::ProjectKeyToSprite(gm, ok.row, ok.colNorm, ok.widthNorm, kx, ky, kw, kh);
                     bool isLeft = (ok.zone != rime::KeyStrikeZone::Right);
-                    float landedX = (isLeft ? (gm.leftPawX + outerEng.Rig().LeftPawOffX()) : (gm.rightPawX + outerEng.Rig().RightPawOffX()))
-                        + outerEng.Rig().BodyShiftX();
-                    if (!std::isfinite(landedX) || std::fabs(landedX - kx) > 0.012f) {
-                        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: outer/wide key missed center beyond 0.012\n");
+                    float pawLocalX = isLeft ? (gm.leftPawX + outerEng.Rig().LeftPawOffX()) : (gm.rightPawX + outerEng.Rig().RightPawOffX());
+                    float estRawDx = kx - (isLeft ? gm.leftPawX : gm.rightPawX);
+                    float estTiltRad = std::max(-2.2f, std::min(2.2f, estRawDx * 14.0f)) * (3.14159265f / 180.0f);
+                    float landedX = pawLocalX - (ky - 0.84f) * std::sin(estTiltRad) + outerEng.Rig().BodyShiftX();
+                    if (!std::isfinite(landedX) || std::fabs(landedX - kx) > 0.008f) {
+                        WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: key missed center beyond 0.008\n");
                         return 1;
                     }
                 }
@@ -958,6 +961,52 @@ int RunSelfTest() {
         if (!chargeEng.IsBurstActive() || chargeEng.SwirlChargeVisual() <= 0.5f || chargeEng.ParticleCount() < 5u) {
             WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: swirl magic charge visual/pulse check\n");
             return 1;
+        }
+        // Verify vertical up-down scrub NEVER shows swirl energy bar, while genuine circular orbit DOES
+        {
+            float vAccum = 0.0f, prevA = 0.0f;
+            uint8_t vMask = 0u;
+            int minX = 999, maxX = -999, minY = 999, maxY = -999;
+            for (int step = 0; step < 25; ++step) {
+                float dxC = 18.0f;
+                float dyC = (step <= 12) ? (-45.0f + 7.5f * step) : (45.0f - 7.5f * (step - 12));
+                float a = std::atan2(dyC, dxC);
+                float r = std::sqrt(dxC * dxC + dyC * dyC);
+                rime::PetWindow::StepCircleSwirlAccum(prevA, a, step > 0, r, 9.0f, 30u, vAccum);
+                vMask |= rime::PetWindow::ClassifySwirlQuadrantBit(dxC, dyC, 4.0f);
+                if (static_cast<int>(dxC) < minX) minX = static_cast<int>(dxC);
+                if (static_cast<int>(dxC) > maxX) maxX = static_cast<int>(dxC);
+                if (static_cast<int>(dyC) < minY) minY = static_cast<int>(dyC);
+                if (static_cast<int>(dyC) > maxY) maxY = static_cast<int>(dyC);
+                prevA = a;
+                if (rime::PetWindow::ShouldShowSwirlCharge(std::fabs(vAccum), maxX - minX, maxY - minY, vMask, 1.0f, false)) {
+                    WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: vertical scrub triggered swirl energy bar\n");
+                    return 1;
+                }
+            }
+            float cAccum = 0.0f, cPrev = 0.0f;
+            uint8_t cMask = 0u;
+            int cMinX = 999, cMaxX = -999, cMinY = 999, cMaxY = -999;
+            bool sawCharge = false, sawFull = false;
+            for (int step = 0; step < 20; ++step) {
+                float a = step * 0.40f;
+                float dxC = 36.0f * std::cos(a);
+                float dyC = 36.0f * std::sin(a);
+                rime::PetWindow::StepCircleSwirlAccum(cPrev, a, step > 0, 36.0f, 9.0f, 30u, cAccum);
+                cMask |= rime::PetWindow::ClassifySwirlQuadrantBit(dxC, dyC, 4.0f);
+                int ix = static_cast<int>(dxC), iy = static_cast<int>(dyC);
+                if (ix < cMinX) cMinX = ix;
+                if (ix > cMaxX) cMaxX = ix;
+                if (iy < cMinY) cMinY = iy;
+                if (iy > cMaxY) cMaxY = iy;
+                cPrev = a;
+                if (rime::PetWindow::ShouldShowSwirlCharge(std::fabs(cAccum), cMaxX - cMinX, cMaxY - cMinY, cMask, 1.0f, false)) sawCharge = true;
+                if (rime::PetWindow::ShouldShowSwirlCharge(std::fabs(cAccum), cMaxX - cMinX, cMaxY - cMinY, cMask, 1.0f, true)) sawFull = true;
+            }
+            if (!sawCharge || !sawFull) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: genuine circular orbit failed to trigger swirl charge/full\n");
+                return 1;
+            }
         }
     }
 

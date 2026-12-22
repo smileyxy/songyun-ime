@@ -106,6 +106,8 @@ public:
     enum class PetTouchZone { Outside = 0, Head = 1, Belly = 2 };
     static PetTouchZone ClassifyTouchZone(int y, int winH);
     static bool StepCircleSwirlAccum(float prevAngleRad, float curAngleRad, bool hasPrev, float radiusPx, float minRadiusPx, DWORD gapMs, float& accumRad);
+    static uint8_t ClassifySwirlQuadrantBit(float dxC, float dyC, float deadzonePx);
+    static bool ShouldShowSwirlCharge(float absAccumRad, int spanX, int spanY, uint8_t quadrantMask, float dpiScale, bool requireAllFourQuadrants = false);
     static bool ShouldResetHoverVisitAfterLeave(DWORD lastLeaveMs, DWORD nowMs);
     static bool IsGestureInProgressForHover(int strokeFlips, int tickleFlips, float swirlAccumRad);
 
@@ -265,6 +267,8 @@ private:
     bool _swirlHasAngle = false;
     float _swirlLastAngle = 0.0f;
     float _swirlAccumRad = 0.0f;
+    float _swirlPeakAccumRad = 0.0f;
+    uint8_t _swirlQuadrantMask = 0u;
     DWORD _swirlLastMoveMs = 0;
     DWORD _swirlCooldownMs = 0;
     int _swirlMinX = 0;

@@ -156,7 +156,7 @@ public:
     void SetAuditTypingKeyShowcase(const RawKeyStrike& strike, bool is3b, const ThemeColors& pal);
     void SetAuditMilkTeaState(float elapsedSec);
 
-    static constexpr int kArmTileW = 168;
+    static constexpr int kArmTileW = 176;
     static constexpr int kArmTileH = 116;
     static bool VerifyArmMeshNoFold(
         const RigArmPatch& patch,

@@ -687,6 +687,30 @@ bool PetWindow::StepCircleSwirlAccum(
     return std::fabs(accumRad) >= 11.4f;
 }
 
+uint8_t PetWindow::ClassifySwirlQuadrantBit(float dxC, float dyC, float deadzonePx) {
+    if (std::fabs(dxC) < deadzonePx || std::fabs(dyC) < deadzonePx) return 0u;
+    if (dxC > 0.0f && dyC < 0.0f) return 0x01u;
+    if (dxC > 0.0f && dyC > 0.0f) return 0x02u;
+    if (dxC < 0.0f && dyC > 0.0f) return 0x04u;
+    return 0x08u;
+}
+
+bool PetWindow::ShouldShowSwirlCharge(float absAccumRad, int spanX, int spanY, uint8_t quadrantMask, float dpiScale, bool requireAllFourQuadrants) {
+    const int qCount = ((quadrantMask & 0x01u) ? 1 : 0) +
+                       ((quadrantMask & 0x02u) ? 1 : 0) +
+                       ((quadrantMask & 0x04u) ? 1 : 0) +
+                       ((quadrantMask & 0x08u) ? 1 : 0);
+    const int minReqQ = requireAllFourQuadrants ? 4 : 3;
+    const float minAng = requireAllFourQuadrants ? 5.7f : 4.0f;
+    const int minSpan = static_cast<int>(24.0f * dpiScale);
+    if (absAccumRad < minAng || qCount < minReqQ || spanX < minSpan || spanY < minSpan) {
+        return false;
+    }
+    const float fx = static_cast<float>(spanX);
+    const float fy = static_cast<float>(spanY);
+    return (fx >= fy * 0.52f) && (fy >= fx * 0.52f);
+}
+
 bool PetWindow::ShouldResetHoverVisitAfterLeave(DWORD lastLeaveMs, DWORD nowMs) {
     return (lastLeaveMs == 0u) || ((nowMs - lastLeaveMs) >= 900u);
 }
@@ -901,6 +925,8 @@ void PetWindow::CancelHoverEnterTimer() {
 void PetWindow::ResetSwirlTracker() {
     _swirlHasAngle = false;
     _swirlAccumRad = 0.0f;
+    _swirlPeakAccumRad = 0.0f;
+    _swirlQuadrantMask = 0u;
     _swirlMinX = 0;
     _swirlMaxX = 0;
     _swirlMinY = 0;
@@ -1144,11 +1170,32 @@ bool PetWindow::ProcessSwirlPoint(POINT pt, DWORD nowMs, float s, bool& outSwirl
     const bool resetting = (!_swirlHasAngle || gapMs > 650u);
     const float prevAccum = _swirlAccumRad;
     const bool triggeredSwirl = StepCircleSwirlAccum(_swirlLastAngle, angle, _swirlHasAngle, rad, minRad, gapMs, _swirlAccumRad);
-    if (resetting || (prevAccum != 0.0f && std::fabs(_swirlAccumRad) < std::fabs(prevAccum) * 0.5f)) {
+    const uint8_t qBit = ClassifySwirlQuadrantBit(dxC, dyC, 4.0f * s);
+    if (resetting || (prevAccum != 0.0f && ((prevAccum * _swirlAccumRad) < 0.0f || std::fabs(_swirlAccumRad) < std::fabs(prevAccum) * 0.5f))) {
+        _swirlPeakAccumRad = _swirlAccumRad;
+        _swirlQuadrantMask = qBit;
         _swirlMinX = _swirlMaxX = pt.x;
         _swirlMinY = _swirlMaxY = pt.y;
         _swirlMidSparkleSent = false;
     } else {
+        if ((_swirlAccumRad >= 0.0f && _swirlAccumRad > _swirlPeakAccumRad) ||
+            (_swirlAccumRad < 0.0f && _swirlAccumRad < _swirlPeakAccumRad)) {
+            _swirlPeakAccumRad = _swirlAccumRad;
+        } else if ((_swirlPeakAccumRad > 0.0f && (_swirlPeakAccumRad - _swirlAccumRad) >= 0.55f) ||
+                   (_swirlPeakAccumRad < 0.0f && (_swirlAccumRad - _swirlPeakAccumRad) >= 0.55f)) {
+            _swirlAccumRad = 0.0f;
+            _swirlPeakAccumRad = 0.0f;
+            _swirlQuadrantMask = qBit;
+            _swirlMinX = _swirlMaxX = pt.x;
+            _swirlMinY = _swirlMaxY = pt.y;
+            _swirlMidSparkleSent = false;
+            _engine.SetSwirlCharge(0.0f, 0.0f);
+            _swirlLastAngle = angle;
+            _swirlHasAngle = true;
+            _swirlLastMoveMs = nowMs;
+            return false;
+        }
+        _swirlQuadrantMask |= qBit;
         if (pt.x < _swirlMinX) _swirlMinX = pt.x;
         if (pt.x > _swirlMaxX) _swirlMaxX = pt.x;
         if (pt.y < _swirlMinY) _swirlMinY = pt.y;
@@ -1160,26 +1207,26 @@ bool PetWindow::ProcessSwirlPoint(POINT pt, DWORD nowMs, float s, bool& outSwirl
 
     const int spanX = _swirlMaxX - _swirlMinX;
     const int spanY = _swirlMaxY - _swirlMinY;
-    const bool hasSpan = (spanX >= static_cast<int>(14.0f * s) && spanY >= static_cast<int>(12.0f * s));
     const float absAccum = std::fabs(_swirlAccumRad);
+    const bool showCharge = ShouldShowSwirlCharge(absAccum, spanX, spanY, _swirlQuadrantMask, s, false);
+    const bool fullCircleOk = ShouldShowSwirlCharge(absAccum, spanX, spanY, _swirlQuadrantMask, s, true);
 
-    if (absAccum >= 1.8f && hasSpan) {
+    if (showCharge) {
         const float prog = (std::min)(1.0f, absAccum / 11.4f);
         _engine.SetSwirlCharge(prog, angle);
-        outSwirlingNow = (absAccum >= 2.4f);
+        outSwirlingNow = true;
     } else {
         _engine.SetSwirlCharge(0.0f, 0.0f);
     }
 
-    if (!_swirlMidSparkleSent && absAccum >= 5.7f && hasSpan) {
+    if (!_swirlMidSparkleSent && fullCircleOk) {
         _swirlMidSparkleSent = true;
         _engine.EmitSwirlOneCirclePulse(_theme);
         RenderLayeredFrame();
         ApplyTickRate();
     }
 
-    if (triggeredSwirl &&
-        spanX >= static_cast<int>(18.0f * s) && spanY >= static_cast<int>(16.0f * s) &&
+    if (triggeredSwirl && fullCircleOk &&
         (_swirlCooldownMs == 0u || (nowMs - _swirlCooldownMs) >= 1800u) &&
         (_gestureGlobalCooldownMs == 0u || (nowMs - _gestureGlobalCooldownMs) >= 300u)) {
         _swirlCooldownMs = nowMs;
@@ -2842,7 +2889,7 @@ LRESULT PetWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
 
                 if (_hoverTimerArmed) {
-                    if (IsGestureInProgressForHover(_strokeFlips, _tickleFlips, _swirlAccumRad) || _engine.HasActiveAction()) {
+                    if (_strokeFlips >= 2 || _tickleFlips >= 2 || swirlingNow || _engine.HasActiveAction()) {
                         CancelHoverEnterTimer();
                         _hoverEnteredThisVisit = true;
                     } else if (std::abs(pt.x - _hoverSettlePt.x) + std::abs(pt.y - _hoverSettlePt.y) >= static_cast<int>(20.0f * s)) {

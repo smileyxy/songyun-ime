@@ -42,7 +42,7 @@ namespace RimeWeaselSuite
             get
             {
                 if (!string.IsNullOrEmpty(_cachedVersion)) return _cachedVersion;
-                string v = "1.5.0";
+                string v = "1.6.0";
                 try
                 {
                     Assembly asm = typeof(ProductIdentity).Assembly;
