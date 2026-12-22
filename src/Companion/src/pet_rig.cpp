@@ -304,27 +304,57 @@ struct SkinnedVert {
 };
 
 struct ArmDeformParams {
+    bool is3b = false;
+    bool isLeft = true;
     float px = 0.0f, py = 0.0f;
     float dxPx = 0.0f, dyPx = 0.0f, pressPx = 0.0f;
     float wristCos = 1.0f, wristSin = 0.0f;
     float elbowDx = 0.0f;
-    float tileX = 0.0f, tileY = 144.0f;
+    float tileX = 0.0f, tileY = 140.0f;
+
+    // Outward-gated 2-bone anisotropic-axial unbending (keeps sleeve cross-width locked at 1.0x)
+    float unbend = 0.0f;
+    float sxR = 0.0f, syR = 0.0f, exR = 0.0f, eyR = 0.0f, pxR = 0.0f, pyR = 0.0f;
+    float b1xR = 0.0f, b1yR = 0.0f, L1 = 1.0f, u1xR = 0.0f, u1yR = 1.0f;
+    float b2xR = 0.0f, b2yR = 0.0f, L2 = 1.0f, u2xR = 0.0f, u2yR = 1.0f;
+    float exN = 0.0f, eyN = 0.0f, pxN = 0.0f, pyN = 0.0f;
+    float u1xN = 0.0f, u1yN = 1.0f, s1 = 1.0f;
+    float u2xN = 0.0f, u2yN = 1.0f, s2 = 1.0f;
+    float u3xN = 0.0f, u3yN = 1.0f;
+    float pawR = 18.0f;
 };
+
+void TransformByBone(
+    float qx, float qy,
+    float axR, float ayR, float uxR, float uyR,
+    float axN, float ayN, float uxN, float uyN,
+    float axialScale,
+    float& outX, float& outY) {
+    float dx = qx - axR;
+    float dy = qy - ayR;
+    float para = dx * uxR + dy * uyR;
+    float perp = -dx * uyR + dy * uxR;
+    outX = axN + uxN * (para * axialScale) - uyN * perp;
+    outY = ayN + uyN * (para * axialScale) + uxN * perp;
+}
 
 ArmDeformParams BuildArmDeformParams(
     const PetTypingRigGeom& g,
+    bool is3b,
     bool isLeft,
     float offXNorm,
     float offYNorm,
     float pressAmt,
     float aimDeg) {
     ArmDeformParams dp{};
+    dp.is3b = is3b;
+    dp.isLeft = isLeft;
     float pawXNorm = isLeft ? g.leftPawX : g.rightPawX;
     dp.px = pawXNorm * 256.0f;
     dp.py = g.pawRestY * 256.0f;
 
-    float tx = ClampF(std::isfinite(offXNorm) ? offXNorm : 0.0f, -0.175f, 0.175f);
-    float ty = ClampF(std::isfinite(offYNorm) ? offYNorm : 0.0f, -0.055f, 0.095f);
+    float tx = ClampF(std::isfinite(offXNorm) ? offXNorm : 0.0f, -0.195f, 0.195f);
+    float ty = ClampF(std::isfinite(offYNorm) ? offYNorm : 0.0f, -0.060f, 0.115f);
     float pr = ClampF(std::isfinite(pressAmt) ? pressAmt : 0.0f, -0.10f, 1.25f);
     float wDeg = ClampF(std::isfinite(aimDeg) ? aimDeg : 0.0f, -6.5f, 6.5f);
     float wRad = wDeg * (kPi / 180.0f);
@@ -337,8 +367,83 @@ ArmDeformParams BuildArmDeformParams(
 
     float inwardNorm = isLeft ? (dp.dxPx / 28.0f) : (-dp.dxPx / 28.0f);
     dp.elbowDx = (isLeft ? 1.0f : -1.0f) * ClampF(inwardNorm * 3.2f, -2.2f, 3.8f);
-    dp.tileX = isLeft ? 0.0f : 96.0f;
-    dp.tileY = 144.0f;
+    dp.tileX = isLeft ? 0.0f : 88.0f;
+    dp.tileY = 140.0f;
+
+    if (is3b) {
+        if (isLeft) {
+            dp.sxR = 76.5f; dp.syR = 178.0f; dp.exR = 72.5f; dp.eyR = 198.0f; dp.pxR = 84.5f; dp.pyR = 207.5f;
+        } else {
+            dp.sxR = 178.5f; dp.syR = 178.0f; dp.exR = 182.5f; dp.eyR = 198.0f; dp.pxR = 170.5f; dp.pyR = 207.5f;
+        }
+        dp.pawR = 13.5f;
+    } else {
+        if (isLeft) {
+            dp.sxR = 72.0f; dp.syR = 173.0f; dp.exR = 66.5f; dp.eyR = 201.0f; dp.pxR = 86.0f; dp.pyR = 215.5f;
+        } else {
+            dp.sxR = 183.0f; dp.syR = 173.0f; dp.exR = 188.5f; dp.eyR = 201.0f; dp.pxR = 169.0f; dp.pyR = 215.5f;
+        }
+        dp.pawR = 18.0f;
+    }
+
+    float totalDyPx = dp.dyPx + dp.pressPx;
+    float outwardPx = isLeft ? (-dp.dxPx) : dp.dxPx;
+    dp.unbend = SmoothStep01((outwardPx + (std::max)(0.0f, totalDyPx) * 0.35f - 2.0f) / 14.0f);
+
+    dp.b1xR = dp.exR - dp.sxR;
+    dp.b1yR = dp.eyR - dp.syR;
+    dp.L1 = (std::max)(1e-3f, std::sqrt(dp.b1xR * dp.b1xR + dp.b1yR * dp.b1yR));
+    dp.u1xR = dp.b1xR / dp.L1;
+    dp.u1yR = dp.b1yR / dp.L1;
+
+    dp.b2xR = dp.pxR - dp.exR;
+    dp.b2yR = dp.pyR - dp.eyR;
+    dp.L2 = (std::max)(1e-3f, std::sqrt(dp.b2xR * dp.b2xR + dp.b2yR * dp.b2yR));
+    dp.u2xR = dp.b2xR / dp.L2;
+    dp.u2yR = dp.b2yR / dp.L2;
+
+    dp.pxN = dp.pxR + dp.dxPx;
+    dp.pyN = dp.pyR + totalDyPx;
+    float vx = dp.pxN - dp.sxR;
+    float vy = dp.pyN - dp.syR;
+    float dist = (std::max)(1.0f, std::sqrt(vx * vx + vy * vy));
+    float maxReach = (dp.L1 + dp.L2) * 0.96f;
+    float axialScale = (dist > maxReach) ? (dist / maxReach) : 1.0f;
+    float a = dp.L1 * axialScale;
+    float b = dp.L2 * axialScale;
+    float cosA = ClampF((a * a + dist * dist - b * b) / (2.0f * a * dist), -0.98f, 0.98f);
+    float sinA = std::sqrt((std::max)(0.0f, 1.0f - cosA * cosA));
+    float dirX = vx / dist;
+    float dirY = vy / dist;
+    float bowSign = isLeft ? -1.0f : 1.0f;
+    float outNx = dirY * bowSign;
+    float outNy = -dirX * bowSign;
+
+    dp.exN = dp.sxR + dirX * (cosA * a) + outNx * (sinA * a);
+    dp.eyN = dp.syR + dirY * (cosA * a) + outNy * (sinA * a);
+
+    float b1xN = dp.exN - dp.sxR;
+    float b1yN = dp.eyN - dp.syR;
+    float L1N = (std::max)(1e-3f, std::sqrt(b1xN * b1xN + b1yN * b1yN));
+    dp.u1xN = b1xN / L1N;
+    dp.u1yN = b1yN / L1N;
+    dp.s1 = L1N / dp.L1;
+
+    float b2xN = dp.pxN - dp.exN;
+    float b2yN = dp.pyN - dp.eyN;
+    float L2N = (std::max)(1e-3f, std::sqrt(b2xN * b2xN + b2yN * b2yN));
+    dp.u2xN = b2xN / L2N;
+    dp.u2yN = b2yN / L2N;
+    dp.s2 = L2N / dp.L2;
+
+    float ang2R = std::atan2(dp.u2yR, dp.u2xR);
+    float ang2N = std::atan2(dp.u2yN, dp.u2xN);
+    float dAng2 = ang2N - ang2R;
+    while (dAng2 > kPi) dAng2 -= 2.0f * kPi;
+    while (dAng2 < -kPi) dAng2 += 2.0f * kPi;
+    float pawAngN = ang2R + ClampF(dAng2 * 0.42f, -0.52f, 0.52f);
+    dp.u3xN = std::cos(pawAngN);
+    dp.u3yN = std::sin(pawAngN);
     return dp;
 }
 
@@ -435,22 +540,132 @@ void BuildSkinnedArmGrid(
     const RigArmPatch& patch,
     const ArmDeformParams& dp,
     std::array<SkinnedVert, (kArmMeshN + 1) * (kArmMeshN + 1)>& grid) {
+    constexpr int kVertN = kArmMeshN + 1;
+    constexpr int kTotalV = kVertN * kVertN;
     float y0 = static_cast<float>(patch.canvasY) + 4.0f;
     float spanW = static_cast<float>((std::max)(1, patch.width - 1));
     float spanH = static_cast<float>((std::max)(1, patch.height - 1));
+
+    if (dp.unbend <= 1e-4f) {
+        for (int j = 0; j <= kArmMeshN; ++j) {
+            float sv = (static_cast<float>(j) / static_cast<float>(kArmMeshN)) * spanH;
+            float qy = static_cast<float>(patch.canvasY) + sv;
+            for (int i = 0; i <= kArmMeshN; ++i) {
+                float su = (static_cast<float>(i) / static_cast<float>(kArmMeshN)) * spanW;
+                float qx = static_cast<float>(patch.canvasX) + su;
+                float dx = 0.0f, dy = 0.0f;
+                DeformArmPoint(qx, qy, y0, dp, dx, dy);
+                SkinnedVert& vt = grid[static_cast<size_t>(j) * kVertN + i];
+                vt.x = dx - dp.tileX;
+                vt.y = dy - dp.tileY;
+                vt.su = su;
+                vt.sv = sv;
+            }
+        }
+        return;
+    }
+
+    // Smooth 2D rest-pose bone weights (wPin, w1 upper arm, w2 forearm, w3 rigid paw) + 3-pass binomial blur
+    std::array<float, kTotalV> wPin{};
+    std::array<float, kTotalV> w1{};
+    std::array<float, kTotalV> w2{};
+    std::array<float, kTotalV> w3{};
+    float invL1Sq = 1.0f / (dp.L1 * dp.L1);
+    float invL2Sq = 1.0f / (dp.L2 * dp.L2);
+    float pinY0 = static_cast<float>(patch.canvasY) + 2.0f;
+
     for (int j = 0; j <= kArmMeshN; ++j) {
-        float v = static_cast<float>(j) / static_cast<float>(kArmMeshN);
-        float sv = v * spanH;
+        float qy = static_cast<float>(patch.canvasY) + (static_cast<float>(j) / static_cast<float>(kArmMeshN)) * spanH;
+        for (int i = 0; i <= kArmMeshN; ++i) {
+            float qx = static_cast<float>(patch.canvasX) + (static_cast<float>(i) / static_cast<float>(kArmMeshN)) * spanW;
+            size_t idx = static_cast<size_t>(j) * kVertN + i;
+
+            float t1 = Clamp01(((qx - dp.sxR) * dp.b1xR + (qy - dp.syR) * dp.b1yR) * invL1Sq);
+            float d1x = qx - (dp.sxR + dp.b1xR * t1);
+            float d1y = qy - (dp.syR + dp.b1yR * t1);
+            float dist1Sq = d1x * d1x + d1y * d1y + 64.0f;
+
+            float t2 = Clamp01(((qx - dp.exR) * dp.b2xR + (qy - dp.eyR) * dp.b2yR) * invL2Sq);
+            float d2x = qx - (dp.exR + dp.b2xR * t2);
+            float d2y = qy - (dp.eyR + dp.b2yR * t2);
+            float dist2Sq = d2x * d2x + d2y * d2y + 64.0f;
+
+            float pin = 1.0f - SmoothStep01((qy - pinY0) / 11.0f);
+            float dpPaw = std::sqrt((qx - dp.pxR) * (qx - dp.pxR) + (qy - dp.pyR) * (qy - dp.pyR));
+            float pawW = (1.0f - SmoothStep01((dpPaw - dp.pawR * 0.45f) / (dp.pawR * 0.80f))) *
+                SmoothStep01((t2 - 0.25f) / 0.55f);
+
+            float inv1 = 1.0f / (dist1Sq * dist1Sq);
+            float inv2 = 1.0f / (dist2Sq * dist2Sq);
+            float f2 = inv2 / (inv1 + inv2);
+
+            float rem = (1.0f - pin) * (1.0f - pawW);
+            wPin[idx] = pin;
+            w3[idx] = (1.0f - pin) * pawW;
+            w1[idx] = rem * (1.0f - f2);
+            w2[idx] = rem * f2;
+        }
+    }
+
+    for (int pass = 0; pass < 3; ++pass) {
+        std::array<float, kTotalV> nPin = wPin;
+        std::array<float, kTotalV> n1 = w1;
+        std::array<float, kTotalV> n2 = w2;
+        std::array<float, kTotalV> n3 = w3;
+        for (int j = 1; j <= kArmMeshN; ++j) {
+            for (int i = 0; i <= kArmMeshN; ++i) {
+                float sP = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, sw = 0.0f;
+                for (int dj = -1; dj <= 1; ++dj) {
+                    int jj = j + dj;
+                    if (jj < 0) jj = 0;
+                    if (jj > kArmMeshN) jj = kArmMeshN;
+                    for (int di = -1; di <= 1; ++di) {
+                        int ii = i + di;
+                        if (ii < 0) ii = 0;
+                        if (ii > kArmMeshN) ii = kArmMeshN;
+                        float kw = (di == 0 && dj == 0) ? 4.0f : ((di == 0 || dj == 0) ? 2.0f : 1.0f);
+                        size_t k = static_cast<size_t>(jj) * kVertN + ii;
+                        sP += wPin[k] * kw;
+                        s1 += w1[k] * kw;
+                        s2 += w2[k] * kw;
+                        s3 += w3[k] * kw;
+                        sw += kw;
+                    }
+                }
+                size_t idx = static_cast<size_t>(j) * kVertN + i;
+                nPin[idx] = sP / sw;
+                n1[idx] = s1 / sw;
+                n2[idx] = s2 / sw;
+                n3[idx] = s3 / sw;
+            }
+        }
+        wPin = nPin;
+        w1 = n1;
+        w2 = n2;
+        w3 = n3;
+    }
+
+    for (int j = 0; j <= kArmMeshN; ++j) {
+        float sv = (static_cast<float>(j) / static_cast<float>(kArmMeshN)) * spanH;
         float qy = static_cast<float>(patch.canvasY) + sv;
         for (int i = 0; i <= kArmMeshN; ++i) {
-            float u = static_cast<float>(i) / static_cast<float>(kArmMeshN);
-            float su = u * spanW;
+            float su = (static_cast<float>(i) / static_cast<float>(kArmMeshN)) * spanW;
             float qx = static_cast<float>(patch.canvasX) + su;
-            float dx = 0.0f, dy = 0.0f;
-            DeformArmPoint(qx, qy, y0, dp, dx, dy);
-            SkinnedVert& vt = grid[static_cast<size_t>(j) * (kArmMeshN + 1) + i];
-            vt.x = dx - dp.tileX;
-            vt.y = dy - dp.tileY;
+            size_t idx = static_cast<size_t>(j) * kVertN + i;
+
+            float c1x = 0.0f, c1y = 0.0f;
+            DeformArmPoint(qx, qy, y0, dp, c1x, c1y);
+
+            float x1 = 0.0f, y1 = 0.0f, x2 = 0.0f, y2 = 0.0f, x3 = 0.0f, y3 = 0.0f;
+            TransformByBone(qx, qy, dp.sxR, dp.syR, dp.u1xR, dp.u1yR, dp.sxR, dp.syR, dp.u1xN, dp.u1yN, dp.s1, x1, y1);
+            TransformByBone(qx, qy, dp.exR, dp.eyR, dp.u2xR, dp.u2yR, dp.exN, dp.eyN, dp.u2xN, dp.u2yN, dp.s2, x2, y2);
+            TransformByBone(qx, qy, dp.pxR, dp.pyR, dp.u2xR, dp.u2yR, dp.pxN, dp.pyN, dp.u3xN, dp.u3yN, 1.0f,  x3, y3);
+            float b2x = wPin[idx] * qx + w1[idx] * x1 + w2[idx] * x2 + w3[idx] * x3;
+            float b2y = wPin[idx] * qy + w1[idx] * y1 + w2[idx] * y2 + w3[idx] * y3;
+
+            SkinnedVert& vt = grid[idx];
+            vt.x = LerpF(c1x, b2x, dp.unbend) - dp.tileX;
+            vt.y = LerpF(c1y, b2y, dp.unbend) - dp.tileY;
             vt.su = su;
             vt.sv = sv;
         }
@@ -460,6 +675,7 @@ void BuildSkinnedArmGrid(
 void WarpSkinnedArmPatch(
     const RigArmPatch& patch,
     const PetTypingRigGeom& g,
+    bool is3b,
     bool isLeft,
     float offXNorm,
     float offYNorm,
@@ -471,7 +687,7 @@ void WarpSkinnedArmPatch(
     float& outTipCanvasX,
     float& outTipCanvasY) {
     std::fill_n(tileBuf, static_cast<size_t>(PetRigAnimator::kArmTileW) * PetRigAnimator::kArmTileH, 0u);
-    ArmDeformParams dp = BuildArmDeformParams(g, isLeft, offXNorm, offYNorm, pressAmt, aimDeg);
+    ArmDeformParams dp = BuildArmDeformParams(g, is3b, isLeft, offXNorm, offYNorm, pressAmt, aimDeg);
     outTileX = dp.tileX;
     outTileY = dp.tileY;
 
@@ -491,7 +707,10 @@ void WarpSkinnedArmPatch(
 
     float y0 = static_cast<float>(patch.canvasY) + 4.0f;
     float tipLocalY = (g.pawRestY + g.pawTipOffY) * 256.0f;
-    DeformArmPoint(dp.px, tipLocalY, y0, dp, outTipCanvasX, outTipCanvasY);
+    float c1x = 0.0f, c1y = 0.0f;
+    DeformArmPoint(dp.px, tipLocalY, y0, dp, c1x, c1y);
+    outTipCanvasX = LerpF(c1x, dp.pxN, dp.unbend);
+    outTipCanvasY = LerpF(c1y, dp.pyN + g.pawTipOffY * 256.0f, dp.unbend);
 }
 
 } // namespace
@@ -856,10 +1075,9 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
     bool isSpace = (strike.finger == FingerSlot::Thumb && strike.widthNorm > 0.25f);
     bool isOuterOrWide = !isSpace && (strike.widthNorm > 0.080f || strike.colNorm <= 0.11f || strike.colNorm >= 0.89f);
     float restTipY = g.pawRestY + g.pawTipOffY;
-    // Outer/wide keys & Spacebar land near vertical center; inner 1u keys tap upper rim to expose glowing key face
-    float rimFactor = isSpace ? 0.14f : (isOuterOrWide ? 0.10f : 0.42f);
-    float tipTargetY = ky - kh * rimFactor;
-    float tyTarget = ClampF(tipTargetY - restTipY, -0.055f, 0.095f);
+    // Calibrated 1:1 toe contact offset: minimal rim on outer/wide keys and light upper-edge touch on 1u inner keys
+    float rimFactor = isSpace ? 0.12f : (isOuterOrWide ? 0.06f : 0.24f);
+    float baseTipTargetY = ky - kh * rimFactor;
 
     auto calcAimDeg = [](float shX, float shY, float rx, float ry, float tx, float ty) -> float {
         float rdx = rx - shX, rdy = ry - shY;
@@ -873,18 +1091,25 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
     };
 
     if (targetLeft) {
-        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, true) * 0.25f);
+        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, true) * 0.18f);
         float pawTargetX = kx + latBias;
         float rawDx = pawTargetX - g.leftPawX;
-        float bShift = ClampF(rawDx * 0.22f, -0.034f, 0.034f);
-        float dx = ClampF(rawDx - bShift, -0.175f, 0.175f);
+        float bShift = ClampF(rawDx * 0.24f, -0.036f, 0.036f);
+        float dx = ClampF(rawDx - bShift, -0.195f, 0.195f);
+        float tiltTarget = ClampF(rawDx * 14.0f, -2.2f, 2.2f);
+        float tipTargetY = baseTipTargetY - (pawTargetX - 0.50f) * (tiltTarget * kPi / 180.0f);
+        float tyTarget = ClampF(tipTargetY - restTipY, -0.060f, 0.115f);
 
         _pawLeftX.target = dx;
         _pawLeftY.target = tyTarget;
         _pawLeftRot.target = calcAimDeg(g.shoulderLX, g.shoulderY, g.leftPawX, restTipY, pawTargetX, tipTargetY);
         _bodyShiftX.target = bShift;
-        _bodyTilt.target = ClampF(rawDx * 16.0f, -2.5f, 2.5f);
+        _bodyTilt.target = tiltTarget;
         if (pressVel > 0.0f) {
+            // Option 1: forward velocity impulse so paw reaches >=85% of key right at peak press depth
+            _pawLeftX.vel = (dx - _pawLeftX.pos) * 56.0f;
+            _pawLeftY.vel = (tyTarget - _pawLeftY.pos) * 56.0f;
+            _bodyShiftX.vel = (bShift - _bodyShiftX.pos) * 46.0f;
             _pawLeftPress.pos = (std::max)(_pawLeftPress.pos, 0.0f);
             _pawLeftPress.vel = pressVel;
             _pawLeftPress.target = 0.0f;
@@ -894,18 +1119,24 @@ void PetRigAnimator::TargetPawForStrike(const RawKeyStrike& strike, bool is3b, b
         _lastLeftTipY = tipTargetY;
     }
     if (targetRight) {
-        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, false) * 0.25f);
+        float latBias = isOuterOrWide ? 0.0f : (FingerLateralBias(strike.finger, false) * 0.18f);
         float pawTargetX = isSpace ? (kx + 0.045f) : (kx + latBias);
         float rawDx = pawTargetX - g.rightPawX;
-        float bShift = ClampF(rawDx * 0.22f, -0.034f, 0.034f);
-        float dx = ClampF(rawDx - bShift, -0.175f, 0.175f);
+        float bShift = ClampF(rawDx * 0.24f, -0.036f, 0.036f);
+        float dx = ClampF(rawDx - bShift, -0.195f, 0.195f);
+        float tiltTarget = ClampF(rawDx * 14.0f, -2.2f, 2.2f);
+        float tipTargetY = baseTipTargetY - (pawTargetX - 0.50f) * (tiltTarget * kPi / 180.0f);
+        float tyTarget = ClampF(tipTargetY - restTipY, -0.060f, 0.115f);
 
         _pawRightX.target = dx;
         _pawRightY.target = tyTarget;
         _pawRightRot.target = calcAimDeg(g.shoulderRX, g.shoulderY, g.rightPawX, restTipY, pawTargetX, tipTargetY);
         _bodyShiftX.target = bShift;
-        _bodyTilt.target = ClampF(rawDx * 16.0f, -2.5f, 2.5f);
+        _bodyTilt.target = tiltTarget;
         if (pressVel > 0.0f) {
+            _pawRightX.vel = (dx - _pawRightX.pos) * 56.0f;
+            _pawRightY.vel = (tyTarget - _pawRightY.pos) * 56.0f;
+            _bodyShiftX.vel = (bShift - _bodyShiftX.pos) * 46.0f;
             _pawRightPress.pos = (std::max)(_pawRightPress.pos, 0.0f);
             _pawRightPress.vel = pressVel;
             _pawRightPress.target = 0.0f;
@@ -938,7 +1169,7 @@ void PetRigAnimator::OnTypingKeyStrike(const RawKeyStrike& strike, bool is3b, co
 
     bool doLeft = (strike.zone == KeyStrikeZone::Left || strike.zone == KeyStrikeZone::Both);
     bool doRight = (strike.zone == KeyStrikeZone::Right || strike.zone == KeyStrikeZone::Both);
-    float pressVel = (strike.zone == KeyStrikeZone::Both) ? 32.0f : 30.0f;
+    float pressVel = (strike.zone == KeyStrikeZone::Both) ? 33.0f : 31.0f;
     TargetPawForStrike(strike, is3b, doLeft, doRight, pressVel);
 
     // Keyboard stays 100% stationary across all 4 moods (zero dip, rock, or shake!)
@@ -1039,19 +1270,22 @@ void PetRigAnimator::Step(float dt, bool typingActive, bool milkTeaActive, const
         _kbRock.target = 0.0f;
     }
 
-    // Crisp snappy 60fps damped spring physics: fast touch-typing tap & rebound, stationary keyboard
-    _pawLeftX.Step(dt, 380.0f, 28.0f);
-    _pawLeftY.Step(dt, 380.0f, 28.0f);
-    _pawLeftPress.Step(dt, 600.0f, 34.0f);
+    // Option 1 snappy 60fps damped springs: fast impulse glide to target key, softer return to home row
+    bool leftActive = _typingActive && (_clockSec - _lastLeftStrikeSec <= 0.38f);
+    bool rightActive = _typingActive && (_clockSec - _lastRightStrikeSec <= 0.38f);
+    bool anyActive = _typingActive && (_clockSec - _lastStrikeSec <= 0.38f);
+    _pawLeftX.Step(dt, leftActive ? 3600.0f : 340.0f, leftActive ? 120.0f : 28.0f);
+    _pawLeftY.Step(dt, leftActive ? 3600.0f : 340.0f, leftActive ? 120.0f : 28.0f);
+    _pawLeftPress.Step(dt, 680.0f, 36.0f);
     _pawLeftRot.Step(dt, 320.0f, 24.0f);
-    _pawRightX.Step(dt, 380.0f, 28.0f);
-    _pawRightY.Step(dt, 380.0f, 28.0f);
-    _pawRightPress.Step(dt, 600.0f, 34.0f);
+    _pawRightX.Step(dt, rightActive ? 3600.0f : 340.0f, rightActive ? 120.0f : 28.0f);
+    _pawRightY.Step(dt, rightActive ? 3600.0f : 340.0f, rightActive ? 120.0f : 28.0f);
+    _pawRightPress.Step(dt, 680.0f, 36.0f);
     _pawRightRot.Step(dt, 320.0f, 24.0f);
     _kbDip.Snap(0.0f);
     _kbRock.Snap(0.0f);
-    _bodyTilt.Step(dt, 220.0f, 16.0f);
-    _bodyShiftX.Step(dt, 190.0f, 20.0f);
+    _bodyTilt.Step(dt, 240.0f, 18.0f);
+    _bodyShiftX.Step(dt, anyActive ? 2400.0f : 240.0f, anyActive ? 98.0f : 24.0f);
 
     // Emit smoke/sparks/sweat while hot typing
     if (_typingActive && _typingHeat >= 0.56f) {
@@ -1331,7 +1565,7 @@ bool PetRigAnimator::VerifyArmMeshNoFold(
     float aimDeg) {
     if (patch.width <= 1 || patch.height <= 1 || patch.pbgra.empty()) return false;
     const PetTypingRigGeom& g = GetTypingGeom(is3b);
-    ArmDeformParams dp = BuildArmDeformParams(g, isLeft, offXNorm, offYNorm, pressAmt, aimDeg);
+    ArmDeformParams dp = BuildArmDeformParams(g, is3b, isLeft, offXNorm, offYNorm, pressAmt, aimDeg);
     std::array<SkinnedVert, (kArmMeshN + 1) * (kArmMeshN + 1)> grid{};
     BuildSkinnedArmGrid(patch, dp, grid);
     for (const auto& v : grid) {
@@ -1381,7 +1615,7 @@ void PetRigAnimator::RenderTyping(
 
     // 1. Body layer with smooth mood crossfade + horizontal weight shift (defensive finiteness + angle clamps)
     float rotDegClamped = ClampF(std::isfinite(rotDeg) ? rotDeg : 0.0f, -22.0f, 22.0f);
-    float bodyShiftPx = ClampF(std::isfinite(_bodyShiftX.pos) ? _bodyShiftX.pos : 0.0f, -0.034f, 0.034f) * spriteSize;
+    float bodyShiftPx = ClampF(std::isfinite(_bodyShiftX.pos) ? _bodyShiftX.pos : 0.0f, -0.036f, 0.036f) * spriteSize;
     D2D1::Matrix3x2F bodyMat =
         D2D1::Matrix3x2F::Translation(-pivotX, -pivotY) *
         D2D1::Matrix3x2F::Scale(sx, sy) *
@@ -1432,7 +1666,7 @@ void PetRigAnimator::RenderTyping(
         if (patch && patch->width > 1 && patch->height > 1 && !patch->pbgra.empty()) {
             std::vector<uint32_t> tileBuf(static_cast<size_t>(kArmTileW) * kArmTileH, 0u);
             float tileX = 0.0f, tileY = 0.0f, tipCx = 0.0f, tipCy = 0.0f;
-            WarpSkinnedArmPatch(*patch, g, isLeft, offXNorm, offYNorm, pr, aimDeg, tileBuf.data(), tileX, tileY, tipCx, tipCy);
+            WarpSkinnedArmPatch(*patch, g, is3b, isLeft, offXNorm, offYNorm, pr, aimDeg, tileBuf.data(), tileX, tileY, tipCx, tipCy);
 
             // Soft contact shadow ellipse beneath transformed fingertip on stationary keyboard
             D2D1_POINT_2F tipLocal = D2D1::Point2F(

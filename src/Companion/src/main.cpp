@@ -543,7 +543,7 @@ int RunSelfTest() {
         }
         // Verify compact CPU arm patches survive ReleasePetRigCpuBuffers() & 12x12 skinned mesh never folds on extreme keys
         {
-            const USHORT kExtremes[] = { 0x10, 0x2C, 0x02, 0x22, 0x39, 0x19, 0x1C, 0x0E, 0x3A, 0x0F, 0x01 }; // Q, Z, 1, G, Space, P, Enter, Backspace, Caps, Tab, Esc
+            const USHORT kExtremes[] = { 0x10, 0x2C, 0x02, 0x22, 0x39, 0x19, 0x1C, 0x0E, 0x3A, 0x0F, 0x01, 0x2B }; // Q, Z, 1, G, Space, P, Enter, Backspace, Caps, Tab, Esc, backslash
             const wchar_t* rSkinsMesh[2] = { L"3a", L"3b" };
             for (int si = 0; si < 2; ++si) {
                 bool is3bMesh = (si == 1);
@@ -568,16 +568,17 @@ int RunSelfTest() {
                     bool isSpace = (ks.finger == rime::FingerSlot::Thumb && ks.widthNorm > 0.25f);
                     bool isOuterOrWide = !isSpace && (ks.widthNorm > 0.080f || ks.colNorm <= 0.11f || ks.colNorm >= 0.89f);
                     float restTipY = gm.pawRestY + gm.pawTipOffY;
-                    float rimFactor = isSpace ? 0.14f : (isOuterOrWide ? 0.10f : 0.42f);
+                    float rimFactor = isSpace ? 0.12f : (isOuterOrWide ? 0.06f : 0.24f);
                     float ty = (ky - kh * rimFactor) - restTipY;
                     float targetX = isSpace ? (kx + 0.045f) : kx;
                     float rawDx = targetX - (isLeft ? gm.leftPawX : gm.rightPawX);
-                    float bShift = (rawDx * 0.22f < -0.034f) ? -0.034f : ((rawDx * 0.22f > 0.034f) ? 0.034f : rawDx * 0.22f);
+                    float bShift = (rawDx * 0.24f < -0.036f) ? -0.036f : ((rawDx * 0.24f > 0.036f) ? 0.036f : rawDx * 0.24f);
                     float dx = rawDx - bShift;
                     const rime::RigArmPatch& pUse = isLeft ? *lp : *rp;
-                    float aimT = isLeft ? 6.5f : -6.5f;
-                    if (!rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f, aimT) ||
-                        !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.85f, aimT)) {
+                    if (!rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f, -6.5f) ||
+                        !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.0f,  6.5f) ||
+                        !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.85f, -6.5f) ||
+                        !rime::PetRigAnimator::VerifyArmMeshNoFold(pUse, is3bMesh, isLeft, dx, ty, 0.85f,  6.5f)) {
                         WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: 12x12 skinned arm mesh fold or NaN on extreme key\n");
                         return 1;
                     }
@@ -608,6 +609,32 @@ int RunSelfTest() {
                         return 1;
                     }
                 }
+            }
+        }
+        // Verify live Option-1 impulse arrival: at peak press depth of Backspace on 3b, paw already covered >=85% of distance
+        {
+            rime::PetMotionEngine syncEng;
+            syncEng.SetIdleFreq(rime::PetIdleFreq::Normal);
+            syncEng.SetRestState(rime::PetExpr::Idle, rime::PetFestival::None, testPal, false);
+            rime::RawKeyStrike kBk{};
+            rime::PetWindow::ClassifyRawKey(0x0E, 0, false, false, false, false, kBk);
+            float kx = 0, ky = 0, kw = 0, kh = 0;
+            rime::PetRigAnimator::ProjectKeyToSprite(rime::kPetTypingGeom3b, kBk.row, kBk.colNorm, kBk.widthNorm, kx, ky, kw, kh);
+            syncEng.OnTypingKeyStrike(kBk, true, true, testPal);
+            float bestPress = 0.0f, fracAtPeak = 0.0f;
+            float totalSpan = kx - rime::kPetTypingGeom3b.rightPawX;
+            for (int f = 1; f <= 6; ++f) {
+                syncEng.Step(0.016f, true, testPal);
+                float pr = syncEng.Rig().LastRightPawPress();
+                if (pr > bestPress) {
+                    bestPress = pr;
+                    float moved = syncEng.Rig().RightPawOffX() + syncEng.Rig().BodyShiftX();
+                    fracAtPeak = (std::fabs(totalSpan) > 1e-4f) ? (moved / totalSpan) : 1.0f;
+                }
+            }
+            if (bestPress < 0.35f || fracAtPeak < 0.85f) {
+                WriteStdOutUtf8("COMPANION-SELF-TEST FAIL: Option-1 impulse paw lagged behind peak press (<85%)\n");
+                return 1;
             }
         }
         // Verify center key (G) & Spacebar keep body shift and paw reach strictly bounded (anti-stretch)
@@ -1058,7 +1085,7 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
 
     // Rig audit sheets for dual-style Typing (key targeting + 4 moods) & MilkTea (sip occlusion + chew)
     {
-        rime::RawKeyStrike kQ{}, kP{}, kG{}, kSp{}, kCaps{}, kEnter{}, kBksp{};
+        rime::RawKeyStrike kQ{}, kP{}, kG{}, kSp{}, kCaps{}, kEnter{}, kBksp{}, kEsc{};
         rime::PetWindow::ClassifyRawKey(0x10, 0, true, false, false, false, kQ);
         rime::PetWindow::ClassifyRawKey(0x19, 0, true, false, false, false, kP);
         rime::PetWindow::ClassifyRawKey(0x22, 0, true, false, false, false, kG);
@@ -1066,6 +1093,7 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
         rime::PetWindow::ClassifyRawKey(0x3A, 0, false, false, false, false, kCaps);
         rime::PetWindow::ClassifyRawKey(0x1C, 0, false, false, false, false, kEnter);
         rime::PetWindow::ClassifyRawKey(0x0E, 0, false, false, false, false, kBksp);
+        rime::PetWindow::ClassifyRawKey(0x01, 0, false, false, false, false, kEsc);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_q.png", kQ, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_p.png", kP, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_g.png", kG, 192u);
@@ -1073,12 +1101,14 @@ int RunAuditRender(const std::wstring& outDir, UINT dpi = 96) {
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_caps.png", kCaps, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_enter.png", kEnter, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_bksp.png", kBksp, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3a", L"apple_sequoia", true, false, outDir + L"\\rig_3a_typing_key_esc.png", kEsc, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_q.png", kQ, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_g.png", kG, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_space.png", kSp, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_caps.png", kCaps, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_enter.png", kEnter, 192u);
         ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_bksp.png", kBksp, 192u);
+        ok &= rime::PetWindow::RenderAuditRigKeyPng(d2d, dwrite, sprites, L"3b", L"apple_sequoia", true, true,  outDir + L"\\rig_3b_typing_key_esc.png", kEsc, 192u);
     }
     const wchar_t* rSkins[2] = { L"3a", L"3b" };
     for (int si = 0; si < 2; ++si) {

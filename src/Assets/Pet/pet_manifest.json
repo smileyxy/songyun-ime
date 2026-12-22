@@ -763,16 +763,16 @@
     ],
     "typingGeom3a": {
       "kbLeft": 0.078, "kbTop": 0.777, "kbRight": 0.922, "kbBottom": 0.992,
-      "kbTopLeftX": 0.168, "kbTopRightX": 0.828, "kbBotLeftX": 0.125, "kbBotRightX": 0.871,
-      "keysTopY": 0.793, "keysBotY": 0.930,
-      "leftPawX": 0.327, "rightPawX": 0.669, "pawRestY": 0.837, "pawTipOffY": 0.030,
+      "kbTopLeftX": 0.145, "kbTopRightX": 0.854, "kbBotLeftX": 0.104, "kbBotRightX": 0.895,
+      "keysTopY": 0.780, "keysBotY": 0.920,
+      "leftPawX": 0.327, "rightPawX": 0.669, "pawRestY": 0.837, "pawTipOffY": 0.011,
       "pawWristOffY": -0.161, "shoulderLX": 0.281, "shoulderRX": 0.716, "shoulderY": 0.676
     },
     "typingGeom3b": {
       "kbLeft": 0.078, "kbTop": 0.766, "kbRight": 0.922, "kbBottom": 0.992,
-      "kbTopLeftX": 0.180, "kbTopRightX": 0.816, "kbBotLeftX": 0.125, "kbBotRightX": 0.871,
-      "keysTopY": 0.781, "keysBotY": 0.938,
-      "leftPawX": 0.326, "rightPawX": 0.670, "pawRestY": 0.809, "pawTipOffY": 0.020,
+      "kbTopLeftX": 0.158, "kbTopRightX": 0.842, "kbBotLeftX": 0.107, "kbBotRightX": 0.893,
+      "keysTopY": 0.775, "keysBotY": 0.932,
+      "leftPawX": 0.326, "rightPawX": 0.670, "pawRestY": 0.809, "pawTipOffY": 0.011,
       "pawWristOffY": -0.109, "shoulderLX": 0.297, "shoulderRX": 0.699, "shoulderY": 0.699
     },
     "milkTeaGeom3a": {

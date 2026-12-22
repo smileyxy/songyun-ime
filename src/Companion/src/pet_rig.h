@@ -67,9 +67,9 @@ struct Spring1D {
         }
         if (dt <= 0.0f) return;
         if (dt > 0.25f) dt = 0.25f;
-        int steps = static_cast<int>(std::ceil(dt / 0.008f));
+        int steps = static_cast<int>(std::ceil(dt / 0.004f));
         if (steps < 1) steps = 1;
-        if (steps > 32) steps = 32;
+        if (steps > 64) steps = 64;
         float h = dt / static_cast<float>(steps);
         for (int i = 0; i < steps; ++i) {
             float acc = (target - pos) * stiffness - vel * damping;
@@ -156,8 +156,8 @@ public:
     void SetAuditTypingKeyShowcase(const RawKeyStrike& strike, bool is3b, const ThemeColors& pal);
     void SetAuditMilkTeaState(float elapsedSec);
 
-    static constexpr int kArmTileW = 160;
-    static constexpr int kArmTileH = 112;
+    static constexpr int kArmTileW = 168;
+    static constexpr int kArmTileH = 116;
     static bool VerifyArmMeshNoFold(
         const RigArmPatch& patch,
         bool is3b,
